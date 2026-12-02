@@ -1766,12 +1766,11 @@ seam once there are two real adapters or a current test requires substitution.
   real dictation in the app, a meeting chunk, and a failed-then-retried clip
   with an API key before relying on any of them, and record the latency with
   `scripts/scribe-latency.py`.
-- The 2026-12 upstream sync (981 commits) merged here compiles and passes its
-  tests on macOS only. Before relying on it: build and install it on Linux,
-  make a real dictation there, and regenerate the goldens on Linux
-  (`HEX_UPDATE_GOLDENS=1 cargo test --locked --bin hex rune_ui`), reviewing
-  every changed image; the merged tree carries upstream's goldens, which do
-  not show this fork's API-key UI.
+- The 2026-12 upstream sync (981 commits) compiles and passes its tests on
+  macOS and on Linux CI, where the goldens were regenerated and reviewed and
+  the X11, Wayland-paste, and service-IPC exercises pass. Before relying on
+  it: build and install it on Linux and make a real dictation there; no
+  install of the merged tree has run anywhere.
 - The Windows code has not been run and the macOS code has not been run
   in this fork. Treat both as unverified until a build on that OS says
   otherwise.

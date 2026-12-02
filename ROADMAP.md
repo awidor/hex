@@ -20,10 +20,7 @@ Known to be undone or unverified:
   `docs/features/transcription.md`): the batch request, the key check, and the
   realtime session. Still unverified against it: live text in the window, a
   recorded meeting, an Annotate narration, a `/streams` client, and a failed
-  dictation retried with `hex model transcribe`. The 2026-12 upstream sync
-  itself has not been run on Linux yet: the merged tree compiles and its
-  tests pass on macOS, but no dictation, golden render, or install of it has
-  run anywhere.
+  dictation retried with `hex model transcribe`. The 2026-12 upstream sync's tests pass on macOS and Linux CI (goldens regenerated and reviewed there), but no dictation or install of the merged tree has run anywhere.
 - Latency is unmeasured. `scripts/scribe-latency.py` times the batch and live
   paths; it needs a key and every run is billed.
 - The Scribe realtime WebSocket connects directly and ignores the proxy Hex
