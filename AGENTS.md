@@ -34,11 +34,15 @@ code, copy, or docs that say or imply otherwise.
   listener reported Enabled, and the running service transcribed speech clips
   sent to its local API with the saved key. A
   dictation spoken into the microphone and pasted was not exercised. The Windows code is type-checked by cross
-  compilation only and has never been run. The macOS code was edited without
-  being compiled or run. Say this plainly
+  compilation only and has never been run. The macOS code compiles
+  (`cargo check` on macOS after the 2026-12 upstream sync) but has never been
+  run. Say this plainly
   wherever platform support is described, and never claim a Windows or macOS
   behavior was tested here. Statements below about macOS and Windows describe
-  what the code is written to do.
+  what the code is written to do. The 2026-12 sync itself is verified only by
+  compilation and unit tests so far: no post-merge dictation, meeting,
+  capture, or window has run on any OS, and the goldens predate the merged
+  UI.
 - Against the real ElevenLabs service only the command line and the two
   request paths were run (2026-11-11; see "Verified Against ElevenLabs" in
   `docs/features/transcription.md`): the batch request, the key check, and
@@ -68,14 +72,24 @@ header per group (Dictation, Output, History, Meetings, Annotate, Shortcuts,
 Models; `labs::Feature::group`), plus Send feedback and Run setup again. Each feature has an audience: `Everyone` or `Dev` (dev, local, test, and
 dev-channel builds only; a stable build never lists, accepts, or runs it).
 A feature with its own pane joins the sidebar as a normal item while
-on and is hidden while off; a behaviour-only feature is just its toggle. Today:
-Meetings (beta), Voice Filter (Dev; locked on while its macOS driver is
-installed, and a stable build with the driver keeps its pane for Uninstall
-alone), Playground (Dev), Live text, Live chapters, Vocabulary biasing, Switch
-language with keyboard layout (#216), Mouse shortcuts (#209, macOS), Also
-pause the browser (#301, macOS), Share dictation shortcut (#176, Windows),
-Terminal paste (Windows), and Terminal paste
-shortcut (Windows, Linux). Externally contributed features land there too.
+on and is hidden while off; a behaviour-only feature is just its toggle. The
+registry (`labs::Feature`) is the source of truth; after the 2026-12 upstream
+sync it carries upstream's full set except the local-model labs, which this
+fork never lists: the model picker, quant and benchmark labs, in-place and
+unload-idle model memory, and the cleanup tagger (a bundled LLM). The ones
+with architectural weight here: Live text, Live typing, Live chapters,
+Vocabulary biasing (keyterms are billed extra), Screen vocabulary (macOS;
+the focused window's uncommon words join the vocabulary's keyterms for one
+dictation), Switch language with keyboard layout, Switch language with app
+(macOS, Windows), the model-switch shortcut (one model, so it swaps the
+dictation language with a saved other one; `transcription/other_model`),
+Clean up with Apple Intelligence, Neutral voice, Rewrite as a prompt (all
+macOS Apple Intelligence post-processing), Rewrite by voice (OpenCode),
+Speakers only (macOS output routing), Second dictation shortcut, More
+dictation shortcuts, Caps Lock dictation, Screenshots (macOS), and the
+Linux/Windows compositor labs (GNOME clipboard restore, meeting capsules,
+Annotate on GNOME, OpenCode in WSL). Externally contributed features land
+there too.
 Annotate is a normal feature in every build, stable included, on macOS,
 Linux, and Windows; only developer tools (`dev_build::is_dev_build()` with
 `DEVELOPER_FEATURES_ENABLED`) stay gated to dev builds.
@@ -129,6 +143,15 @@ substitute for source inspection or a second roadmap.
   once idle. Both OSes match by application,
   never by website, and Hex's own window (or no app in front) is ignored;
   Linux has no host for it.
+- `transcription/other_model`: the model-switch shortcut's swap plan
+  (Labs › Model switch shortcut). There is one speech model, so the swap
+  only ever changes the dictation language: it exchanges the current
+  selection's language with the saved other one and back, keeps both
+  selections' model `scribe_v3`, refuses a swap that is not ready or that
+  duplicates the dictation shortcut's keys, and reports `SwitchError` in
+  words a person can act on. The shortcut, its saved other language, and its
+  settings keys (`model_switch_hotkey`, `model_switch_other`) keep
+  upstream's names.
 - `dictation`, `dictation/diagnostics`: warm pre-roll, growable capture, 16 kHz
   resampling for transcription, and owner-only diagnostic WAV retention when
   `HEX_RETAIN_DICTATION_AUDIO` is set.
@@ -168,7 +191,8 @@ substitute for source inspection or a second roadmap.
   without a service, features say "OpenCode isn't running".
 - `macos_dictation`: the macOS dictation worker that hands clips to the
   transcription engine and runs bounded, ordered processing, output, paste,
-  last-result, and meeting-delta work, plus `transcribe_with_words`, the
+  and last-result work through its ordered-output pipeline (`ordered`,
+  `output_history`), plus `transcribe_with_words`, the
   capture path's word-timestamped foreground requests on the same engine.
 - `transcription`: speech to text: the engine thread, the Scribe transcriber
   it owns, and the model-and-language selection every caller shares. Nothing
@@ -629,13 +653,46 @@ substitute for source inspection or a second roadmap.
   `playground`, `vocabulary_biasing`, `mouse_shortcuts`), and
   `hex labs [on|off <feature>]`. `dev_build`: whether this is a dev, local, test,
   or dev-channel build.
+- `continuation`: the input session a dictation paste continues: back-to-back
+  dictations with no typing, clicking, or focus change between them read as
+  one sentence, joined with a space and sentence-aware capitalization.
+- `file_transcript`, `transcription/pieces`: Labs › Transcribe dropped audio:
+  a media file dropped on the window (or chosen in the dialog) is decoded in
+  pieces of at most 30 s and transcribed through the same Scribe engine as
+  dictation — the file's audio is sent to ElevenLabs like any other — and
+  saved as `<stem>.txt` beside it. Nothing is pasted, saved to History, or
+  processed.
+- `screenshots`: Labs › Screenshots (macOS): ⌘⇧4-style area and window
+  captures to the clipboard and a folder.
+- `middle_mouse_dictation`: Labs › Middle mouse dictation (macOS): a long
+  middle-button press starts a hands-free dictation.
+- `shortcut_pause`: Labs › Pause from menu bar (macOS): a runtime-only pause
+  that makes every capture shortcut inert.
+- `capture_zip`: Labs › Copy a capture as one file: a written Annotate
+  capture goes on the clipboard as one zip instead of image and summary.
+- `calendar_menu`: upcoming meetings in the macOS menu bar, built purely
+  from the meeting controller's state.
+- `agent_install`: the hex-annotate skill in coding agents' folders and hex
+  on PATH, behind the Annotate pane's Agents section.
+- `voice_remote`: Labs › Voice remote (Dev, macOS): a deterministic FSM that
+  parses the Scribe transcript of a command dictation into cursor-free
+  scrolling, OpenCode session switching, and "go back" — it parses text, it
+  never transcribes audio itself.
+- `apple_cleanup` (`dictation/apple_cleanup.rs`): Labs › Clean up with Apple
+  Intelligence: one short conservative on-device rewrite pass over a macOS
+  dictation, instead of the OpenCode rewrite. Text processing only, never
+  transcription; upstream's bundled CoreML cleanup tagger is not in this
+  fork.
+- `rune_ui/modes/neutral_voice`, `rune_ui/modes/prompt_rewrite`: the Modes
+  editor's Labs rows for rewriting a mode's dictations into neutral wording
+  or a short prompt, through the mode's OpenCode rewrite.
 - `capture_host`: Scrawl's capture engine (the `scrawl-capture` crate in
   `crates/capture`, copied from Scrawl's `engine/split` at `e351ddb` and
   kept out of the workspace; `scripts/check` names it on macOS) hosted in
   Hex as Annotate (its user-facing name; code keeps `capture`;
   `docs/plans/capture-in-hex.md`),
   compiled as `cfg(hex_capture)` into every macOS, Linux, and Windows build
-  (`scripts/build-app.sh` bundles and signs `scrawl-helper` beside `hex`).
+  (`scripts/build-app.sh` bundles and signs `scrawl-helper` beside `hex`). The vendored engine's own on-device transcription (SpeechAnalyzer on macOS, parakeet on Windows, the live SpeechAnalyzer stream, and the Apple fallback when another engine fails) is neutered in the crate: narration always goes to ElevenLabs through the host-injected transcriber, and a failure records a missing transcript instead of falling back.
   Everything here is shared by every OS; the engine's own platform
   adapter (`crates/capture/src/capture/{macos,linux,windows}.rs`) is the seam for
   the screen, window and area source, cursor, permission flow, and encoder.
@@ -824,26 +881,28 @@ CoreAudio formats, AppleScript details, or event serialization.
   separate pre-roll setting. Capture has
   no automatic duration limit; release or
   an explicit stop ends it.
-- Only Toggle mode has a cancel (#786, #1022), except a Labs › Caps Lock
-  dictation capture, which is hands-free in every shortcut mode and whose own
-  machine always cancels on Escape. Its cancel shortcut
-  (`cancel_hotkey`, Escape by default, rebindable in General under Shortcut
-  mode) discards the active recording with the cancel tone: nothing is
+- A cancel discards the active recording with the cancel tone: nothing is
   transcribed, pasted, or saved to History, and jobs already transcribing
-  always finish. Hex takes the key only while a toggled recording runs, and
-  then keeps it (repeats and release included) from the app in front; idle,
-  and always in Hold mode, it stays with every app. macOS suppresses it in
-  the session tap only while the listener arms it (`set_takes_cancel`),
-  Windows' hook only while its capture records, and X11 grabs it only for
-  the recording. A shortcuts portal holds a key for as long as Hex runs, so
-  on Wayland Hex binds nothing for it and Settings says to bind
-  `hex dictation cancel` in the desktop. `hex dictation cancel` discards
-  whatever records, in any mode. Hold mode has no cancel: Escape ends no
-  capture there, not even as a chord, except a Labs › Caps Lock dictation
-  capture, whose own machine always cancels on Escape. Every other intentional
-  dictation finishes and pastes; only short taps, chords, and silent captures
-  discard, and Hex itself ends a capture only when its input or microphone is
-  lost.
+  always finish. Three cancels exist (#786, #1022, and upstream's later
+  hold-mode Escape): Toggle mode's cancel shortcut (`cancel_hotkey`, Escape
+  by default, rebindable in General under Shortcut mode) acts while a toggled
+  recording runs; in Hold mode, Escape going down while the shortcut is
+  still held past the hold threshold cancels the hold (it arrives as a chord
+  such as Option-Escape, never bare Escape); and while Labs › Middle mouse
+  dictation is on, Escape cancels any hands-free capture, whichever input
+  started it. A hands-free capture otherwise never takes Escape, because
+  there it may be meant for the app in front. Labs › Confirm long cancels (#2845) gates a cancel past
+  ten seconds behind a confirming second press. Hex takes the cancel key
+  only while a recording it can cancel runs, and then keeps it (repeats and
+  release included) from the app in front; idle, it stays with every app.
+  macOS suppresses it in the session tap only while the listener arms it
+  (`set_takes_cancel`), Windows' hook only while its capture records, and
+  X11 grabs it only for the recording. A shortcuts portal holds a key for as
+  long as Hex runs, so on Wayland Hex binds nothing for it and Settings says
+  to bind `hex dictation cancel` in the desktop. `hex dictation cancel`
+  discards whatever records, in any mode. Every other intentional dictation
+  finishes and pastes; only short taps, chords, and silent captures discard,
+  and Hex itself ends a capture only when its input or microphone is lost.
 - A dictation discarded for silence (its loudest 30 ms window under the
   -50 dBFS silence threshold; there is no voice-activity model) is discarded
   quietly on every OS: no error tone, no note, nothing in Settings, and no
@@ -1075,8 +1134,10 @@ CoreAudio formats, AppleScript details, or event serialization.
   command waits, at most 60 s, for the text, processed as a paste. It never
   pastes, even on failure or timeout; no speech exits 4. History records it as
   Printed and Paste Last skips it.
-- Option-Shift-V pastes the last completed dictation. Option-Control-V pastes
-  completed meeting turns added since the previous successful invocation.
+- Option-Shift-V pastes the last completed dictation. Upstream's meeting-paste
+  shortcut (Option-Control-V) was dropped upstream in #2469 and this fork
+  follows that removal; only the historical `MeetingPasted` event rendering
+  remains.
 - Do not persist captured audio by default, with one exception: the clip of
   a dictation whose transcription failed is kept so it is not lost
   (`failed-dictations/`, owner-only, at most 20 clips and 7 days). Explicit
@@ -1154,7 +1215,7 @@ CoreAudio formats, AppleScript details, or event serialization.
   launch with Meetings on runs the final pass through the dictation engine
   (or its own transcriber after 30 s without an engine).
 - Every in-call meeting view and copy (the Meetings pane,
-  Option-Control-V, provisional titles, `hex meetings`, and MCP) reads the
+  provisional titles, `hex meetings`, and MCP) reads the
   rolling transcript, which publishes only entries no later chunk
   can replace; after Stop they read the final transcript.
 - Meeting system audio uses a Core Audio process tap on macOS (System Audio
@@ -1697,10 +1758,18 @@ seam once there are two real adapters or a current test requires substitution.
 
 `ROADMAP.md` is the work list. Keep these constraints visible:
 
-- Nothing has been measured against the real ElevenLabs service: make one
-  real dictation, a live session, a meeting chunk, and a failed-then-retried
-  clip with an API key before relying on any of them, and record the latency.
-- The Windows code has not been run and the macOS code has not been compiled
+- Only the command line, the batch request, the key check, and one realtime
+  session ever ran against the real ElevenLabs service (2026-11-11). Make one
+  real dictation in the app, a meeting chunk, and a failed-then-retried clip
+  with an API key before relying on any of them, and record the latency with
+  `scripts/scribe-latency.py`.
+- The 2026-12 upstream sync (981 commits) merged here compiles and passes its
+  tests on macOS only. Before relying on it: build and install it on Linux,
+  make a real dictation there, and regenerate the goldens on Linux
+  (`HEX_UPDATE_GOLDENS=1 cargo test --locked --bin hex rune_ui`), reviewing
+  every changed image; the merged tree carries upstream's goldens, which do
+  not show this fork's API-key UI.
+- The Windows code has not been run and the macOS code has not been run
   in this fork. Treat both as unverified until a build on that OS says
   otherwise.
 - Validate native Wayland on a real compatible compositor, including physical

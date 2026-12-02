@@ -33,6 +33,12 @@ pub enum ModelCommand {
         #[command(flatten)]
         output: Output,
     },
+    /// Swap the dictation language with the saved other one, as the Labs ›
+    /// Model switch shortcut does. Needs a running Hex.
+    Switch {
+        #[command(flatten)]
+        output: Output,
+    },
     /// The model, its language, the API key in use, and where audio is
     /// sent. Runs here, with or without Hex.
     Status {
@@ -68,6 +74,7 @@ pub(super) fn run(command: ModelCommand) -> u8 {
             language,
             output,
         } => use_model(&model, language.as_deref(), output),
+        ModelCommand::Switch { output } => send(ControlCommand::ModelSwitch, output),
         ModelCommand::Status { output } => status(output),
         ModelCommand::Check { output } => print(key::check(), output),
         ModelCommand::Transcribe {

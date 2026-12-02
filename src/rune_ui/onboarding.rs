@@ -74,12 +74,17 @@ pub(super) fn poll(ui: &mut Ui) -> bool {
     let accessibility_stale = ui
         .platform
         .stale(crate::desktop::onboarding::PermissionKind::Accessibility);
+    let accessibility_split = ui.platform.accessibility_split;
+    let accessibility_restart_done = ui.platform.accessibility_restart_done;
     let live = ui.live();
     let Some(tour) = &mut ui.tour else {
         return false;
     };
     let before = tour.flow.view();
     let step = before.step;
+    tour.flow.set_post_event_split(accessibility_split);
+    tour.flow
+        .set_post_event_restart_done(accessibility_restart_done);
     let mut effect = tour.flow.on(Input::Status(status));
     tour.flow.set_accessibility_stale(accessibility_stale);
     if tour
@@ -91,6 +96,9 @@ pub(super) fn poll(ui: &mut Ui) -> bool {
             effect = tour.flow.on(Input::Continue);
         }
     }
+    // Every permission on and an API key set: nothing is left to set up, so
+    // the tour counts as completed even before Hex is ready closes it. A
+    // skipped key never completes here; Start using Hex records it.
     if status.ready() && !tour.completed {
         tour.completed = true;
         if live && let Err(error) = crate::desktop::onboarding::record_completion() {
@@ -147,12 +155,22 @@ fn apply(ui: &mut Ui, effect: Effect) {
             crate::desktop::onboarding::PermissionAction::ResetAndPrompt(kind),
         )),
         Effect::Relaunch => ui.ask(PlatformRequest::Relaunch),
-        Effect::Finish => {
-            ui.tour = None;
-            ui.first_run = None;
-        }
+        Effect::Finish => close(ui, true),
         Effect::None => {}
     }
+}
+
+/// Closes onboarding. Only a `finished` tour is recorded complete; until
+/// then its saved step is the record, so a relaunch resumes there.
+pub(super) fn close(ui: &mut Ui, finished: bool) {
+    if finished
+        && ui.live()
+        && let Err(error) = crate::desktop::onboarding::record_completion()
+    {
+        tracing::warn!(%error, "could not record onboarding completion");
+    }
+    ui.tour = None;
+    ui.first_run = None;
 }
 
 /// A first run at `step`, with no API key set yet.
@@ -265,10 +283,9 @@ mod tests {
     fn mac_stale_fixture_marks_accessibility_stale_and_dispatches_reset() {
         let mut ui = crate::rune_ui::mac_fixture();
         mac_fixture(&mut ui, MacStep::SetupStale);
-        let rows = ui.tour.as_ref().unwrap().flow.view().rows;
-        assert!(
-            rows.iter()
-                .any(|row| row.item == SetupItem::Accessibility && row.status == ItemStatus::Stale)
+        assert_eq!(
+            ui.tour.as_ref().unwrap().flow.view().accessibility,
+            ItemStatus::Stale
         );
         input(&mut ui, Input::Grant(SetupItem::Accessibility));
         assert!(

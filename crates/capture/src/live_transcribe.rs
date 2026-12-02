@@ -29,9 +29,9 @@ const TAIL_TIMEOUT: Duration = Duration::from_secs(6);
 /// Whether recordings should start a live transcription now. It streams to `scrawl-helper`'s
 /// SpeechAnalyzer, so only on macOS (Windows transcribes after the recording).
 pub fn wanted() -> bool {
-    cfg!(target_os = "macos")
-        && crate::handoff::experiment(crate::handoff::LIVE_TRANSCRIBE)
-        && crate::transcribe::Engine::preferred() == crate::transcribe::Engine::Apple
+    // Hex fork: live narration never streams to the on-device SpeechAnalyzer;
+    // every transcript comes from ElevenLabs after the recording.
+    false
 }
 
 pub struct Live {

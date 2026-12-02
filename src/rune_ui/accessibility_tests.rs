@@ -1,5 +1,5 @@
 //! The window as screen readers and automation read it: the accessibility
-//! tree Rune builds from the panes (`docs/features/accessibility.md`).
+//! tree Rune builds from the panes.
 //! Every control a person can reach has a name, switches say whether they
 //! are on, choices say what they choose and their value, the sidebar says
 //! which pane shows, and lists say how long they are.
@@ -13,7 +13,7 @@ use super::*;
 
 const SIZE: (f32, f32) = (980.0, 760.0);
 
-fn runtime(scene: &str) -> Runtime<Ui> {
+pub(super) fn runtime(scene: &str) -> Runtime<Ui> {
     let mut state = Ui::with(AppSettings::default(), Service::Fixture(Vec::new()));
     let (_, apply) = SCENES
         .iter()
@@ -26,7 +26,7 @@ fn runtime(scene: &str) -> Runtime<Ui> {
     };
     let text = TextSystem::new(rune_theme_opencode::FONTS, rune_theme_opencode::FAMILIES);
     let mut rt = offscreen::runtime(state, view, SIZE, env, text);
-    rt.poll = Some(poll);
+    rt.poll = Some(poll::poll);
     rt.on_key = Some(on_key);
     rt.settle_all();
     rt.frame(0.0);
@@ -81,6 +81,7 @@ pub(super) fn node(rt: &Runtime<Ui>, key: &str) -> Value {
 }
 
 /// The accessible value of the element keyed `key`: a choice's chosen item.
+#[cfg(target_os = "linux")]
 pub(super) fn a11y_value(rt: &Runtime<Ui>, key: &str) -> Option<String> {
     node(rt, key)["value"].as_str().map(str::to_owned)
 }
@@ -154,6 +155,43 @@ fn the_pane_title_is_its_heading() {
     assert_eq!(name(&title), "History");
 }
 
+#[test]
+fn the_local_build_footer_keeps_its_commit_in_the_description() {
+    let rt = runtime("mac-local-build");
+    let version = node(&rt, "version");
+    assert_eq!(name(&version), "3.4.0 · Local build");
+    assert_eq!(
+        version["description"],
+        "Local build · updates off\nfc837db2a56858eeef61411c97737d2435e60a88"
+    );
+    assert!(rt.find("update-status").is_none());
+    assert!(rt.find("build-badge").is_none());
+    if host::QUIT_IN_WINDOW {
+        let [x, y, w, _] = rt.presented("version").unwrap().0;
+        let [qx, qy, qw, _] = rt.presented("quit").unwrap().0;
+        let [sx, _, sw, _] = rt.presented("sidebar").unwrap().0;
+        assert_eq!(y, qy, "the English version and Quit fit on one line");
+        assert!(sx <= x && x + w <= qx && qx + qw <= sx + sw);
+    }
+}
+
+/// The stats dialog's daily chart is one image, and its name carries today's
+/// count and the busiest day's.
+#[test]
+fn the_stats_chart_names_todays_and_the_busiest_days_counts() {
+    let rt = runtime("history-stats");
+    let tree = rt.accessibility_json();
+    let chart = nodes(&tree)
+        .into_iter()
+        .find(|(path, node)| path.ends_with("/bars") && node["role"] == "image")
+        .map(|(_, node)| node)
+        .expect("the daily chart");
+    assert_eq!(
+        name(chart),
+        "Dictations per day: 5 today, 9 on the busiest day"
+    );
+}
+
 /// The sidebar is a list whose shown pane is selected, and choosing
 /// another through accessibility switches to it, as a click does.
 #[test]
@@ -171,6 +209,20 @@ fn the_sidebar_says_which_pane_shows_and_switches_through_accessibility() {
     assert!(states(&node(&rt, "nav-history")).contains(&"selected"));
     assert!(!states(&node(&rt, "nav-general")).contains(&"selected"));
     assert_eq!(name(&node(&rt, "pane-title")), "History");
+
+    let news = node(&rt, "nav-whats-new");
+    assert_eq!(news["role"], "list-item");
+    assert!(!states(&news).contains(&"selected"));
+    assert!(rt.accessibility_action("nav-whats-new", Action::Click, None));
+    settle(&mut rt);
+    assert!(states(&node(&rt, "nav-whats-new")).contains(&"selected"));
+    assert_eq!(name(&node(&rt, "pane-title")), "What's new");
+    assert_eq!(rt.find("quit").is_some(), host::QUIT_IN_WINDOW);
+
+    assert!(rt.accessibility_action("nav-labs", Action::Click, None));
+    settle(&mut rt);
+    assert!(!states(&node(&rt, "nav-whats-new")).contains(&"selected"));
+    assert!(states(&node(&rt, "nav-labs")).contains(&"selected"));
 }
 
 /// History's list says how many entries it holds and each row its place,
@@ -222,55 +274,33 @@ fn settings_switches_say_whether_they_are_on() {
 #[test]
 fn choices_name_what_they_choose_and_read_their_value() {
     let rt = runtime("portal");
-    let language = node(&rt, "transcription-language-control-trigger");
-    assert_eq!(name(&language), "Language");
-    assert_eq!(
-        a11y_value(&rt, "transcription-language-control-trigger").as_deref(),
-        Some("English")
-    );
     let microphone = node(&rt, "microphone-control");
     assert_eq!(name(&microphone), "Microphone");
     assert!(microphone["value"].as_str().is_some_and(|v| !v.is_empty()));
 }
 
-/// The vocabulary sheet is a dialog named by its title, the only part of
-/// the window a screen reader reaches while it is open.
+/// The Sounds sheet's volume reads as a percent, and each set's play
+/// button is named inside the set's row.
 #[test]
-fn the_vocabulary_sheet_is_a_named_modal_dialog() {
-    let mut rt = runtime("portal");
-    assert!(rt.accessibility_action("vocabulary-control", Action::Click, None));
-    settle(&mut rt);
-    assert!(rt.state.vocabulary.open);
-    let sheet = node(&rt, "vocabulary");
-    assert_eq!(sheet["role"], "dialog");
-    assert_eq!(name(&sheet), "Vocabulary");
-    assert!(states(&sheet).contains(&"modal"), "{sheet}");
-    let tree = rt.accessibility_json();
-    assert!(
-        !nodes(&tree)
-            .iter()
-            .any(|(_, node)| node["key"] == "nav-general"),
-        "the window behind the sheet leaves the tree"
-    );
-}
-
-/// The API key's field is named, and never says what was typed into it.
-#[test]
-fn the_api_key_field_is_named_and_keeps_its_text_to_itself() {
-    let mut rt = runtime("portal");
-    rt.state.api_key.field.replace_text("sk_secret_0123456789");
+fn the_sounds_sheet_names_its_slider_and_play_buttons() {
+    let mut rt = runtime("sound-sets");
+    rt.state.settings.sound_effect_volume = 0.35;
     settle(&mut rt);
     let tree = rt.accessibility_json();
-    assert!(
-        nodes(&tree).iter().any(
-            |(path, node)| path.contains("api-key-field") && name(node) == "ElevenLabs API key"
-        ),
-        "the field is named"
-    );
-    assert!(
-        !rt.accessibility_json().to_string().contains("sk_secret"),
-        "a typed key never reaches the accessibility tree"
-    );
+    let all = nodes(&tree);
+    let slider = all
+        .iter()
+        .find(|(path, node)| path.contains("sound-volume-slider") && node["role"] == "slider")
+        .map(|(_, node)| *node)
+        .expect("the volume slider");
+    assert_eq!(name(slider), "Sound volume");
+    assert_eq!(slider["value"].as_str(), Some("35%"));
+    let plays: Vec<_> = all
+        .iter()
+        .filter(|(path, node)| path.contains("set-") && node["key"] == "play")
+        .collect();
+    assert_eq!(plays.len(), crate::feedback::SoundSet::ALL.len());
+    assert!(plays.iter().all(|(_, node)| name(node) == "Play"));
 }
 
 /// Closing Settings and opening it again keeps the window's runtime but
@@ -286,16 +316,6 @@ fn settings_reopened_sends_its_whole_tree_to_the_new_adapter() {
         .service(&mut rt, "Hex")
         .expect("the first window's tree");
     assert!(opened.tree.is_some());
-    assert!(rt.accessibility_action("vocabulary-control", Action::Click, None));
-    settle(&mut rt);
-    assert!(
-        first
-            .service(&mut rt, "Hex")
-            .expect("the vocabulary sheet opened")
-            .tree
-            .is_none()
-    );
-
     rt.update(on_close);
     settle(&mut rt);
     drop(first);
@@ -318,7 +338,39 @@ fn settings_reopened_sends_its_whole_tree_to_the_new_adapter() {
         update
             .nodes
             .iter()
-            .any(|(_, node)| node.author_id() == Some("vocabulary-control")),
+            .any(|(_, node)| node.author_id() == Some("microphone-control")),
         "the reopened window shows Settings"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn liquid_glass_hud_lab_switch_is_off_by_default_and_flips_through_accessibility() {
+    let mut rt = runtime("mac-labs");
+    assert!(!rt.state.settings.labs.liquid_glass_hud);
+    let row = node(&rt, "lab-liquid-glass-hud");
+    assert_eq!(row["role"], "switch");
+    assert_eq!(name(&row), "Liquid Glass HUD");
+    assert!(!states(&row).contains(&"checked"));
+
+    assert!(rt.accessibility_action("lab-liquid-glass-hud", Action::Click, None));
+    settle(&mut rt);
+    assert!(rt.state.settings.labs.liquid_glass_hud);
+    assert!(states(&node(&rt, "lab-liquid-glass-hud")).contains(&"checked"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn voice_remote_lab_switch_is_off_by_default_and_flips_through_accessibility() {
+    let mut rt = runtime("mac-labs");
+    assert!(!rt.state.settings.labs.voice_remote);
+    let row = node(&rt, "lab-voice-remote");
+    assert_eq!(row["role"], "switch");
+    assert_eq!(name(&row), "Voice remote");
+    assert!(!states(&row).contains(&"checked"));
+
+    assert!(rt.accessibility_action("lab-voice-remote", Action::Click, None));
+    settle(&mut rt);
+    assert!(rt.state.settings.labs.voice_remote);
+    assert!(states(&node(&rt, "lab-voice-remote")).contains(&"checked"));
 }

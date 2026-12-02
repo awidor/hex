@@ -9,6 +9,7 @@ use crate::control::{
     settings::SettingValue,
 };
 use crate::dictation::vocabulary::VocabularyEntry;
+use scrawl_capture::model::format_length;
 
 /// Prints `reply` and returns its exit code.
 pub(crate) fn print(reply: ControlReply, output: Output) -> u8 {
@@ -79,8 +80,11 @@ pub(super) fn human_scrawl_capture(report: &crate::control::ScrawlCaptureReport)
             .missing_transcript
             .as_ref()
             .map_or_else(String::new, |why| format!(", no transcript ({why})"));
+        let stopped = last.audio_stopped_at_ms.map_or_else(String::new, |at| {
+            format!(", audio stopped at {}", format_length(at))
+        });
         out.push_str(&format!(
-            "Last: {} {}{words}{gaps}{missing}\n",
+            "Last: {} {}{words}{gaps}{stopped}{missing}\n",
             last.stage,
             last.bundle.display()
         ));
@@ -149,6 +153,12 @@ pub(super) fn human_capture_detail(detail: &crate::control::ScrawlCaptureDetail)
     }
     if let Some(note) = &detail.note {
         out.push_str(&format!("\nNote: {note}\n"));
+    }
+    if let Some(at) = detail.audio_stopped_at_ms {
+        out.push_str(&format!(
+            "\nAudio stopped at {}; the rest of this capture has no audio.\n",
+            format_length(at)
+        ));
     }
     match (&detail.missing_transcript, detail.transcript.trim()) {
         (Some(why), _) => out.push_str(&format!("\nNo transcript: {why}\n")),

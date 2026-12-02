@@ -59,6 +59,32 @@ hex vocabulary                           // vocabulary.cli
 ├── remove <term> -> Any case
 └── Running Hex saves and reloads settings; an open window adopts the change
 
+Words on screen (Labs, macOS, off)       // vocabulary.screen; screen_vocabulary.rs
+├── Labs › Words on screen: the uncommon names and terms visible in the
+│   focused window are read once for a dictation and join that one
+│   dictation's keyterms, ahead of the saved list (at most 24)
+├── A term already saved keeps its casing and "sounds like" spellings
+├── Nothing is saved or logged; the terms leave with the capture
+└── check: a_captures_screen_terms_take_top_priority_slots_and_leave_with_it
+    in dictation/vocabulary.rs (pure; not run against a live window)
+
+Vocabulary files (Labs, off)             // vocabulary.files; dictation/vocabulary/csv.rs
+├── Labs › Vocabulary files -> the sheet gains import and export
+├── CSV in Microsoft Teams' custom-dictionary columns ("Term (required)",
+│   "Sounds like", and two more only other tools read); the first two are read
+├── Import merges: an existing term gains the file's spellings, a new term is
+│   added; rows that do not fit the limits are skipped and counted
+└── Export writes the list with the same header
+
+Vocabulary menu (Labs, macOS, off)       // vocabulary.menu; status_item/vocabulary_menu.rs
+└── The menu bar gains Vocabulary ▸: add a term, open the Vocabulary sheet,
+    and the newest five saved terms
+
+Learn from corrections (Labs, macOS, off)  // vocabulary.learn
+└── When you fix a name in text Hex just pasted, the corrected spelling joins
+    the vocabulary; Hex watches only that field, for up to 5 minutes, and
+    sends nothing anywhere
+
 A mode's own vocabulary                  // vocabulary.modes; DictationMode::vocabulary
 ├── settings.json `dictation_processing.modes[].vocabulary`, same entries; no
 │   window editor yet (Output lists it as the mode's first step; Edit with
@@ -134,8 +160,6 @@ Checks: `dictation::vocabulary::tests` (`plain_terms_load_and_save_as_strings`,
 `clamped_adds_keep_the_term_and_the_spellings_that_fit`,
 `removing_ignores_case`, `sounds_like_splits_on_commas`,
 `saved_entries_read_without_loading_settings`,
-`keyterms_are_the_terms_scribe_accepts_in_list_order`,
-`every_saved_term_fits_scribes_keyterm_limit`,
 `a_modes_terms_come_first_and_each_term_once`,
 `only_dictation_hears_with_the_focused_modes_terms`,
 `hints_fold_into_the_list_without_duplicates`,
@@ -172,7 +196,6 @@ trip in control.rs; `vocabulary_lists_terms_with_their_spellings` in
 No test covers the Labs gate or the switch inside `keyterms()`. Unverified in
 this fork: the sheet and its switch (macOS: not compiled; Windows:
 type-checked by cross compilation only; Linux: compiled and unit-tested), and
-any effect of keyterms on a transcript, since no request was made to
-ElevenLabs ([transcription.md](transcription.md#not-verified)). Not yet
+any effect of keyterms on a transcript — the pre-merge ElevenLabs run accepted them but did not inspect their effect ([transcription.md](transcription.md#not-verified)). **The 2026-12 upstream merge is unverified:** the full test suite is still being fixed, goldens need regeneration on Linux, and nothing was runtime-tested after the merge; the screen-vocabulary, files, menu, and learn-from-corrections blocks above describe merged-in upstream behavior checked only by unit tests. Not yet
 observed: the sheet edited in a running Hex, a CLI edit against a running Hex,
 or a rewrite with a live provider.

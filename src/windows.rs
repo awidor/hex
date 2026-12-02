@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use color_eyre::Result;
 use color_eyre::eyre::{WrapErr, bail, eyre};
 use windows_sys::Win32::System::Console::{
@@ -35,6 +35,7 @@ use crate::transcription::scribe::ScribeTranscriber;
 #[command(
     name = "hex",
     version = crate::VERSION,
+    long_version = option_env!("HEX_LOCAL_LONG_VERSION"),
     about = "Hex dictation for Windows",
     long_about = "Hex dictation for Windows.\n\n\
         Control commands (status, dictation, settings, model, window, …) drive the one running \
@@ -69,7 +70,7 @@ enum Command {
         #[command(flatten)]
         selection: SelectionArgs,
     },
-    /// Record one microphone capture and transcribe it.
+    /// Record one microphone capture and transcribe it locally.
     Record {
         /// Select an input device by a case-insensitive name fragment.
         #[arg(long)]
@@ -122,8 +123,8 @@ impl SelectionArgs {
 /// Loads DLLs only from System32 and Hex's own folder, never the current
 /// folder or PATH. Another app's incompatible `dxcompiler.dll` on PATH
 /// crashed Hex at its first shader compile (#587), and a DLL planted on PATH
-/// must not load into Hex. Hex's own imports loaded before this; Windows,
-/// the GPU drivers, and COM load theirs by full path.
+/// must not load into Hex. Hex's own imports were loaded before this;
+/// Windows, the GPU drivers, and COM load theirs by full path.
 pub(crate) fn restrict_dll_search() -> std::io::Result<()> {
     use windows_sys::Win32::System::LibraryLoader::{
         LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
@@ -148,7 +149,7 @@ pub fn run(shutdown: &'static AtomicBool) -> Result<()> {
     // Control and read commands talk to the running Hex or read files: no
     // log, lock, or Hex of their own.
     if let Command::Control(command) = command {
-        crate::control::cli::finish(crate::control::cli::run(command));
+        crate::control::cli::finish(crate::control::cli::run(command, Cli::command));
     }
     // A headless render (`--snap`) draws fixtures without starting the
     // runtime or touching the data folder, and prints to the terminal that
@@ -178,14 +179,15 @@ pub fn run(shutdown: &'static AtomicBool) -> Result<()> {
                 fallback_to_default_device: false,
                 ..crate::windows::dictation::WindowsDictationConfig::from_settings(&settings)
             };
-            let _personal_commands =
-                crate::app_settings::transformations_used(&settings.dictation_processing)
-                    .then(|| {
-                        crate::personal_commands::PersonalCommands::start(
-                            config.transformations.clone(),
-                        )
-                    })
-                    .flatten();
+            let _personal_commands = crate::personal_commands::host_needed(
+                crate::personal_commands::custom_transformations_selected(
+                    &settings.dictation_processing,
+                ),
+            )
+            .then(|| {
+                crate::personal_commands::PersonalCommands::start(config.transformations.clone())
+            })
+            .flatten();
             // Settings a foreground listener loaded stay as they are, and
             // only its shortcut drives it.
             crate::windows::dictation::run(
@@ -453,6 +455,11 @@ fn capture(
                 fail_capture(&events, &device_name, &error)?;
                 bail!(error);
             }
+            AudioInputEvent::StreamReconfigured => {
+                let error = "microphone reconfigured".to_owned();
+                fail_capture(&events, &device_name, &error)?;
+                bail!(error);
+            }
         }
     }
     drop(input);
@@ -550,7 +557,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_language_selects_scribe_in_that_language() {
+    fn the_cli_prints_completion_scripts() {
+        use clap::CommandFactory;
+        use clap_complete::Shell;
+
+        for shell in [Shell::Bash, Shell::Zsh, Shell::Fish] {
+            let mut script = Vec::new();
+            clap_complete::generate(shell, &mut Cli::command(), "hex", &mut script);
+            let script = String::from_utf8(script).expect("a completion script is UTF-8");
+            assert!(
+                script.contains("dictation"),
+                "{shell:?} script has no dictation"
+            );
+            assert!(
+                script.contains("stream-bench"),
+                "{shell:?} script has no Windows-only stream-bench command"
+            );
+        }
+    }
+
+    #[test]
+    fn a_language_selection_resolves_to_scribe() {
         let selection = SelectionArgs {
             language: "pl".into(),
         }
@@ -569,9 +596,9 @@ mod tests {
     }
 
     #[test]
-    fn a_language_that_is_not_a_code_is_rejected() {
+    fn a_language_scribe_does_not_speak_is_rejected() {
         let result = SelectionArgs {
-            language: "polish".into(),
+            language: "not-a-language".into(),
         }
         .resolve();
 

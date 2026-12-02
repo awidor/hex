@@ -126,6 +126,7 @@ pub(crate) enum Command {
     #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     Run(Box<dyn FnOnce(&mut Model) + Send>),
     /// Replaces the model with one for `selection` (another language).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Reload(crate::transcription::models::TranscriptionSelection),
     Background {
         /// The dictation generation when the work was submitted.
@@ -211,6 +212,15 @@ impl Yielding {
     }
 
     fn close(&self) {
+        self.open.store(false, Ordering::Release);
+    }
+}
+
+impl Drop for Yielding {
+    /// Dropping a handle always marks the stream closed: a feed error,
+    /// cancel, preemption, refused begin, or an unread command dropped at
+    /// shutdown can never leave the owner waiting on a dead stream.
+    fn drop(&mut self) {
         self.open.store(false, Ordering::Release);
     }
 }
@@ -699,6 +709,7 @@ impl TranscriptionEngine {
     /// Finishes a capture with its complete 16 kHz clip. Without a stream,
     /// or when the stream's text is not the one to use, the whole clip is
     /// transcribed.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn finish(&self, stream: Option<LiveStream>, clip: Vec<f32>) -> Result<PendingTranscript> {
         self.finish_with(
             stream,
@@ -806,6 +817,7 @@ impl TranscriptionEngine {
 
     /// Replaces the model with one for `selection` after every command
     /// already sent.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn reload(
         &self,
         selection: crate::transcription::models::TranscriptionSelection,

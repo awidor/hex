@@ -27,6 +27,7 @@ use crate::transcription::models::{AUTO_LANGUAGE, TranscriptionSelection, valida
 use crate::transcription::transcript::{TimestampLevel, Transcript};
 
 /// A word or segment's start and end (ms from the clip's start) and text.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub type TimedSpan = (i64, i64, String);
 
 /// Which model's text a dictation pastes.
@@ -44,15 +45,6 @@ pub enum FinalText {
 
 impl FinalText {
     pub const ALL: [Self; 2] = [Self::Batch, Self::Live];
-
-    /// The name settings save it under.
-    #[cfg(test)]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Batch => "batch",
-            Self::Live => "live",
-        }
-    }
 }
 
 /// Settings › General › Transcription (`scribe` in `settings.json`).
@@ -270,6 +262,7 @@ impl ScribeTranscriber {
     }
 
     /// Text and word times (ms from the clip's start) for a capture.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn transcribe_words(&mut self, samples: &[f32]) -> Result<(String, Vec<TimedSpan>)> {
         let transcript = self.request(samples, true)?;
         let words = transcript
@@ -366,13 +359,6 @@ impl WarmScribe {
             .as_mut()
             .ok_or_else(|| eyre!("the transcriber is unavailable"))
     }
-}
-
-/// Transcribes a WAV file's bytes with `selection`, for `hex transcribe`.
-pub fn transcribe_wav_bytes(wav: &[u8], selection: &TranscriptionSelection) -> Result<String> {
-    let clip = crate::transcription::service::AudioClip::decode_wav(std::io::Cursor::new(wav))
-        .map_err(|error| eyre!("{error:?}"))?;
-    ScribeTranscriber::load(selection)?.transcribe(clip.samples())
 }
 
 /// Checks a key against ElevenLabs without sending audio or spending quota:

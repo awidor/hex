@@ -7,9 +7,13 @@
 //! heard no speech. Nothing here launches Hex except `start` and `restart`.
 
 use std::io::Write;
+pub(crate) mod annotate_read;
+mod completions;
 mod human;
 mod key;
+mod launch;
 mod model;
+mod progress;
 mod transcribe;
 
 use clap::{Args, Subcommand};
@@ -73,8 +77,9 @@ pub enum ControlCli {
     Dictation {
         #[arg(value_enum)]
         action: CaptureAction,
-        /// With `stop`: wait for the transcript and print it instead of
-        /// pasting it. Exits 4, printing nothing, when no speech was heard.
+        /// With `start` (macOS) or `stop`: answer with the transcript
+        /// instead of pasting it. A printing start waits for its recording to
+        /// end. Exits 4, printing nothing, when no speech was heard.
         #[arg(long)]
         print: bool,
         /// With `start` or `toggle`: paste the transcript as heard,
@@ -98,12 +103,13 @@ pub enum ControlCli {
         #[command(flatten)]
         output: Output,
     },
-    /// Transcribe a WAV file and print the text (Labs › Transcribe files).
+    /// Transcribe an audio or video file and print the text.
     ///
-    /// The file's audio is sent to ElevenLabs. Nothing is pasted, saved to
-    /// History, or processed.
+    /// Reads WAV, M4A/MP4/MOV (AAC, ALAC), CAF, AIFF, MP3, FLAC, Ogg and
+    /// WebM (Vorbis, Opus); the audio is sent to ElevenLabs. Works with Hex
+    /// stopped. Nothing is pasted, saved to History, or processed.
     Transcribe {
-        /// The WAV file to transcribe.
+        /// The recording to transcribe.
         file: std::path::PathBuf,
         /// The model id; only `scribe_v3`, the default.
         #[arg(long)]
@@ -210,6 +216,13 @@ pub enum ControlCli {
         #[command(subcommand)]
         command: CaptureCommand,
     },
+    /// Print a shell completion script for `hex` (bash, zsh, fish, elvish,
+    /// or PowerShell).
+    Completions {
+        /// The shell to print a completion script for.
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
     /// Print Hex's recent log lines; works without Hex running.
     Logs {
         /// Read process.log (Rust and native diagnostics) instead of the
@@ -276,8 +289,8 @@ pub enum SettingsCommand {
 pub enum OnboardingCommand {
     /// Open the first-run onboarding in the window now, as on a new install.
     ///
-    /// Forgets that onboarding finished. Settings, history, the API key, and permissions
-    /// stay, so their steps pass at once.
+    /// Forgets that onboarding finished. Settings, history, models, and permissions stay,
+    /// so their steps pass at once.
     #[command(visible_alias = "restart")]
     Reset {
         #[command(flatten)]
@@ -296,19 +309,6 @@ pub enum WindowCommand {
     },
     /// Close the window. Hex keeps running in the menu bar.
     Hide {
-        #[command(flatten)]
-        output: Output,
-    },
-    /// Labs: open the window on a playground story by its path, name, or
-    /// slug (`Prototypes/HUD/Processing`, `prototypes-hud-processing`).
-    Story {
-        story: String,
-        /// The variant, by number from 1 or by name.
-        #[arg(long)]
-        variant: Option<String>,
-        /// Run the story's `r` trigger once it's open, as pressing R does.
-        #[arg(long)]
-        play: bool,
         #[command(flatten)]
         output: Output,
     },
@@ -351,10 +351,12 @@ pub fn finish(code: u8) -> ! {
     std::process::exit(code.into())
 }
 
-pub fn run(command: ControlCli) -> u8 {
+/// Runs `command`. `top_level` builds this OS's whole `hex` command tree, and
+/// only `completions` asks for it, so no other command pays for it.
+pub fn run(command: ControlCli, top_level: impl FnOnce() -> clap::Command) -> u8 {
     match command {
         ControlCli::Status { output } => send(ControlCommand::Status, output),
-        ControlCli::Start { output } => start(output),
+        ControlCli::Start { output } => launch::start(output),
         ControlCli::Quit { force, output } => send(ControlCommand::Quit { force }, output),
         ControlCli::Restart { force, output } => {
             if !running() {
@@ -362,8 +364,12 @@ pub fn run(command: ControlCli) -> u8 {
                 if crate::linux::service::instance_answers() {
                     return print(restart_older_hex(), output);
                 }
-                return start(output);
+                return launch::start(output);
             }
+            // Hex's instance outlives its local API, so take a handle on the
+            // process to wait for before Hex gets the quit.
+            #[cfg(not(target_os = "macos"))]
+            let restarting = crate::local_api::watch_running();
             #[cfg(target_os = "linux")]
             if let Err(error) = crate::linux::service::prepare_restart() {
                 return print(ControlReply::error("failed", format!("{error:#}")), output);
@@ -375,7 +381,7 @@ pub fn run(command: ControlCli) -> u8 {
                 Ok(ControlResponse {
                     reply: ControlReply::Done { .. },
                     ..
-                }) => print(reopen_after_restart(), output),
+                }) => print(launch::reopen_after_restart(restarting), output),
                 Ok(response) => print(response.reply, output),
                 Err(reply) => print(reply, output),
             }
@@ -411,19 +417,6 @@ pub fn run(command: ControlCli) -> u8 {
                 send(ControlCommand::WindowShow { pane }, output)
             }
             WindowCommand::Hide { output } => send(ControlCommand::WindowHide, output),
-            WindowCommand::Story {
-                story,
-                variant,
-                play,
-                output,
-            } => send(
-                ControlCommand::WindowStory {
-                    story,
-                    variant,
-                    play,
-                },
-                output,
-            ),
         },
         ControlCli::Onboarding {
             command: OnboardingCommand::Reset { output },
@@ -457,6 +450,7 @@ pub fn run(command: ControlCli) -> u8 {
             lines,
             follow,
         } => logs(process, lines, follow),
+        ControlCli::Completions { shell } => completions::run(shell, top_level()),
         ControlCli::History(crate::control::transcript_cli::HistoryArgs {
             action: Some(crate::control::transcript_cli::HistoryAction::Clear { yes, output }),
             ..
@@ -495,6 +489,9 @@ fn meetings(command: crate::control::transcript_cli::MeetingsCommand) -> u8 {
         }
         MeetingsCommand::Stop { output } => send(ControlCommand::MeetingStop, output),
         MeetingsCommand::CopyLast { output } => send(ControlCommand::MeetingCopyLast, output),
+        MeetingsCommand::Delete { id, output } => {
+            send(ControlCommand::MeetingDelete { id }, output)
+        }
         command => report(crate::control::transcript_cli::meetings(&command)),
     }
 }
@@ -615,16 +612,35 @@ pub enum CaptureCommand {
         #[command(flatten)]
         output: Output,
     },
+    /// Print a capture's summary, its marks, or its manifest, for a coding agent
+    /// (Labs › Agent tools for captures).
+    Inspect(annotate_read::Inspect),
+    /// A dense sheet of frames around a moment or a mark, for a coding agent
+    /// (Labs › Agent tools for captures).
+    Zoom(annotate_read::Zoom),
+    /// Extract frames across a time range, one PNG each, for a coding agent
+    /// (Labs › Agent tools for captures).
+    Frames(annotate_read::Frames),
+    /// Print the skill that teaches a coding agent to read captures
+    /// (Labs › Agent tools for captures).
+    Skill,
 }
 
 /// Runs `hex capture`: on macOS through the running Hex; on Linux the
 /// folder reads (`list`, `show`, `route`, `send`) run here, and the
 /// recording commands go to the running Hex's listener; on Windows every
-/// command goes to the running Hex. A build without the capture engine
-/// answers `unsupported`.
+/// command goes to the running Hex. The agent reads (`inspect`, `zoom`,
+/// `frames`, and `skill`) run here, in the CLI process, on every OS. A build
+/// without the capture engine answers `unsupported`.
 pub fn capture(command: CaptureCommand) -> u8 {
     use crate::control::{ControlCommand as C, ScrawlCaptureAction as A};
+    // The reads run here, on every OS: they only touch bundle files and the
+    // video decoder, so Hex needn't be running.
     let (command, output) = match command {
+        CaptureCommand::Inspect(args) => return annotate_read::inspect(args),
+        CaptureCommand::Zoom(args) => return annotate_read::zoom(args),
+        CaptureCommand::Frames(args) => return annotate_read::frames(args),
+        CaptureCommand::Skill => return annotate_read::skill(),
         #[cfg(target_os = "linux")]
         CaptureCommand::Start {
             area: Some(area),
@@ -821,7 +837,7 @@ fn apply_offline(values: &serde_json::Map<String, serde_json::Value>) -> Control
                     "Every setting already has its value",
                 ));
             }
-            change.settings.save().map_err(|error| {
+            before.update(&change.settings).map_err(|error| {
                 super::ControlError::new("internal", format!("couldn't save: {error:#}"))
             })?;
             Ok(ControlReply::done(change.message))
@@ -922,158 +938,6 @@ fn restart_older_hex() -> ControlReply {
         std::thread::sleep(Duration::from_millis(200));
     }
     ControlReply::done("Restarted Hex; it isn't answering yet (it may still be starting)")
-}
-
-#[cfg(target_os = "macos")]
-fn start(output: Output) -> u8 {
-    use std::time::{Duration, Instant};
-
-    if let Some(pid) = crate::local_api::running_pid() {
-        return print(
-            ControlReply::unchanged(format!("Hex is already running (pid {pid})")),
-            output,
-        );
-    }
-    let arguments = open_arguments(
-        installed_bundle().as_deref(),
-        crate::app_paths::is_macos_test_build(),
-        std::env::vars_os(),
-    );
-    match std::process::Command::new("/usr/bin/open")
-        .args(arguments)
-        .status()
-    {
-        Ok(status) if status.success() => {}
-        Ok(_) | Err(_) => {
-            return print(
-                ControlReply::error("failed", "couldn't open Hex.app; is it installed?"),
-                output,
-            );
-        }
-    }
-    let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(20) {
-        if let Some(pid) = crate::local_api::running_pid() {
-            return print(
-                ControlReply::done(format!("Started Hex (pid {pid})")),
-                output,
-            );
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    print(
-        ControlReply::done("Opened Hex; it isn't answering yet (setup may be waiting)"),
-        output,
-    )
-}
-
-/// `hex start` on Linux and Windows: a detached `hex app --hidden`, which
-/// forwards to the running Hex, starts its systemd unit, or becomes Hex,
-/// then waits until it answers.
-#[cfg(not(target_os = "macos"))]
-fn start(output: Output) -> u8 {
-    print(start_reply(), output)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn start_reply() -> ControlReply {
-    use std::time::{Duration, Instant};
-
-    if running() {
-        return ControlReply::unchanged("Hex is already running");
-    }
-    #[cfg(target_os = "linux")]
-    if crate::linux::service::instance_answers() {
-        return older_hex();
-    }
-    let executable = match std::env::current_exe() {
-        Ok(executable) => executable,
-        Err(error) => return ControlReply::error("failed", format!("couldn't find hex: {error}")),
-    };
-    let mut command = std::process::Command::new(executable);
-    command
-        .args(["app", "--hidden"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    #[cfg(target_os = "linux")]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: no console, and
-        // Ctrl-C in this terminal doesn't reach it.
-        command.creation_flags(0x0000_0008 | 0x0000_0200);
-    }
-    if let Err(error) = command.spawn() {
-        return ControlReply::error("failed", format!("couldn't start Hex: {error}"));
-    }
-    let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(20) {
-        if running() {
-            return ControlReply::done("Started Hex");
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    ControlReply::done("Started Hex; it isn't answering yet (it may still be starting)")
-}
-
-/// After a restart's quit on Linux and Windows: waits for the old Hex to
-/// go, then starts the new one. A Linux unit restarts by itself.
-#[cfg(not(target_os = "macos"))]
-fn reopen_after_restart() -> ControlReply {
-    use std::time::{Duration, Instant};
-
-    #[cfg(target_os = "linux")]
-    if crate::linux::service::supervised() {
-        return ControlReply::done("Restarting Hex");
-    }
-    let started = Instant::now();
-    while running() {
-        if started.elapsed() > Duration::from_secs(30) {
-            return ControlReply::error(
-                "failed",
-                "Hex is still finishing its work; run `hex start` once it quits",
-            );
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    start_reply()
-}
-
-/// `open` arguments for `hex start`: the caller's `HEX_*` environment, then
-/// the Hex.app this `hex` belongs to, or the installed app by bundle id.
-#[cfg(target_os = "macos")]
-fn open_arguments(
-    bundle: Option<&std::path::Path>,
-    test_build: bool,
-    vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
-) -> Vec<std::ffi::OsString> {
-    let mut arguments = crate::desktop::onboarding::open_env_arguments(vars);
-    match bundle {
-        Some(bundle) => arguments.push(bundle.into()),
-        None => arguments.extend([
-            "-b".into(),
-            if test_build {
-                "anomaly.hex.test"
-            } else {
-                "anomaly.hex"
-            }
-            .into(),
-        ]),
-    }
-    arguments
-}
-
-/// The Hex.app this `hex` belongs to, when it runs from (or links into) one.
-#[cfg(target_os = "macos")]
-fn installed_bundle() -> Option<std::path::PathBuf> {
-    let executable = std::fs::canonicalize(std::env::current_exe().ok()?).ok()?;
-    executable
-        .ancestors()
-        .nth(3)
-        .filter(|path| path.extension().is_some_and(|extension| extension == "app"))
-        .map(ToOwned::to_owned)
 }
 
 fn logs(process: bool, lines: usize, follow: bool) -> u8 {
@@ -1198,44 +1062,6 @@ mod tests {
             &reply,
             ControlReply::Error { code, message } if code == "outdated" && message.contains("hex restart")
         ));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn start_forwards_the_callers_hex_environment() {
-        let vars = || {
-            [
-                ("HOME", "/Users/alex"),
-                ("HEX_RETAIN_DICTATION_AUDIO", "1"),
-                ("HEX_ENABLE_LLM", "1"),
-            ]
-            .map(|(key, value)| (key.into(), value.into()))
-        };
-        let strings = |arguments: Vec<std::ffi::OsString>| {
-            arguments
-                .into_iter()
-                .map(|argument| argument.into_string().unwrap())
-                .collect::<Vec<_>>()
-        };
-        let env = [
-            "--env",
-            "HEX_ENABLE_LLM=1",
-            "--env",
-            "HEX_RETAIN_DICTATION_AUDIO=1",
-        ];
-        let bundle = std::path::Path::new("/Applications/Hex.app");
-        assert_eq!(
-            strings(open_arguments(Some(bundle), false, vars())),
-            [&env[..], &["/Applications/Hex.app"]].concat()
-        );
-        assert_eq!(
-            strings(open_arguments(None, false, vars())),
-            [&env[..], &["-b", "anomaly.hex"]].concat()
-        );
-        assert_eq!(
-            strings(open_arguments(None, true, [])),
-            ["-b", "anomaly.hex.test"]
-        );
     }
 
     #[test]

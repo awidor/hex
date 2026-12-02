@@ -8,17 +8,24 @@ the other participants' audio to ElevenLabs too, under its normal retention
 policy ([cost and privacy](transcription.md#cost-and-privacy)); the WAVs,
 transcripts, and notes are stored on this computer. Recording starts
 automatically only for calls from a website or app set to Always record, and
-never stops automatically unless Labs › Stop when the call ends is on (see
-[meetings.auto-stop](#record)). This map describes macOS; [Linux and Windows](#linux-and-windows)
-lists where they differ.
+never stops automatically unless Stop when the call ends is on (a
+permanent Meetings setting since the 2026-12 merge; see [meetings.auto-stop](#record)).
+This map describes macOS, where meetings are most complete; [Linux and Windows](#linux-and-windows)
+lists where they differ. Since the 2026-12 merge, meetings also record on
+Linux (PipeWire monitor capture) and Windows (WASAPI loopback), as they did before it.
 
 Linked checks are locators unless an executed result is recorded below.
-Proof in this fork: no meeting chunk was ever sent to ElevenLabs. macOS code
-is not compiled, Windows code is type-checked by cross compilation only, and
-Linux is compiled and unit-tested with fake transcribers and synthetic audio
-([transcription.md](transcription.md#not-verified)). Dated observations below
-come from upstream Hex and stand only for code this fork left unchanged
-(detection, capture, capsules, echo signal analysis, notes, queries).
+Proof in this fork: the batch and realtime request paths were verified
+against the real ElevenLabs service once before the merge (2026-11-11), but
+no meeting chunk has been sent through a real recording. macOS code is not
+compiled, Windows code is type-checked by cross compilation only, and Linux
+is compiled and unit-tested with fake transcribers and synthetic audio
+([transcription.md](transcription.md#not-verified)). **The 2026-12 upstream
+merge is unverified: the full test suite is still being fixed, goldens need
+regeneration on Linux, and nothing was runtime-tested after the merge.**
+Dated observations below come from upstream Hex and stand only for code this
+fork left unchanged (detection, capture, capsules, echo signal analysis,
+notes, queries).
 
 ## How To Get To It
 
@@ -26,7 +33,7 @@ come from upstream Hex and stand only for code this fork left unchanged
 Labs > Meetings switch (macOS)                       // meetings.opt-in; off by default
 ├── Off -> only the Labs switch -> Turn on -> meetings.enabled = true
 ├── On -> Meetings joins the sidebar; header switch Recordings | Settings;
-│   menu-bar items, call detection, Option-Control-V
+│   menu-bar items, call detection
 │   Settings view: Call recording, After a meeting, Calendar, Detected calls, Advanced ▸
 │   ├── System Audio Recording                  // meetings.permission; asked only now
 │   │   ├── Untrusted row shown / Allow -> retired Hex IDs cleared (`ScreenCapture` + `AudioCapture`)
@@ -37,7 +44,8 @@ Labs > Meetings switch (macOS)                       // meetings.opt-in; off by 
 │   │   │   (`AudioCapture` reset on running bundle + retired IDs, re-prompt / guide)
 │   │   └── Granted -> the Allow pill morphs into a green Allowed; moves to Advanced
 │   ├── After a meeting -> Summaries, Keep meetings, Keep audio
-│   │   (Labs › Expire meeting audio separately), Transcript folder
+│   │   (a permanent row since the 2026-12 merge; the Expire meeting audio
+│   │   lab is gone), Transcript folder
 │   │   (~/Documents/Hex Meetings; Reveal / choose; its error shows here)
 │   │   └── Summaries pop-up (meetings.summaries; one-time migration
 │   │       "meeting-summaries-choice" from the two retired switches)
@@ -67,22 +75,26 @@ Labs > Meetings switch (macOS)                       // meetings.opt-in; off by 
 │   └── Detected calls -> Ask / Always record / Never offer per provider // meetings.policy
 │       ├── Slack huddles, Zoom, Google Meet, Microsoft Teams, FaceTime, WhatsApp,
 │       │   Gather, Discord (always listed)
-│       ├── Labs › More call apps on -> also Signal, Telegram, WeChat, LINE, Webex, Element,
-│       │   Phone, Google Voice, Messenger, and GroupMe (always listed)
+│       ├── also Signal, Telegram, WeChat, LINE, Webex, Element,
+│       │   Phone, Google Voice, Messenger, and GroupMe (always listed;
+│       │   Labs › More call apps graduated upstream in the 2026-12 merge:
+│       │   Hex always offers to record calls in every app it knows)
 │       └── then each website or app chosen for from an offer's "…"
 └── Off -> Controller idles; no microphone-activity inspection or shortcut;
            the pane leaves the sidebar
 
 Debug builds -> Always in the sidebar (DEVELOPER_FEATURES_ENABLED)
 Agents -> hex mcp (read-only MCP server; works whether or not Meetings is on)
-Subtitles -> hex meetings show <id> --srt | --vtt   // Labs › Subtitle export, off by default (#633)
+Subtitles -> hex meetings show <id> --srt | --vtt   // always available
+             since the 2026-12 merge (Labs › Subtitle export graduated upstream)
              one cue per transcript entry (You / Them), timed by entry offsets,
-             not word timings; off -> refused naming hex labs on subtitle-export
+             not word timings
              (docs/transcript-cli.md; no export button in the window yet)
-Apps -> GET /meetings/events on the local API      // Labs › Meeting finished event, off by default (#964)
+Apps -> GET /meetings/events on the local API      // always available
+        since the 2026-12 merge (Labs › Meeting finished event graduated)
         one SSE event per meeting once its final transcript is written:
-        {"type":"meeting.finished","id":"<id>"}, nothing else; one subscriber;
-        off -> 404 labs-off (docs/streams.md, labs.md)
+        {"type":"meeting.finished","id":"<id>"}, nothing else; one subscriber
+        (docs/streams.md, labs.md)
 Recordings list icons                               // always on (#1290; graduated from Labs)
         each row's title gets a small faint icon: Zoom, Google Meet, Teams,
         Slack, or Webex when the meeting's app names it, else a neutral call
@@ -98,11 +110,12 @@ Import audio                                        // Labs › Import audio, of
         ├── Native picker filters WAV, M4A, MP3, AIFF, AIF, and CAF
         ├── Off -> no button, dialog, decoder, or watcher command
         └── see Import Audio (Labs) below
-Live transcript scrolling                           // Labs › Follow live transcript, off by default (#1332)
-        on -> while the selected meeting is Starting or Recording (no Stop
+Live transcript scrolling                           // always on since the
+        2026-12 merge (Labs › Follow live transcript graduated upstream)
+        while the selected meeting is Starting or Recording (no Stop
         pending), the detail card's scroll sticks to the bottom: new turns
         stay in view; scrolling up stops following, scrolling back to the
-        bottom follows again. Finished meetings and off -> scroll by hand as before
+        bottom follows again. Finished meetings -> scroll by hand
         (follows_live_transcript in rune_ui/meetings.rs; not observed on a real call)
 ```
 
@@ -133,9 +146,14 @@ adapters differ ([meeting/linux.rs](../../src/meeting/linux.rs),
 
 ```ts
 System audio                                      // meetings.system-audio
-├── Linux -> pw-record of the default output's monitor (stream.capture.sink);
-│   the session manager follows a changed default; no pw-record -> recording
-│   refuses with "Install PipeWire's pw-record"
+├── Linux -> one pw-record per output's monitor (stream.capture.sink), mixed,
+│   so a call playing on a headset or dock instead of the default output is
+│   still heard (since the 2026-12 merge, #1801); a capture that ends while
+│   its target is still listed starts again (a Bluetooth card switching
+│   A2DP/HFP does not silence the meeting); no pw-record -> recording
+│   refuses with "Install PipeWire's pw-record". Labs › Choose meeting
+│   audio on -> one capture for the chosen output, or one per running
+│   output stream of the chosen app, silence while the source is absent
 └── Windows -> WASAPI loopback (cpal) of the outputs the call app plays on,
     mixed into the one system track, so a call playing on a headset that
     isn't the default output is recorded (#1221). A call recording prefers
@@ -212,9 +230,9 @@ Offer capsule can't open (Linux; GNOME on Wayland opens no interactive
     -> 2 s after the offer Rune reports the overlay unavailable -> logged
        "meeting recording offer could not show", and the window opens on
        Meetings saying so with Rune's reason; its Start recording records;
-       while Labs › Floating meeting capsules on GNOME is off, the note
+       while Labs › Call recording controls on GNOME is off, the note
        names it
-    ├── Labs › Floating meeting capsules on GNOME on (off by default, #1274),
+    ├── Labs › Call recording controls on GNOME on (off by default, #1274),
     │   layer-shell missing, this user's Xwayland already running (checked at
     │   each show; never started) -> offer and recording capsules float on
     │   XWayland: override-redirect, clicks on their buttons, never keyboard
@@ -237,11 +255,12 @@ error showed. Check: `pane_requests_reach_the_window_s_own_meetings` in
 [rune_ui/meetings.rs](../../src/rune_ui/meetings.rs); a Recycle Bin delete on
 a real Windows PC has not been observed.
 
-Not on Linux and Windows yet: the Option-Control-V meeting paste shortcut,
-Copy section from the tray, dragging the recording capsule to another corner,
-and website names for browser calls. Upstream checked the PipeWire monitor
-capture and pw-dump parsing by hand on Arch/niri (those adapters are
-unchanged here). In this fork Linux is compiled and unit-tested and Windows
+Not on Linux and Windows yet: Copy section from the tray and website names
+for browser calls. (The meeting paste shortcut this list used to name was
+dropped upstream in #2469 for every platform.) Upstream checked the PipeWire
+monitor capture and pw-dump parsing by hand on Arch/niri before the merge;
+the capture adapter has since changed upstream (one pw-record per output,
+#1801) and that version has no hands-on record. In this fork Linux is compiled and unit-tested and Windows
 is type-checked by cross compilation only, never run. Not verified: a recorded
 call end to end on either OS, a meeting chunk sent to ElevenLabs, Windows
 loopback and session detection on hardware.
@@ -261,7 +280,7 @@ Zoom / Teams / Slack huddle / FaceTime / WhatsApp / Discord / browser call uses 
   #1283)
 Signal / Telegram / WeChat / LINE / Webex / Element / Phone call, or a browser call on
   voice.google.com, messenger.com, teams.live.com, facetime.apple.com,
-  web.groupme.com, or webex.com                 // Labs › More call apps, off by default
+  web.groupme.com, or webex.com                 // always on since the 2026-12 merge (More call apps graduated)
   (Signal: org.whispersystems.signal-desktop; Telegram: ru.keepcoder.Telegram,
   com.tdesktop.Telegram, org.telegram.desktop; WeChat: com.tencent.xinWeChat;
   LINE: jp.naver.line.mac; Webex: com.webex.meetingmanager,
@@ -371,8 +390,7 @@ merges these apps' helpers under the parent app, because canonicalization is
 not gated; offers and Settings are. Phone calls are not verified on a real
 call: Continuity call audio may be held by `com.apple.avconferenced` instead
 of `com.apple.mobilephone`.
-Checks: `more_call_apps_are_unknown_until_their_lab_is_on`,
-`more_call_apps_names_its_apps_and_websites_with_their_lab_on`,
+Checks: `more_call_apps_are_named_with_their_websites`,
 `a_telegram_voice_note_is_not_offered_but_a_sustained_call_is`, and
 `a_messenger_voice_clip_is_not_offered_but_a_sustained_call_is` in
 [meeting/detection.rs](../../src/meeting/detection.rs);
@@ -480,7 +498,7 @@ Checks: `a_slow_loop_still_offers_an_unknown_browser_call_after_about_20_seconds
 `never_offer_saves_the_choice_and_dismisses`,
 `a_browser_on_an_unknown_page_cannot_be_set_to_always_record`,
 `an_offer_names_the_call_without_asking_about_consent`,
-`an_automatic_recording_says_so_at_first`); and
+`an_automatic_recording_says_so_in_the_open_panel_at_first`); and
 `meetings_settings_save_and_ask_for_system_audio` (Linux pane tests). The
 controller loop that turns `Detection::Record` into a recording has no
 automated test; it shares the manual Record path.
@@ -656,17 +674,15 @@ Record (offer, menu bar "Record Meeting", Meetings pane, or voice command)
      │   leaving -> eases back to compact (a held press keeps it open)
      ├── Drag -> follows the pointer; release -> snaps to the corner nearest
      │   its centre and saves recording_indicator_corner (window settings too)
-     ├── Copy new (N) -> copies the turns not yet copied or pasted, through
-     │   the click (see meetings.copy-through-now)
-     │   ├── Shares Option-Control-V's cursor: either one advances both
-     │   ├── N = speaker turns the ticker has seen; always enabled while
-     │   │   recording, since the latest speech may not be counted yet
-     │   ├── "Transcribing…" (disabled) while it waits, then copies; "Copied" for 1.5 s
-     │   └── The wait runs on its own thread, never on the main thread
-     ├── Copy all -> the in-call transcript so far as speaker-turn Markdown;
-     │   disabled until there is text
-     │   └── Both read the in-call transcript (TranscriptReader) once a
-     │       second on the ticker thread, never on the main thread
+     ├── Copy agent prompt -> instructions telling a coding agent which
+     │   `hex meetings` commands read this meeting, live or finished
+     ├── Copy transcript -> the in-call transcript so far as speaker-turn
+     │   Markdown, disabled until there is text
+     │   └── Both copy what the capsule has already received
+     │       (TranscriptReader), once a second on the ticker thread,
+     │       never on the main thread; no audio is transcribed for a copy
+     │       (the copy-through-the-click machinery was removed upstream
+     │       in the 2026-12 merge, with Copy new)
      ├── Open -> activates Hex, then opens the active meeting in the Meetings pane
      └── Stop -> Stop & Transcribe
   -> Settings window may stay closed
@@ -675,26 +691,32 @@ Detected app leaves the microphone for about 3 s     // meetings.call-ended
   -> "Zoom left the call" capsule: Keep recording / Stop & transcribe
   -> No timeout; nothing stops automatically
 
-Labs › Movable meeting capsules (macOS, off by default; #1093) // meetings.panel-drag
+Panel capsule drag (no longer a lab: Movable meeting capsules graduated
+  upstream in the 2026-12 merge; #1093) // meetings.panel-drag
   The panel capsules: offer, reminder, left the call, Meeting transcript
   ready, Recording automatically
-  -> On: each opens in the saved recording_indicator_corner (read as it shows)
+  -> Each opens in the saved recording_indicator_corner (read as it shows)
      ├── Drag its body -> follows the pointer; release -> snaps to the corner
      │   nearest its centre (by its own width) and saves it, so the recording
-     │   capsule moves there too
+     │   capsule moves there too; a throw glides it toward the corner it
+     │   heads for
      ├── Press on a button -> the button, as before
      └── Escape mid-drag -> back where it was, nothing saved
-  -> Off: top right below the menu bar, no drag, exactly as before
   Checks: a_released_panel_snaps_by_its_own_size,
-  each_corner_places_the_panel_at_its_edges, only_a_movable_panel_drags
-  (rune_ui/meeting_capsules.rs); not observed on a real Mac. Every panel
+  each_corner_places_the_panel_at_its_edges (rune_ui/meeting_capsules.rs);
+  not observed on a real Mac. Every panel
   capsule takes the pointer only on its body, never the window's margin
   around it (#1305); a click on the body outside its buttons still stops
   there
 
-Labs › Stop when the call ends (macOS, off by default; #835) // meetings.auto-stop
+Stop when the call ends (permanent Meetings setting since the 2026-12
+  merge, graduated out of Labs; off by default; #835) // meetings.auto-stop
   Only a recording Hex started on its own (Always record); manual, offered,
-  and calendar recordings are never stopped
+  and calendar recordings are never stopped — unless Labs › Stop every call
+  recording when the call ends is on (new with the merge), which stops any of
+  them 30 s after its call app leaves the microphone the same way (a
+  by-hand recording watches the one call app holding the microphone when it
+  starts)
   -> The call app counts as present while it holds the microphone OR any of
      its Core Audio processes plays output (WhatsApp keeps the microphone
      while muted; its output stays open until hang-up)
@@ -706,6 +728,8 @@ Labs › Stop when the call ends (macOS, off by default; #835) // meetings.auto-
      └── 30 s pass -> Stop & Transcribe, as the menu bar's; logged
          "meeting recording stopped automatically after its call ended"
   -> Off -> exactly as above: microphone only, nothing stops
+  Since the 2026-12 merge the switch is a sibling row of the Call recording
+  radios in Meetings settings (calls.rs), not a Labs card.
 ```
 
 ### Import Audio (Labs)
@@ -832,11 +856,6 @@ Checks: `call_end_is_reported_once_per_sustained_absence`,
 yet observed on a real Mac: the output read
 `microphone_activity::application_running_output` against a live WhatsApp
 call, a muted call, and Zoom or Teams helpers),
-`paste_cursor_counts_coalesced_turns_and_advances_only_on_success` in
-[meeting/tests.rs](../../src/meeting/tests.rs),
-`meeting_delta_coalesces_turns_in_time_order` in
-[macos_dictation.rs](../../src/macos_dictation.rs),
-`paste_cursor_neither_repeats_nor_drops_text_when_the_transcript_is_rewritten`, and
 `meeting_menu_offers_one_action_per_state` in
 [macos_rune/status_item.rs](../../src/macos_rune/status_item.rs), and
 `mid_meeting_capture_loss_proceeds_to_transcription_when_audio_was_recorded`,
@@ -869,11 +888,10 @@ interactive, non-activating `NSPanel`s at status level on every Space,
 fed by the controller events the menu-bar pump receives
 ([macos_rune.rs](../../src/macos_rune.rs)). The offer (20 s), "left the
 call", ready (15 s, Copy / Reveal / ✕, notes refresh) and a recording capsule
-(title, elapsed time, Copy new, Copy all, Open, Stop, in the configured
-corner, compact until hovered, dragged between corners) are ported. Copy new
-and Copy all are checked by
-`the_recording_capsule_copies_the_in_call_transcript` and
-`copy_new_copies_the_transcript_read_through_the_click`, and rendered by
+(title, elapsed time, Copy agent prompt, Copy transcript, Open, Stop, in
+the configured corner, compact until hovered, dragged between corners) are
+ported. The copies are checked by
+`the_recording_capsule_copies_the_in_call_transcript`, and rendered by
 `capsule_snapshots` (`recording-empty`, `-live`, `-transcribing`, `-copied`,
 `-open`, `-left`); they have not been clicked on a real Mac. Hover and the corner snap
 are checked by `the_recording_capsule_rests_compact_and_opens_under_the_pointer`,
@@ -887,10 +905,46 @@ Markdown); the transcript behind them did not come from ElevenLabs. Before that 
 closed and reopened in one overlay batch, and the hide ran last. The offer,
 "left the call", "…" choices, and automatic-recording capsules remain unseen
 on screen. The ready and automatic-recording capsules' ✕ (#996) is checked by
-`dismissing_a_ready_transcript_only_closes_it` and
-`dismissing_an_automatic_recording_never_stops_it`, and drawn by
+`dismissing_an_automatic_recording_never_stops_it` (the ready capsule's ✕
+has no test of its own in the merged tree), and drawn by
 `panel_goldens` (`meeting-capsule-ready-*`, `-auto-started-*`); it has not
 been clicked on a real Mac.
+
+### New With The 2026-12 Merge
+
+Upstream added these meeting features in the merge; all are unit-tested at
+most, none observed in this fork:
+
+```ts
+Labs › Delete transcript lines (transcript-edits, EVERY)   // meetings.transcript-edits
+  -> Select lines in a saved meeting transcript and delete them; summaries,
+     copies, and the Markdown file use what is left (meeting/edit.rs)
+Labs › Mute the microphone while recording (meeting-microphone-mute, macOS)
+  -> The call's audio keeps recording and transcribing; the microphone's
+     packets stay in place as silence until unmute (menu bar Mute meeting)
+Labs › Indicator on any display (meeting-indicator-display, macOS+Windows)
+  -> Drag the recording indicator onto another display and it stays there,
+     in the corner nearest where it was let go
+Labs › Choose meeting audio (meeting-audio-source, EVERY)
+  -> Record one app or one output device instead of all computer audio
+     (labs.meeting_audio_source_choice); a chosen source that is not playing
+     records silence until it returns
+Labs › Hide meeting timer in menu bar (hide-meeting-menu-bar-timer, macOS)
+  -> Only the recording icon, no elapsed time beside it; the menu still
+     shows the elapsed time
+Labs › Upcoming meetings in menu bar (calendar-menu, macOS; needs a
+     connected calendar) -> the menu lists the next calendar meetings;
+     choosing one with a call link opens it (the click starts no recording);
+     Labs › Select all calendars picks which calendars count
+Labs › Meeting radar (meeting-radar, macOS, developer builds) // meetings.radar
+  -> Mute the call's playback to your ears from the recording indicator
+     while Hex keeps recording and transcribing, and show a quiet alert card
+     when remote speakers mention watched names or topics
+     (labs.meeting_radar_terms)
+Copy agent prompt (recording and ready capsules, no lab) // meetings.copy-live
+  -> Copies instructions telling a coding agent which `hex meetings`
+     commands read this meeting, so the agent pulls the transcript itself
+```
 
 ### Transcribe
 
@@ -938,27 +992,12 @@ While recording                                      // meetings.rolling
   -> Every in-call view reads it: Meetings pane, `hex meetings show`, MCP,
      provisional titles (TranscriptReader)
 
-Copy new or Option-Control-V while recording       // meetings.copy-through-now
-  -> The capture writer sends its partial blocks, then the request, in
-     capture order, so the request covers every sample received
-  -> The rolling worker answers it before any later audio:
-     ├── Queued chunks as usual (published to the snapshot)
-     ├── Each track's audio not yet in a chunk (no 6 s minimum), into a copy
-     │   of its transcript: the snapshot and later chunks are unaffected, so
-     │   that audio is sent once for the copy and again in its chunk
-     ├── Waits for dictation like every meeting chunk
-     └── The same echo and You-waits-for-Them rules as the snapshot
-     ├── Every sample up to the request, even 100 ms past a hard cut; the
-     │   system track counts as transcribed through all its audio
-  -> Each track remembers where the copy ended; its sentence ends there
-     (between the words whose middles lie either side, as boundaries move
-     when a later chunk hears more), so the copied part and the rest of it
-     publish as separate entries and the paste cursor neither repeats nor
-     drops either. A track rebuilt from its WAV after Stop keeps the cuts
-  -> A copy pressed as capture ends is still answered; quitting ends the wait
-  -> Up to 3 s (COPY_TRANSCRIBE_WAIT): a request still in flight, dictation
-     holding the engine, or a failed request runs it out; the copy then
-     takes the in-call transcript as it is and logs a warning
+Copy transcript / Copy agent prompt while recording     // meetings.copy-live
+  -> Copies what the rolling snapshot already holds: no audio is transcribed
+     for a copy, nothing is sent, nothing waits on the engine. (Upstream
+     removed the copy-through-the-click machinery in the 2026-12 merge: a
+     copy no longer transcribes audio that is not yet in a chunk, so the
+     in-call copy can trail speech by one chunk like every other view.)
   -> After Stop, or in another process: the in-call or final transcript
 
 Stop & Transcribe
@@ -1039,8 +1078,7 @@ is not addressed. Slow chunks (over 5 s from request to answer) are logged as
 `rolling meeting chunk was slow`.
 
 Cost: unmeasured. A recording sends up to two tracks, each hard-cut overlap
-twice, the audio behind each Copy new or Option-Control-V once more, and a
-track rebuilt after Stop a second time, each billed by ElevenLabs
+twice, and a track rebuilt after Stop a second time, each billed by ElevenLabs
 ([cost and privacy](transcription.md#cost-and-privacy)). In-call text trails
 speech by one chunk (3 to 12 s), its request's round trip, and its settling;
 none of this has run against the real service.
@@ -1102,19 +1140,8 @@ Other checks:
 `a_sentence_across_a_hard_cut_keeps_every_word`,
 `rolling_publishes_only_entries_a_later_seam_cannot_replace`,
 `a_capture_gap_restarts_the_track_after_it_instead_of_dropping_it`,
-`a_copy_includes_speech_up_to_the_click`,
-`repeated_copies_neither_repeat_nor_drop_words_as_later_chunks_overlap_them`,
-`repeated_copies_cut_tracks_that_start_at_different_capture_times`,
-`a_copy_just_after_a_hard_cut_keeps_you_while_them_is_silent`,
-`a_copy_cut_holds_when_a_later_chunk_moves_the_words_slightly`,
-`a_track_rebuilt_from_its_wav_after_stop_keeps_the_copies_cuts`,
-`a_copy_waiting_when_capture_ends_is_still_answered`,
-`a_copy_stops_waiting_when_hex_quits`,
-`a_copy_that_runs_out_of_time_gets_no_reply`,
-`a_copy_waits_out_dictation_and_a_preempted_chunk`,
-`a_copy_reaches_only_the_recording_this_process_runs`,
-`the_feed_forwards_a_copy_after_the_audio_before_it`,
 `a_backlog_skips_the_oldest_audio_and_marks_the_track_for_rebuilding`,
+(the copy-through-the-click checks upstream removed with the machinery),
 `silent_chunks_are_not_transcribed`,
 `speaker_echo_of_remote_speech_is_dropped`, `word_level_echo_is_dropped_as_one_utterance`,
 `distinct_or_distant_local_speech_is_kept`,
@@ -1131,12 +1158,12 @@ Final publication                                   // meetings.output
 └── Markdown copy -> <folder>/<YYYY-MM-DD HHMM> <title>.md
     ├── Title, date, duration, app, You / Them turns
     ├── Never overwrites; adds " (2)"
-    ├── Labs › Descriptive meeting file names on (off by default) ->
+    ├── Descriptive meeting file names on (Meetings settings, off by default; a permanent row since the 2026-12 merge) ->
     │   applying notes, refining chapters, or a rename renames it in place to
     │   the new title, keeping the date and time prefix; a taken name adds
     │   " (2)" without overwriting (manifest export_path follows; Reveal,
     │   Trash, and retention read it)
-    ├── Labs › Separate notes file on (off by default) -> exports
+    ├── Separate notes file on (Meetings settings, off by default; a permanent row since the 2026-12 merge) -> exports
     │   <stem>.transcript.md, then writes <stem>.notes.md beside it when the
     │   notes are applied; the chosen stem is free of both files, a taken
     │   pair adds " (2)" to both, and notes_export_path/notes_export_sha256
@@ -1151,16 +1178,10 @@ Meetings pane -> Copy icon on a completed row's hover, the card's Copy
     transcript icon, Reveal files (opens the recording folder), and Reveal
     Markdown (selects the exported .md) while the export exists
 Menu bar (idle) -> Copy Last Meeting Transcript
-Option-Control-V -> `MeetingPasteCursor` in `meeting/delta.rs` over the transcript
-│   through the press (meetings.copy-through-now)
-├── Pastes turns added since the last successful paste
-├── Runs in order with dictation output: a dictation finished during its
-│   wait (at most 3 s) pastes after it
-├── Remembers, per source, the capture time spans it pasted (spans within 1.5 s
-│   merge); an entry is new when its midpoint is outside them, so nothing
-│   repeats or drops when the final transcript replaces rolling after Stop, and
-│   text the final pass recovers for audio rolling skipped still pastes
-└── Resets when Hex restarts
+(The meeting paste shortcut is gone: upstream dropped Option-Control-V in
+#2469, and the paste-cursor machinery in `meeting/delta.rs` went with the
+copy-through-the-click removal in the 2026-12 merge; `delta.rs` now only
+renders the Markdown document for a manifest.)
 ```
 
 ### Meetings Pane
@@ -1193,8 +1214,9 @@ searching
 
 Rename -> inline field; Enter or Save          // meetings.rename
   -> manifest title; Markdown heading only while it reads the old title
-  -> file name unchanged by default; with Labs › Descriptive meeting file
-     names on it follows a changed title only when the heading did too,
+  -> file name unchanged by default; with Descriptive meeting file
+     names on (a permanent Meetings settings row since the 2026-12 merge)
+     it follows a changed title only when the heading did too,
      keeping the date and time prefix
   -> empty title refused
 Delete… (overflow menu) -> "Trash recording & Markdown" (or "Trash recording")
@@ -1254,11 +1276,10 @@ Meeting controller, Meetings on or off           // meetings.retention
 ├── Age from ended_at_ms, else created_at_ms; older than its retention
 │   -> the recording folder (audio, transcripts, notes and summary, live
 │      drafts) to the Trash, never removed outright
-│   -> the exported Markdown to the Trash only while its SHA-256 still
-│      matches the copy Hex last wrote (manifest `export_sha256`; Hex's own
-│      heading and notes rewrites keep it current); an edited copy stays
-│   -> a tracked separate notes file to the Trash only while its SHA-256
-│      matches `notes_export_sha256`; an edited copy stays
+│   -> the exported Markdown and a tracked notes file STAY: since the
+│      2026-12 merge they are the person's copies and expiry never moves
+│      them (only Delete does, explicitly); `export_sha256` tracking
+│      remains for rename/notes rewriting, not for expiry
 ├── Skips recording, transcribing, writing-notes, and final.pending
 │   meetings; a later pass retries them
 └── Nothing expires while Hex is not running
@@ -1267,20 +1288,21 @@ Queries (`hex meetings`, `hex mcp`, the pane) -> leave out expired meetings
     reads `meetings.retention` from settings.json without writing it
 ```
 
-Labs › Expire meeting audio separately (`labs.expire_meeting_audio`, off by
-default; every OS with Meetings) adds a separate window for the WAVs:
+Keep audio (`meetings.audio_retention`; every OS with Meetings) — a
+permanent Meetings settings row since the 2026-12 merge, when Labs › Expire
+meeting audio separately graduated out of the labs registry — adds a
+separate window for the WAVs:
 
 ```ts
 Meetings › Settings -> Keep audio, right under Keep meetings
-│   Follow Keep meetings / 24 hours / 7 days / 30 days / Forever
+│   Same as meetings / 24 hours / 7 days / 30 days / Forever
 │   `meetings.audio_retention` day|week|month|forever, or omitted
-│   ├── Follow Keep meetings (default) -> audio follows `meetings.retention`
-│   ├── Chosen -> only that window applies to the WAVs; at or beyond Keep
-│   │   meetings it has no effect, since the whole meeting expires first
-│   └── Off -> no Keep audio row, and no separate audio pass
-Meeting controller, lab on and an audio retention chosen // labs.expire_meeting_audio
+│   ├── Same as meetings (default) -> audio follows `meetings.retention`
+│   └── Chosen -> only that window applies to the WAVs; at or beyond Keep
+│       meetings it has no effect, since the whole meeting expires first
+Meeting controller, an audio retention chosen       // meetings.audio-retention
 ├── Runs after the whole-meeting pass, at launch, hourly, and soon after
-│   either retention or the lab changes
+│   either retention changes
 ├── Only a Complete meeting (final transcript published) with no
 │   final.pending, no recorder lock, and no notes being written
 │   -> system.wav and microphone.wav move to the Trash (never `rm`);
@@ -1305,16 +1327,12 @@ Sources: `retention_for`, `expired`, `expire`, `trash_expired`,
 [rune_ui/platform_settings.rs](../../src/rune_ui/platform_settings.rs).
 Checks: `retention_expires_meetings_by_when_they_ended_and_skips_active_ones`,
 `until_one_is_chosen_only_meetings_recorded_since_the_default_expire`,
-`expiry_leaves_a_markdown_copy_the_user_edited`,
-`expiry_trashes_a_notes_file_only_while_its_digest_matches`,
+`expiry_moves_only_the_recording_folder_never_the_exported_copies`,
 `hex_rewriting_its_markdown_keeps_it_hexs_and_a_user_edit_does_not`,
 `separate_audio_expiry_covers_only_finished_meetings_older_than_it`,
 `audio_expiry_moves_only_the_wavs_and_records_it`, and
 `audio_expiry_leaves_unfinished_pending_locked_or_annotated_meetings`;
-`keep_audio_shows_with_its_lab_and_saves_its_window` in
-[src/rune_ui/tests/panes.rs](../../src/rune_ui/tests/panes.rs);
-`a_separate_audio_retention_needs_its_lab_and_a_choice` in
-[app_settings/meetings.rs](../../src/app_settings/meetings.rs), and
+(the row and its window are permanent settings surface now; the lab-gate checks are gone), and
 `an_unreadable_setting_keeps_its_default_and_the_rest_loads` in
 [app_settings.rs](../../src/app_settings.rs). No live run of an expiry pass
 against a real Trash has been observed.
@@ -1337,16 +1355,16 @@ While recording, setting on, model available           // meetings.title.provisi
   -> Refreshed once when speech reaches 10 minutes; a failure retries a minute
      later; at most 3 calls per meeting; Stop discards a call in flight
   -> The exported Markdown file name and heading use it when it arrived first;
-     a later final notes title renames the file only with Labs › Descriptive
+     a later final notes title renames the file only with Descriptive
      meeting file names on
 
 Final publication complete                               // meetings.notes
   -> meeting-notes thread, utility QoS; waits (≤30 s) while dictation is busy
   -> ONE call over a bounded excerpt, no map-reduce
-     ├── Labs › Vocabulary in meeting notes on (off by default; #1154) ->
-     │   "Names and terms that may appear: …" (≤30 vocabulary terms, read at
+     ├── "Names and terms that may appear: …" (≤30 vocabulary terms, read at
      │   each generation, Regenerate included) ahead of the calendar context;
-     │   its length comes out of the budget. Off -> prompt unchanged
+     │   its length comes out of the budget. (Always on since the 2026-12
+     │   merge: Labs › Vocabulary in meeting notes graduated upstream; #1154)
      ├── Lines "[mm:ss] You|Them: text" (long turns split at 600 chars)
      ├── Whole transcript when it fits; otherwise opening 30 %, up to six
      │   evenly spaced middle passages, ending 20 %, "[…]" between them
@@ -1359,7 +1377,7 @@ Final publication complete                               // meetings.notes
          "model": "provider/model"} (no model when OpenCode's default answered);
          absent on notes written before #1125
   -> Markdown copy, same file name by default, atomic replace
-     ├── Labs › Descriptive meeting file names on (off by default) -> after
+     ├── Descriptive meeting file names on (Meetings settings, off by default; a permanent row since the 2026-12 merge) -> after
      │   the block is written, the file is renamed to the final title,
      │   keeping its date and time prefix; a taken name adds " (2)"
      ├── Heading -> final title, only while it still reads Hex's last title
@@ -1368,7 +1386,7 @@ Final publication complete                               // meetings.notes
      │       Intelligence", "Written by <provider/model> through OpenCode", or,
      │       for older notes without written_by, no writer at all (#1125;
      │       check: the_notes_footer_names_the_writer_that_wrote_them)
-     ├── Labs › Separate notes file on (off by default) -> <base>.notes.md
+     ├── Separate notes file on (Meetings settings, off by default; a permanent row since the 2026-12 merge) -> <base>.notes.md
      │   beside the transcript: title, date, duration, app, a relative
      │   percent-encoded transcript link (its text Markdown-escaped), summary,
      │   chapters, and its own footer saying the transcript has the details;
@@ -1395,8 +1413,8 @@ Title rule: the shown title is the user's title unless it is still the default
 `<App> call — 2:30 PM` / `Meeting — 2:30 PM`; then the final notes title, else
 the provisional title, else the default. Named or renamed meetings keep their
 name. By default the exported file keeps its name when the title changes, so
-links, open editors, and Reveal keep working. With Labs › Descriptive meeting
-file names on (off by default), applying notes, refining chapters that change
+links, open editors, and Reveal keep working. With Descriptive meeting
+file names on (Meetings settings, off by default), applying notes, refining chapters that change
 the title, or renaming the meeting renames the file in place to
 `<YYYY-MM-DD HHMM> <new title>.md`, keeping the original date and time prefix;
 its own file is never a collision, a taken name gets `" (2)"`, no copy is made,
@@ -1404,7 +1422,7 @@ and Reveal, Trash, and retention follow the manifest's new `export_path`. A
 failed rename leaves the old path and never fails the notes or the rename. If
 Hex stops between the file rename and the manifest write, the manifest keeps
 the old path: Reveal falls back to the recording folder and the Markdown stays
-in the folder untouched. With Labs › Separate notes file on, the export is
+in the folder untouched. With Separate notes file on, the export is
 `<stem>.transcript.md` and its notes are `<stem>.notes.md`; export chooses a
 stem free of both, a descriptive rename moves the pair together (keeping a
 `.transcript` suffix) and rolls the transcript back if its notes file cannot
@@ -1467,7 +1485,7 @@ Recording starts, toggle on                           // meetings.chapters.live
      (nothing read while Apple Intelligence is unavailable or titles are off)
   -> ≥ 3 min of new meeting time and ≥ 40 new words -> waits (≤30 s) for dictation
   -> ONE call over only the new lines (≤3,600 chars, newest kept, "[…]" before)
-     ├── Prompt: vocabulary terms (≤30, vocabulary experiment) -> new lines ->
+     ├── Prompt: vocabulary terms (≤30, always included since the 2026-12 merge) -> new lines ->
      │   "Current chapter: X"
      └── Answer: a 2–5 word name, one line, and "same topic or not"
   -> Rust decides, not the model's flag alone
@@ -1508,7 +1526,7 @@ would pass that is left out). While recording, the last chapter runs until now.
 A title the user typed, including a rename while recording or transcribing, is
 never extended. Manifests without the field read as `user` when their title is
 not the default. A boundary pass that changes the title also renames the
-exported Markdown with Labs › Descriptive meeting file names on, under the
+exported Markdown with Descriptive meeting file names on, under the
 same date and time prefix and collision rules as notes.
 
 Read surfaces: `hex meetings chapters <id> [--json]`, `hex meetings show <id>
@@ -1662,6 +1680,15 @@ Granola import: see [granola-import.md](../plans/granola-import.md).
 
 ## Gaps
 
+- **The 2026-12 upstream merge is unverified:** the full test suite is still
+  being fixed, goldens need regeneration on Linux, and nothing in this file
+  was runtime-tested after the merge. The graduated labs above (More call
+  apps, Follow live transcript, movable capsules, subtitle export, meeting
+  finished event, notes vocabulary, Keep audio, Stop when the call ends,
+  descriptive file names, separate notes file) and the merged-in features
+  (transcript edits, microphone mute, indicator display, meeting audio
+  source, radar, calendar menu, copy agent prompt, per-output Linux capture)
+  are verified only by unit tests so far.
 - No meeting chunk was ever sent to ElevenLabs. Chunk transcription against
   the real service, its round trip, what a meeting costs, Scribe's word times
   at chunk seams and in echo suppression, and how long a dictation waits
@@ -1679,18 +1706,17 @@ Granola import: see [granola-import.md](../plans/granola-import.md).
 - Microphone and system audio now run on separate device clocks aligned by
   arrival time; drift below the 1 s gap threshold is uncorrected and echo
   thresholds were tuned on ScreenCaptureKit's shared clock.
-- Calendar titles (EventKit) are not implemented.
+- Calendar titles and reminders (EventKit, merged in 2026-12) have not run
+  against a real calendar in this fork; the controller loop that turns a
+  reminder click into a recording has no automated test.
 - In-call text trails speech by one chunk, its request's round trip, and its
   settling (unmeasured); nothing shows a partial sentence before then. A track that
   falls more than 120 s behind skips audio until Stop rebuilds it.
-- The recording capsule's Copy new / Copy all are unverified on a real Mac
-  screen; its count can trail the transcript by up to a second.
-- Copying through the click is checked with a fake transcriber only; its
-  latency over the network and how often the 3 s wait runs out are unmeasured. Handing a
-  copy's cuts from the rolling worker to the WAV rebuild in `transcribe` has
-  no test of its own; the rebuild with cuts does. The copy waits
-  for the next audio packet to arrive, so with both sources stopped it runs
-  out of time and copies the in-call transcript.
+- The recording capsule's Copy transcript / Copy agent prompt are
+  unverified on a real Mac screen; the transcript behind them can trail
+  speech by up to a chunk.
+- (Removed upstream: copy-through-the-click. The in-call copy now trails
+  speech like every other view, so its latency question is gone with it.)
 - The Meetings pane is verified by Rune goldens rendered offscreen (on Linux
   and on hailmary's Metal), not on a Mac screen; the capsules have no golden.
 - Echo thresholds were tuned upstream on two speaker-mode calls (2026-10-15

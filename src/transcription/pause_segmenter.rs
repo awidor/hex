@@ -27,6 +27,25 @@ const PAUSE: Duration = Duration::from_millis(600);
 const LONG_PIECE: Duration = Duration::from_secs(8);
 const LONG_PIECE_PAUSE: Duration = Duration::from_millis(300);
 
+#[derive(Clone, Copy)]
+struct Thresholds {
+    minimum_piece: Duration,
+    pause: Duration,
+    long_piece: Duration,
+    long_piece_pause: Duration,
+}
+
+impl Default for Thresholds {
+    fn default() -> Self {
+        Self {
+            minimum_piece: MINIMUM_PIECE,
+            pause: PAUSE,
+            long_piece: LONG_PIECE,
+            long_piece_pause: LONG_PIECE_PAUSE,
+        }
+    }
+}
+
 /// One frame against the noise floor. A frame can be neither quiet nor
 /// speech, but never both.
 pub(crate) struct FrameLevel {
@@ -104,6 +123,7 @@ pub(crate) fn below_speech_level(samples: &[f32]) -> bool {
 
 #[derive(Default)]
 pub struct PauseSegmenter {
+    thresholds: Thresholds,
     speech: SpeechFrames,
     frame: Vec<f32>,
     position: usize,
@@ -138,13 +158,13 @@ impl PauseSegmenter {
         }
         self.silent_frames += 1;
         let piece = self.position - self.piece_start;
-        let pause = if piece >= samples(LONG_PIECE) {
-            LONG_PIECE_PAUSE
+        let pause = if piece >= samples(self.thresholds.long_piece) {
+            self.thresholds.long_piece_pause
         } else {
-            PAUSE
+            self.thresholds.pause
         };
         if !self.heard_speech
-            || piece < samples(MINIMUM_PIECE)
+            || piece < samples(self.thresholds.minimum_piece)
             || self.silent_frames * FRAME_SAMPLES < samples(pause)
         {
             return None;

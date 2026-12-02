@@ -12,6 +12,15 @@ impl MeetingsPane {
             start_ms: seconds * 1_000,
             text: text.into(),
             pause_before_ms: None,
+            entries: vec![crate::meeting::TranscriptEntryKey {
+                source: if mine {
+                    crate::meeting::MeetingSource::Microphone
+                } else {
+                    crate::meeting::MeetingSource::System
+                },
+                start_ms: seconds * 1_000,
+                end_ms: seconds * 1_000 + 1_000,
+            }],
         };
         let mut conversation = vec![
             turn(
@@ -74,14 +83,17 @@ impl MeetingsPane {
                 transcript: Transcript::Loaded(Vec::new()),
                 chapters: Vec::new(),
                 imported: false,
-                kept_for: Some("24 hours"),
+                kept_for: Some("7 days"),
             };
+        // Clock times as real Hex shows them in the scene's language.
+        let clock = crate::desktop::i18n::clock_time;
+        let live_clock = clock(14, 5);
         let mut live = meeting(
             "preview-live",
-            "Zoom call — 14:05",
+            &format!("Zoom call — {live_clock}"),
             Status::Recording,
             "Today",
-            "14:05",
+            &live_clock,
             7,
         );
         live.app = Some("Zoom".into());
@@ -91,7 +103,7 @@ impl MeetingsPane {
             "Arcade launch plan",
             Status::Complete,
             "Today",
-            "11:12",
+            &clock(11, 12),
             38,
         );
         notes.app = Some("Zoom".into());
@@ -108,17 +120,18 @@ impl MeetingsPane {
             "Design review",
             Status::Complete,
             "Yesterday",
-            "16:30",
+            &clock(16, 30),
             24,
         );
         design.app = Some("FaceTime".into());
         design.transcript = Transcript::Loaded(conversation[2..6].to_vec());
+        let failed_clock = clock(9, 58);
         let mut failed = meeting(
             "preview-failed",
-            "Meeting — 09:58",
+            &format!("Meeting — {failed_clock}"),
             Status::Failed,
             "Yesterday",
-            "09:58",
+            &failed_clock,
             2,
         );
         failed.error = Some("ScreenCaptureKit stopped the capture.".into());
@@ -139,7 +152,7 @@ impl MeetingsPane {
         for (id, title, app) in [
             ("preview-meet", "Weekly sync", "Google Meet"),
             ("preview-teams", "Vendor check-in", "teams.microsoft.com"),
-            ("preview-huddle", "Release huddle", "Slack Huddle"),
+            ("preview-huddle", "Release huddle", "Slack huddle"),
         ] {
             let mut meeting = pane.meetings[2].clone();
             meeting.id = id.into();

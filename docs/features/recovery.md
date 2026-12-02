@@ -20,8 +20,13 @@ platforms, and dependencies.
 
 ## How To Get To It
 
-Start with normal dictation in a foreground app. Dictation has no cancel
-(#786); after an interruption, try a fresh shortcut hold.
+Start with normal dictation in a foreground app. A cancel only drops its own
+recording — never accepted work: Escape cancels a held dictation past the
+hold threshold (macOS), Toggle mode has its own cancel shortcut (Escape by
+default, taken only while a toggled recording runs), and `hex dictation
+cancel` discards in any mode; a locked hands-free capture never loses Escape
+to Hex on the hold path (#786). After an interruption, try a fresh shortcut
+hold.
 On Linux, Settings also exposes Start/Stop and Retry/Dismiss.
 
 ```ts
@@ -38,10 +43,13 @@ a running app or its devices. The checks below do not prove this entire journey.
 This is a map of existing checks, not a verified end-to-end recovery driver.
 Unless an executed result is dated below, checks are locators rather than passing
 runs. Capture evidence is macOS-specific unless stated otherwise; each sketch
-puts its source and proof limit beside it. Dated results are upstream Hex's:
-this fork has not compiled the macOS code, has only type-checked the Windows
-code by cross compilation, and runs its unit tests on Linux, never against
-ElevenLabs ([transcription.md](transcription.md#not-verified)).
+puts its source and proof limit beside it. Dated results are upstream Hex's or
+pre-merge. Since the 2026-12 upstream merge: the tree compiles and its tests
+pass on macOS and Linux, the Windows code is only type-checked by cross
+compilation, goldens still need regeneration on Linux, and nothing on this
+page has been runtime-verified after the merge — every dated observation below
+is pre-merge. Unit tests never reach ElevenLabs
+([transcription.md](transcription.md#not-verified)).
 
 ### Load Settings With Invalid Fields
 
@@ -110,18 +118,34 @@ temporary files; they do not exercise a real app launch or the Linux poll.
 
 ### Finish Without Losing Other Work
 
-`recover.finish`: nothing cancels a dictation (#786). Escape reaches the app,
-and every accepted job pastes in submission order.
+`recover.finish`: a cancel drops only its own recording, never accepted work
+(#786's protection narrowed upstream: Escape now cancels a **held** dictation
+past the hold threshold on macOS — with the shortcut's modifier still down,
+so the app in front never saw a plain Escape it owned — while a hands-free
+locked capture never takes Escape at all; Toggle mode's own cancel shortcut
+(Escape by default) is taken only while a toggled recording runs; and
+`hex dictation cancel` discards in any mode. Labs › Confirm long cancels
+makes a cancel past ten seconds ask for a second press first.) Every accepted
+job still pastes in submission order.
 
 ```ts
-Escape -> nothing: the capture and every accepted job go on
+cancel (held-past-threshold Escape, toggle's cancel shortcut, or hex dictation cancel)
+  -> only its own recording is discarded; every accepted job goes on
 older job + fresh capture -> both complete, in order
 ```
-Check in [macos_dictation.rs](../../src/macos_dictation.rs) (macOS only; not
-compiled in this fork):
-`cancellation_replaces_waiting_output_and_ignores_late_completion` (ordered
-output). Proof limit: controlled ordered output; not target-app clipboard
-consumption.
+Checks in [macos_dictation.rs](../../src/macos_dictation.rs) (macOS only;
+compiled and unit-tested in this fork since the 2026-12 merge, but never
+runtime-observed): `parallel_processing_results_are_released_in_submission_order`
+and `ordered_waiting_outputs_remain_bounded_after_channel_drain` (ordered
+output through the parallel processing pipeline; upstream's rewrite replaced
+the pre-merge cancellation test). In
+[suppression/tests.rs](../../src/suppression/tests.rs):
+`escape_cancels_a_held_capture_after_the_hold_threshold` (Escape cancels only
+past the hold threshold, never a hands-free lock) and
+`escape_on_a_long_hands_free_capture_asks_first_with_confirm_long_cancels`.
+Proof limit: controlled ordered output and synthetic input events; not
+target-app clipboard consumption, and no cancel has been observed on a live
+machine.
 
 ### Rearm Without A Phantom Capture
 
@@ -179,7 +203,9 @@ not even a key repeat, for 5 s (TRACKED_KEY_REPEAT_TIMEOUT)
   -> the press check treats it as released               // logged; mouse buttons excluded
      a Tab really held keeps repeating and still blocks the press
      (with key repeat turned off, a key held past 5 s no longer blocks it)
-LOCKED + Escape -> Nothing, stale keys or not (#786)
+LOCKED + Escape -> Nothing on the hold/double-tap path, stale keys or not (#786)
+                                                   // Toggle mode's own cancel shortcut (Escape by default)
+                                                   // still cancels a toggled recording; so does hex dictation cancel
 fenced edges, edges before a disabled tap, suspension -> no neutral evidence
 ```
 Checks in [suppression/tests.rs](../../src/suppression/tests.rs):
@@ -602,10 +628,11 @@ cold capture keeps what it delivered), and
 `a_release_queued_behind_a_microphone_loss_copies_the_kept_audio_before_the_next_press`
 (with Release microphone while idle, the release and the next press queued
 behind the loss: one salvaged submission, and the next press records). In
-[macos_dictation.rs](../../src/macos_dictation.rs) (macOS only; not compiled
-in this fork):
+[macos_dictation.rs](../../src/macos_dictation.rs) (macOS only):
 `a_salvaged_dictation_is_copied_and_kept_for_paste_last_and_history` (normal
-and raw clips are both copied, with normal and raw history). Proof limit:
+and raw clips are both copied, with normal and raw history; compiled and
+unit-tested in this fork since the 2026-12 merge, never runtime-observed).
+Proof limit:
 channel-backed audio and the output worker, not a physical microphone taken by
 a call app or a target app's clipboard; a salvaged clip has not been sent to
 ElevenLabs ([transcription.md](transcription.md#not-verified)).
@@ -717,11 +744,19 @@ unobserved. The
 single-instance socket is same-user only; bounded I/O and queues keep client
 stalls off the audio loop.
 
-**Escape on Linux since #786:** dictation has no cancel, so Escape stays with
-applications on X11 and Wayland. Hex grabs it on X11 only while Annotate
-draws, where it stops drawing; a grab conflict is logged once and drawing goes
-on. The portal never binds Escape or any cancel shortcut, and the shortcut set
-is bound once in one session.
+**Escape and cancel on Linux since the 2026-12 merge:** upstream added cancel
+machinery since #786 — `hex dictation cancel` discards in any mode, and
+Toggle mode's cancel shortcut (Escape by default) discards a toggled
+recording. On X11 the cancel key is grabbed only while a recording runs
+(`cancel_discards_a_toggled_recording`,
+`a_long_toggled_recording_needs_a_second_cancel`,
+`cancel_is_ignored_in_hold_mode`, `cancel_is_not_taken_while_idle` in
+linux/input.rs); Escape itself is grabbed only while Annotate draws, where it
+stops drawing, a grab conflict is logged once and drawing goes on — a bare
+Escape input never ends a dictation on its own
+(`escape_never_ends_a_dictation`). The portal never binds Escape or any
+cancel shortcut, so on Wayland only `hex dictation cancel` cancels, and the
+shortcut set is bound once in one session.
 
 ```ts
 listener starts -> one session, one BindShortcuts: Hex's shortcuts only
@@ -861,8 +896,10 @@ non-Latin layouts, so a Latin-active snapshot is unchanged.
 Proof limit: these are upstream Hex's native layout-query runs on code this
 fork does not change ([keyboard.rs](../../src/keyboard.rs),
 [keyboard_layout.rs](../../tests/keyboard_layout.rs)), not physical
-shortcut/paste acceptance. The harness has not run in this fork, and no
-startup of this fork's macOS app has been observed (macOS: not compiled).
+shortcut/paste acceptance. Since the 2026-12 merge the tree compiles and its
+tests pass on macOS, but the dated runs above are pre-merge, and no startup of
+this fork's macOS app — nor any layout switch followed by a real paste — has
+been observed in it.
 
 ## Gaps And Constraints
 

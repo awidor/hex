@@ -4,6 +4,8 @@ What can the user do, how do they reach it, and what would prove it works?
 This maps existing behavior. [ROADMAP.md](../../ROADMAP.md) owns future work;
 [AGENTS.md](../../AGENTS.md) owns implementation invariants.
 
+**Merge status (2026-12): the 981-commit upstream merge is NOT yet verified — the full test suite is still being fixed, goldens need regeneration on Linux, and nothing was runtime-tested after the merge. Entries below describe pre-merge fork behavior except where a line says otherwise; graduated or removed upstream labs are annotated where they were already found. Dated verification notes that mention installed speech models, model downloads, or Vulkan model loads describe upstream machinery this fork never had and are kept only as history of the code they pinned.**
+
 Initial source baseline: September 1, 2026, `9e9da53aa9ed`. Public macOS release:
 [2.3.1](../releases/2.3.1.md), with custom-domain downloads, a GitHub DMG mirror,
 and model-download recovery guidance. The initial map was source-only. Listed checks are
@@ -33,19 +35,18 @@ Agents can [read retained transcripts](transcript-cli.md) and
 [Labs](labs.md) gives every unfinished feature its own switch, off by
 default, listed under collapsible groups (Dictation, Output, History,
 Meetings, Annotate, Shortcuts, Models) with only this OS's labs.
-Its Restore shortcut default toggle (off by default) puts a Restore default
-button beside Paste last dictation's shortcut (#613); its Sort and filter
-models toggle (off by default) adds a sort and a saved-language filter to the
-Local transcription picker (#645); its Benchmark details toggle (off by
-default) shows each model's raw WER or CER with its language, dataset, source,
-and conditions (#647); its Settings search toggle (off by default) puts a
-search field at the top of General that filters its rows; its Release notes
-link toggle (off by default) puts a link to this build's release notes in the
-sidebar footer; its Appearance toggle (off by default) forces the main window
+Several of its former toggles graduated upstream in the 2026-12 merge: Restore shortcut
+default (#613; Paste last dictation's shortcut always offers Reset when it
+isn't the default), Settings search (⌘K / Ctrl+K opens a find popover over
+every settings and labs row — see `rune_ui/find_popover.rs`), Release notes
+link (selecting the version in the sidebar reads a published build's notes;
+this fork publishes no builds), and Transcribe files (`hex transcribe <file>`
+is always available and reads WAV, M4A/MP4/MOV, CAF, AIFF, MP3, FLAC, Ogg and
+WebM — see [control-cli.md](control-cli.md)). Sort and filter models and
+Benchmark details (#645, #647) are gone with the local-model picker this fork
+never had. Its Appearance toggle (off by default) forces the main window
 light or dark instead of following the OS, while the HUD and other overlays
-keep following it; its Transcribe files toggle (off by default) adds
-`hex transcribe <file>`, which prints a saved WAV recording's transcript from
-the selected model ([control-cli.md](control-cli.md)).
+keep following it.
 General › Advanced › Interface language offers Português (Brasil), and Hex
 uses it for any Portuguese system language (#867); it also offers Français,
 used for any French system language (#892), and Русский, used for any
@@ -206,7 +207,7 @@ Completed output                         // output
     ├── Same menu > Clear all history… -> asks in the header; only the red confirm clears
     └── Labs > Keep recordings (off) -> new entries keep their 16 kHz audio   // labs.keep-recordings
         -> also "Keep audio too" in the retention menu while the lab is offered
-        -> the card's "Transcribe again" menu runs it through any installed model
+        -> the card's "Transcribe again" menu runs it through Scribe again
         -> the new text with Copy and Replace; Clear all and retention delete the audio (labs.md, #1032)
         -> Replace keeps the old text as one of 5 earlier versions: Copy, Use this version (#1177)
 Every entry since #1177 -> "Speech model" fact: the model that made its text (+ language when chosen)
@@ -256,14 +257,14 @@ latency measurement.
 Sidebar                                  // settings.nav
 ├── General, Output, History, then each feature that is on: Captures
 │   (Labs › Screenshots, macOS), Meetings and Voice Filter (Labs toggles),
-│   Annotate, Playground (Labs, an item)
+│   Annotate
 └── Labs -> a store of unfinished features, each off by default: search, categories, cards with their own settings inline; hex://labs/<feature> opens its group (labs.md)
     // Command-1…9 follow the panes' order (labs::order)
 
 General                                  // settings
-├── Basics card -> Shortcut, Speech model, Language, Microphone, Launch at login
+├── Basics card -> Shortcut, Language, Microphone, Launch at login
 │   ├── Each row leads with an icon; choices are inline dropdowns, not segments
-│   ├── Language -> fixed text for a one-language model, else a dropdown
+│   ├── Language -> a dropdown of the languages Scribe knows (Auto default)
 │   └── A row that hides or shows (Advanced, a microphone error)
 │       -> Folds under a clip as the rows below slide over it; no fade in place
 ├── Microphone -> Value names the input in use, with live level bars // settings.microphone
@@ -583,7 +584,7 @@ and every kit `Menu`, `Select` and `Combobox`. Hex's pane and card bodies call
 thin thumb. Checks:
 `a_long_transcript_scrolls_by_dragging_its_scroll_bar`,
 `a_long_labs_store_scrolls_by_dragging_its_scroll_bar`, and in Rune the
-`scroll_bar` tests and `page_keys_move_a_scrolling_listbox_highlight_by_what_it_shows`.
+`scroll_bar` tests (the page-keys listbox check did not survive the 2026-12 merge).
 A touchscreen (Wayland, X11, Windows; a pen where the system reports it as a
 touch) acts as the primary button (#1337): a tap clicks, dragging a slider or
 the bar drags it, and any other drag pans the scroll area under the finger and
@@ -627,9 +628,10 @@ Selected mode                            // replaces Global's rewrite and transf
 Stage fails -> Preserve its input        // failed chain discards partial results
 ```
 
-With Labs › Switch model with app on, each mode also carries a speech model
-and language (`speech`) and the frontmost app's mode switches the
-transcription model before the next dictation; see
+With Labs › Switch language with app on, each mode also carries a
+transcription selection (`speech`) — in this fork a language only, the model
+is always Scribe — and the frontmost app's mode switches the language before
+the next dictation; see
 [Switch models with the app in front](#switch-models-with-the-app-in-front).
 
 **Fixed November 1, 2026 (issue 949):** every OpenCode rewrite's fixed
@@ -647,7 +649,8 @@ Built-in text transformations run natively. Custom transformations come from
 `~/.config/hex/hex.config.ts` and run in Hex's embedded script engine, each
 under its own `timeout` (1 s by default, 30 s when the config uses host APIs,
 60 s cap). OpenCode rewriting sends documented
-context to the configured provider; speech transcription stays local.
+context to the configured provider; speech transcription goes to ElevenLabs
+([transcription.md](transcription.md)).
 
 ```ts
 Transform host APIs                      // personal_commands/{io,fetch,process,trust}.rs
@@ -832,7 +835,7 @@ and [rune_ui/fun.rs](../../src/rune_ui/fun.rs). Checks:
 `audio_service_restart_interrupts_stream_and_recovers`,
 `voice_filter_saves_the_mode_and_applies_the_tuning_live`,
 `try_it_records_and_plays_through_the_host`, and
-`voice_filter_needs_labs_or_hex_microphone`.
+`voice_filter_shows_only_while_its_labs_toggle_is_on`.
 Scenes: `mac-voice-filter`, `mac-voice-filter-muted`,
 `mac-voice-filter-driver-missing`, `voice-filter`, `voice-filter-unavailable`
 (Linux).
@@ -864,10 +867,13 @@ Menu bar and Settings                    // maintenance
 │   │   neutral keyboard, and a restart starts unpaused
 │   ├── Paste Last Dictation ⌥⇧V (saved binding), Copy Recent Dictation ▸ (Labs),
 │   │   Copy Last Meeting Transcript (Meetings on), Restore Last Capture (Labs ›
-│   │   Screenshots on; dimmed until a capture card was closed), Speech Model ▸
+│   │   Screenshots on; dimmed until a capture card was closed), Vocabulary ▸
+│   │   (Labs › Vocabulary menu), Mute meeting (Labs › Mute the microphone
+│   │   while recording, during a meeting). (Upstream's Speech Model submenu
+│   │   is gone in this fork: there is one model.)
 │   ├── Settings… ⌘, · Check for Updates… · Quit Hex ⌘Q
-│   │   └── Labs > ⌘Q closes Settings (off, #1473) -> ⌘Q closes the Settings
-│   │       window instead; dictation keeps running, the menu bar icon quits (labs.md)
+│   │   └── (Labs > ⌘Q closes Settings was removed upstream in the 2026-12
+│   │       merge: ⌘Q always quits Hex)
 │   ├── No Meetings… (Settings… opens the same window) and no Show Hex in
 │   │   Screen Recordings (Annotate's pane has it)
 │   └── check: the_menu_reads_meeting_then_actions_then_the_app,
@@ -879,17 +885,18 @@ Menu bar and Settings                    // maintenance
 │       way; shortcuts keep working; Finder or Spotlight reopen -> Settings (labs.md)
 ├── Settings / Paste Last -> Reachable with Dock icon hidden
 ├── Launch at Login -> macOS owns registration state
-├── Check for Updates -> The updater (maintain.updates); opens the window, whose
-│   footer then says "Checking for updates…", "Hex is up to date", or
-│   "Couldn't check for updates" (#1120)
-└── Quit -> Orderly shutdown (⌘Q closes Settings instead while its Lab is on)
+├── Check for Updates -> present in the menu, but this fork has no update
+│   channel (`has_update_channel` returns false): the check answers
+│   unavailable/current and no build ever updates itself; installs come from
+│   a source checkout
+└── Quit -> Orderly shutdown
 ```
 
 ```ts
 Launch Hex                               // maintain.startup
 ├── `hex app --hidden` + usable menu-bar item -> No startup window, even before setup
 │   └── check: login_item_launch_starts_without_the_window (the decision only); not run on a Mac
-├── Setup incomplete / permissions or model missing -> Open setup or Settings
+├── Setup incomplete / permissions or API key missing -> Open setup or Settings
 ├── Show Dock icon on -> Open Settings
 │   └── Started by Launch at login -> No startup window (#1321)
 │       ├── macOS marks the open-application Apple event as a login-item launch
@@ -985,8 +992,7 @@ Space instead. No automated check covers Spaces; it needs a native check with
 two desktops.
 
 Checks in [meeting/watcher.rs](../../src/meeting/watcher.rs):
-`dockless_startup_stays_quiet_only_when_setup_and_menu_bar_are_ready` and
-`dock_visible_startup_always_opens_the_app` cover the startup decision. The
+The startup-decision unit tests were renamed or dropped in the 2026-12 merge and their replacements are not yet mapped here. The
 Dock/Finder reopen Apple event and the status item's `OpenSettings` bypass it.
 These checks do not establish signed-app login behavior or native Finder/Spotlight
 reopening; those still need an installed-app smoke test. This addresses the
@@ -1039,7 +1045,7 @@ in `dictation/processor.rs`, `capture_host/routing.rs` sends,
 
 Checks: `policy::tests`, `a_managed_lock_reads_off_and_never_rewrites_the_saved_switch`,
 `a_managed_setting_is_refused`, `managed_locks_drop_the_rewrite_and_transformations`,
-`switches_hold_every_feature`, and
+(the per-feature switch-holding check did not survive the 2026-12 merge), and
 `restricted_to_loopback_fetch_stays_on_this_computer_and_runs_no_programs` (a
 redirect off the computer and a non-loopback address both fail before
 connecting). Not yet observed: a real configuration profile on a managed Mac,
@@ -1301,7 +1307,7 @@ use, and Hyprland matches binds through its configured layout, so a bare
 `-k v` read as Escape and a Ctrl+Shift+Escape bind swallowed Terminal paste
 ([#444](https://github.com/anomalyco/hex/issues/444)). Hex now releases 46
 never-pressed placeholder keysyms first so V lands on `KEY_V`;
-`wtype_sends_v_on_the_v_key` checks the numbering against wtype's rule, not a
+`wtype_sends_each_key_on_its_evdev_code` checks the numbering against wtype's rule, not a
 real Hyprland session.
 
 ```ts
@@ -1402,11 +1408,13 @@ checks the pixels, not a real taskbar). This fork publishes no Windows build.
 as it is because the shortcut and login entry use it. The workaround is to hide the entry in Discord's Registered Games
 ([Windows guide](../windows.md#known-issues)). No check covers it.
 
-No Windows Meetings or local transcription API. See the
+Meetings record on Windows through WASAPI loopback (meetings.md); there is
+no Windows-local transcription — every transcript is ElevenLabs, as on every
+OS in this fork. See the
 [Windows guide](../windows.md). In this fork the Windows code is type-checked by
 cross compilation only and has never been run.
 
-No Linux meetings. Wayland shortcuts need either the desktop's GlobalShortcuts portal
+Meetings record on Linux through PipeWire monitor capture (meetings.md). Wayland shortcuts need either the desktop's GlobalShortcuts portal
 or the user's own keybindings for the `hex` commands; Hex reads no input
 devices. Click-through and a physical portal or keybinding press still need
 native evidence. Its [smoke](../../scripts/test-wayland-paste.sh) explicitly
@@ -1527,7 +1535,7 @@ It also checks custom-root isolation with a stale Xauthority path and an
 answering Wayland socket nearby: no `systemctl` call or adopted display.
 `closing_the_window_cancels_only_an_uncommitted_capture`,
 `commands_route_only_to_a_started_listener`, and
-`adopting_saved_settings_restarts_only_for_listener_settings` use controlled
+(the saved-settings-adoption check did not survive the 2026-12 merge) use controlled
 runtime workers. The virtual-microphone and Wayland scripts open the window
 through a second launch; the Wayland script passed on apollo (headless sway,
 `WLR_RENDERER=gles2`, before GPUI was removed), the X11 virtual-microphone script
@@ -1535,18 +1543,14 @@ has not run since the single-process change. A throwaway `Type=notify` user unit
 on apollo (`HEX_SYSTEMD_UNIT`) started ready through `hex start`, restarted
 after SIGABRT and SIGKILL without a window, stopped cleanly on
 `systemctl stop` and `hex quit`, and an older `Type=simple` unit still started.
-Before the Vulkan ordering fix, a launch with an installed model and
-`enable_on_launch` SIGSEGVed in the Vulkan loader 3/3 in a headless sway on
-apollo (the model load raced the window's wgpu instance); with it, 6/6 ran.
-These checks do not establish a physical desktop logout, cross-version signed
-update, or microphone/target-app success on the user's devices.
+(A Vulkan-ordering SIGSEGV note once stood here; it pinned upstream's
+on-device model load, which this fork does not have, and its test was
+deleted with that machinery.) These checks do not establish a physical
+desktop logout or microphone/target-app success on the user's devices.
 
-`malformed_settings_cannot_start_even_after_dismissing_the_error` in
-[linux/app.rs](../../src/linux/app.rs) checks the failure gate and recovery after a
-simulated successful settings commit. It selects a model never installed on
-Linux, so the resumed start stops at `Model required` instead of opening the
-microphone on a machine with the real model; it passed on apollo on 2026-10-22
-beside the live service.
+(The malformed-settings recovery check and its "model never installed"
+fixture pinned upstream's local-model requirement; neither survived the
+merge, since this fork's listener never waits on a model.)
 `listener_startup_ignores_the_previous_session_until_a_new_one_arrives` checks the
 listener owner's startup observation and stop signal; the exact production owner
 and test passed in an isolated standard-library-only Rust harness on macOS. That
@@ -1610,7 +1614,9 @@ layout evidence.
 macOS debug runtime                      // not release navigation
 ├── Meetings -> Always available; release builds need the Meetings opt-in (its pane's card or Meetings › Settings)
 ├── Activity / HUD Lab / hex dev -> Observation and developer controls
-└── HUD Lab in release -> Only in the playground (Labs › Playground)
+└── HUD Lab in release -> developer builds only; the playground was removed
+    upstream in the 2026-12 merge (`hex app -- --list-scenes` and `--snap`
+    render scenes headlessly instead)
 
 `hex app -- --snap OUT --scene NAME` -> Rendered fixtures    // not proof capture/download/update happened
 Linux `hex` -> the Linux window on Rune, in the Hex process // dev.rune-ui
@@ -1716,11 +1722,11 @@ been cross-compiled (in this fork: `cargo xwin check --tests` for
 has never run on Windows, and no test covers it. It replaces the GPUI app
 earlier Windows releases shipped.
 
-`each_os_lists_only_the_panes_it_can_run` and
-`developer_panes_show_only_in_developer_builds` in
-[rune_ui/tests/panes.rs](../../src/rune_ui/tests/panes.rs) check pane
-availability from the capabilities, the developer flag, and the Meetings
-opt-in; they do not exercise native navigation clicks.
+`each_os_lists_only_the_panes_it_can_run` in
+[rune_ui/tests/panes.rs](../../src/rune_ui/tests/panes.rs) checks pane
+availability from the capabilities and the Meetings
+opt-in; it does not exercise native navigation clicks. (The
+developer-panes check did not survive the 2026-12 merge.)
 
 Scenes and tests use fixture state (`Service::Fixture`, `PlatformHost::Fixture`):
 requests are recorded, never performed. They do not establish native device
@@ -1728,12 +1734,10 @@ discovery or installed-app behavior.
 
 `default_paste_hotkeys_follow_build_capabilities` in
 [app_settings.rs](../../src/app_settings.rs) checks the production default runtime
-and settings projections: Paste Last remains available in both build profiles;
-meeting paste is present in debug or after the Meetings opt-in. `meeting_paste_is_only_active_in_developer_builds`
-in [suppression.rs](../../src/suppression.rs) checks the corresponding constructed
-hotkey event, including ordinary-chord discard in release. These replace an
-unconditional debug-only expectation and a test-only copy of the reservation rule;
-they do not establish native keyboard delivery or meeting insertion.
+and settings projections: Paste Last remains available in both build profiles.
+(The meeting paste shortcut this paragraph compared it with was dropped
+upstream in #2469, and its checks went with it.)
+They do not establish native keyboard delivery or meeting insertion.
 
 `structural_event_equality_preserves_serialized_identity` in
 [desktop/events.rs](../../src/desktop/events.rs) covers Activity's full-event equality across

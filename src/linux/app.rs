@@ -1,5 +1,5 @@
 //! The one Linux Hex process: the dictation host (listener, shortcut
-//! registration, model preparation, updates, History writes, paste), the
+//! registration, updates, History writes, paste), the
 //! single-instance socket, and the window and HUD, opened on demand and
 //! closed without stopping anything.
 //!
@@ -23,8 +23,9 @@ use crate::desktop::activity::DesktopActivity;
 use crate::desktop::events::EventReader;
 use crate::desktop::host::{
     DesktopAction, DesktopListenerSnapshot, DesktopShortcut, DesktopSnapshot,
-    DesktopTranscriptionSnapshot,
+    DesktopTranscriptionSnapshot, ListenerStatus,
 };
+use crate::desktop::i18n::tr_fill;
 use crate::linux::dictation::ListenerUpdate;
 use crate::linux::input::{LinuxHotkey, ListenerCommand};
 use crate::linux::service::{
@@ -33,6 +34,8 @@ use crate::linux::service::{
 
 mod control;
 mod host;
+mod save;
+use self::save::{gnome_shortcuts_key, save_listening, save_with, settings_modified};
 
 /// The host's refresh while it starts, stops, or prepares something.
 const REFRESH_INTERVAL: Duration = Duration::from_millis(20);
@@ -45,8 +48,6 @@ const INPUT_SOURCE_POLL: Duration = Duration::from_millis(250);
 /// Left by "Update" so the restarted process shows the window again; a
 /// crash restart finds none and stays in the background.
 const REOPEN_MARKER: &str = "reopen-window";
-/// The listener's status while no ElevenLabs API key is set.
-const API_KEY_REQUIRED: &str = "API key required";
 
 type ListenerResult = std::result::Result<(), String>;
 pub(crate) type Waker = Arc<dyn Fn() + Send + Sync>;
@@ -67,6 +68,9 @@ pub(crate) enum ShortcutTarget {
     /// Labs › Second dictation shortcut: another key that dictates exactly
     /// like the dictation shortcut.
     SecondDictation,
+    /// Labs › Model switch shortcut: swaps the dictation model with the
+    /// saved other one.
+    ModelSwitch,
     /// Toggle mode's cancel shortcut.
     Cancel,
 }
@@ -125,7 +129,7 @@ struct LinuxDesktopHost {
     activity: DesktopActivity,
     listener: Option<Listener>,
     listen_when_ready: bool,
-    status: String,
+    status: ListenerStatus,
     error: Option<String>,
     dismissed_failure_at: Option<u64>,
     /// What Hex's GNOME custom shortcuts were last written for (#781).
@@ -148,11 +152,11 @@ struct LinuxDesktopHost {
     /// overwritten by the next save (#970).
     settings_modified: Option<std::time::SystemTime>,
     keyboard_switcher: crate::transcription::keyboard_model_switching::Switcher,
+    /// A keyboard switch waiting for a shortcut edit to close.
+    keyboard_switch: Option<crate::transcription::models::TranscriptionSelection>,
     /// The XKB connection, only while keyboard model switching is on.
     input_sources: Option<crate::keyboard_input_sources::Watcher>,
     input_sources_polled_at: Instant,
-    /// A due keyboard switch waiting for the preparation it superseded to stop.
-    keyboard_switch: Option<crate::transcription::models::TranscriptionSelection>,
 }
 
 /// What the window shows of the host.
@@ -169,6 +173,7 @@ pub(crate) struct HostSnapshot {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum HostRequest {
     Desktop(DesktopAction),
+    ReloadSettings,
     /// Stops listening while the window records a shortcut.
     CaptureShortcutFor(ShortcutTarget),
     CancelShortcut,
@@ -177,11 +182,13 @@ pub(crate) enum HostRequest {
         target: ShortcutTarget,
         shortcut: DesktopShortcut,
     },
-    /// The language to transcribe in (the model is always Scribe).
     ChooseModel {
         model: crate::transcription::models::TranscriptionModelId,
         language: String,
     },
+    /// Labs › Model switch shortcut: swaps the transcription selection
+    /// with the saved other one.
+    SwapModel,
 }
 
 struct Shared {
@@ -241,6 +248,10 @@ impl HostHandle {
             let mut host = self.lock();
             match request {
                 HostRequest::Desktop(action) => host.dispatch(action),
+                HostRequest::ReloadSettings => {
+                    host.reload_changed_settings();
+                    Ok(())
+                }
                 HostRequest::CaptureShortcutFor(target) => {
                     host.begin_shortcut_edit(target, None);
                     Ok(())
@@ -253,6 +264,10 @@ impl HostHandle {
                 HostRequest::ChooseModel { model, language } => {
                     host.choose_transcription(model, language)
                 }
+                HostRequest::SwapModel => {
+                    host.swap_model();
+                    Ok(())
+                }
             }
         };
         self.wake();
@@ -262,12 +277,16 @@ impl HostHandle {
 
     /// Saves the window's settings, then adopts them. A failed save leaves
     /// the host's settings alone.
-    pub(crate) fn save_settings(&self, settings: AppSettings) -> Result<()> {
-        settings.save()?;
-        self.lock().adopt_settings(settings);
+    pub(crate) fn save_settings(
+        &self,
+        base: &AppSettings,
+        settings: &AppSettings,
+    ) -> Result<AppSettings> {
+        let settings = base.update(settings)?;
+        self.lock().adopt_settings(settings.clone());
         self.wake();
         self.notify();
-        Ok(())
+        Ok(settings)
     }
 
     /// The host's retained-history store; one store per process.
@@ -416,7 +435,8 @@ pub(crate) fn run(
         .spawn(crate::linux::login_item::announce_background);
     crate::labs::log_launch();
     // Once, at startup: a Wayland session without wl-copy can record but
-    // never copy or paste, and Settings and `hex status` repeat this warning.
+    // never copy or paste, one where only a missing wtype could paste leaves
+    // Ctrl+V to the person, and Settings and `hex status` repeat this warning.
     crate::linux::paste::missing_wayland_helper().inspect(|warning| tracing::warn!("{warning}"));
     crate::audio::hex_microphone::host_service();
     let launch = AppSettings::load_for_launch();
@@ -439,7 +459,8 @@ pub(crate) fn run(
         crate::updater::Updater::start(),
         processing,
     );
-    host.dictations = dictations.into();
+    let dictations = crate::dictation::service::DictationQueue::from(dictations);
+    host.dictations = dictations.clone();
     if enable_on_launch {
         host.start();
     }
@@ -451,6 +472,7 @@ pub(crate) fn run(
     crate::control::host::serve(
         control_receiver,
         Arc::new(control::LinuxControl {
+            dictations,
             host: host.clone(),
             published: Arc::downgrade(&published),
             window: control.clone(),
@@ -514,17 +536,19 @@ fn run_window(
     shutdown: &'static AtomicBool,
 ) {
     let app = host.clone();
-    if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let failed = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         crate::rune_ui::run_app(app, requests, first, shutdown)
     })) {
-        let reason = panic_reason(panic.as_ref());
-        tracing::error!(%reason, "the Hex window failed; Hex keeps running without it");
-        // `hex window show` and `hex status` say so instead of reporting
-        // a window that can no longer open (#979).
-        host.window_failed(reason);
-        while !shutdown.load(Ordering::Acquire) {
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        Ok(Ok(())) => return,
+        Ok(Err(error)) => error,
+        Err(panic) => panic_reason(panic.as_ref()),
+    };
+    tracing::error!(%failed, "the Hex window failed; Hex keeps running without it");
+    // `hex window show` and `hex status` say so instead of reporting
+    // a window that can no longer open (#979).
+    host.window_failed(failed);
+    while !shutdown.load(Ordering::Acquire) {
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -606,7 +630,7 @@ impl LinuxDesktopHost {
             activity,
             listener: None,
             listen_when_ready: false,
-            status: "Disabled".into(),
+            status: ListenerStatus::Disabled,
             error: None,
             dismissed_failure_at: None,
             gnome_shortcuts: None,
@@ -624,9 +648,9 @@ impl LinuxDesktopHost {
             personal_commands_checked_at: Instant::now(),
             settings_modified: settings_modified(),
             keyboard_switcher,
+            keyboard_switch: None,
             input_sources: None,
             input_sources_polled_at: Instant::now(),
-            keyboard_switch: None,
         };
         host.refresh_personal_commands();
         host
@@ -675,9 +699,7 @@ impl LinuxDesktopHost {
                 self.settings_error = Some(issue.reload_error());
             }
             Ok((settings, None)) => {
-                // Adopting a fixed or removed file also clears this process's
-                // stale-defaults refusal; nowhere else does.
-                AppSettings::forget_unparseable(&path);
+                // Only the adopted snapshot gains permission to save.
                 if settings != self.settings {
                     tracing::info!("settings.json changed outside Hex; applying it");
                 }
@@ -691,9 +713,11 @@ impl LinuxDesktopHost {
         if cfg!(test) {
             return;
         }
-        let enabled =
-            crate::app_settings::transformations_used(&self.settings.dictation_processing)
-                || crate::personal_commands::workspace_configured();
+        let enabled = crate::personal_commands::host_needed(
+            crate::personal_commands::custom_transformations_selected(
+                &self.settings.dictation_processing,
+            ),
+        );
         match (enabled, self.personal_commands.is_some()) {
             (true, false) => {
                 self.personal_commands = crate::personal_commands::PersonalCommands::start(
@@ -716,13 +740,13 @@ impl LinuxDesktopHost {
         // Defaults are only an editable recovery projection after a failed load.
         // They must never become a recording configuration until saved successfully.
         if !self.settings_valid {
-            self.status = "Couldn't enable".into();
+            self.status = ListenerStatus::CouldNotEnable;
             return;
         }
         // Every transcription needs the key; until one is set the window and
         // the tray say so, and `refresh` starts listening once it is.
         if !crate::transcription::models::is_ready() {
-            self.status = API_KEY_REQUIRED.into();
+            self.status = ListenerStatus::ApiKeyRequired;
             return;
         }
         let stop = Arc::new(AtomicBool::new(false));
@@ -761,7 +785,7 @@ impl LinuxDesktopHost {
             commands,
             updates,
         });
-        self.status = "Enabling…".into();
+        self.status = ListenerStatus::Enabling;
     }
 
     /// Enable and Disable also decide whether Hex listens at its next launch,
@@ -823,23 +847,32 @@ impl LinuxDesktopHost {
         }
         if let Some(listener) = &self.listener {
             listener.stop();
-            self.status = "Disabling…".into();
+            self.status = ListenerStatus::Disabling;
+            return;
         }
     }
 
     fn refresh(&mut self) {
+        if crate::transcription::other_model::take_request() {
+            self.swap_model();
+        }
         self.switch_with_keyboard();
         // Listening was asked for before an API key was set.
         if self.listen_when_ready
-            && self.status == API_KEY_REQUIRED
+            && self.status == ListenerStatus::ApiKeyRequired
             && !self.is_running()
             && crate::transcription::models::is_ready()
         {
             self.start();
         }
+
         // Restart to update asks systemd to restart Hex after the updater's
-        // final check; only a failure needs showing.
+        // final check; only a failure needs showing, and a restart that never
+        // happened must not reopen the window on the next launch.
         if let Some(Err(error)) = self.updater.take_restart() {
+            if let Some(marker) = reopen_marker() {
+                let _ = std::fs::remove_file(marker);
+            }
             self.error = Some(format!("Could not restart Hex: {error:#}"));
         }
         // Settings may set up the transformations workspace at any time.
@@ -848,15 +881,14 @@ impl LinuxDesktopHost {
             self.refresh_personal_commands();
             self.reload_changed_settings();
         }
-
         if let Some(listener) = self
             .listener
             .take_if(|listener| listener.worker.is_finished())
         {
             match listener.finish() {
-                Ok(()) => self.status = "Disabled".into(),
+                Ok(()) => self.status = ListenerStatus::Disabled,
                 Err(error) => {
-                    self.status = "Couldn't enable".into();
+                    self.status = ListenerStatus::CouldNotEnable;
                     self.error = Some(error);
                 }
             }
@@ -876,7 +908,7 @@ impl LinuxDesktopHost {
             && self.listen_when_ready
             && let Some(status) = self.activity.state_label()
         {
-            self.status = status.into();
+            self.status = status;
         }
     }
 
@@ -929,10 +961,15 @@ impl LinuxDesktopHost {
     /// Adopts settings the window saved. A running listener applies them in
     /// place, so listening never stops for a settings change.
     fn adopt_settings(&mut self, settings: AppSettings) {
+        if settings.source.revision != 0 && settings.source.revision < self.settings.source.revision
+        {
+            return;
+        }
         // A valid file clears the parse error even when it loads the settings
         // already running (a fixed file equal to what Hex had in memory).
         self.settings_error = None;
         if self.settings_valid && settings == self.settings {
+            self.settings.source = settings.source;
             return;
         }
         if self
@@ -1038,6 +1075,7 @@ impl LinuxDesktopHost {
                         ShortcutTarget::SecondDictation => {
                             settings.second_dictation_hotkey = Some(binding)
                         }
+                        ShortcutTarget::ModelSwitch => settings.model_switch_hotkey = Some(binding),
                         ShortcutTarget::Cancel => settings.cancel_hotkey = binding,
                     }
                 })
@@ -1050,6 +1088,13 @@ impl LinuxDesktopHost {
             listener.update(ListenerUpdate::Settings(Box::new(self.settings.clone())));
             listener.update(ListenerUpdate::SuspendShortcuts(false));
         }
+        // A keyboard switch that arrived while recording waited for this.
+        if let Some(selection) = self.keyboard_switch.take()
+            && let Err(error) = self.apply_transcription(selection)
+        {
+            self.keyboard_switcher.fail(Instant::now());
+            self.transcription_error = Some(format!("{error:#}"));
+        }
     }
 
     fn choose_transcription(
@@ -1059,7 +1104,7 @@ impl LinuxDesktopHost {
     ) -> Result<()> {
         self.manual_choice();
         let selection = crate::transcription::models::TranscriptionSelection { model, language };
-        self.apply_transcription(selection)
+        self.apply_transcription(selection).map(drop)
     }
 
     /// Saves `selection` and hands it to the running listener, which uses it
@@ -1116,8 +1161,8 @@ impl LinuxDesktopHost {
         self.keyboard_switch = None;
     }
 
-    /// Follows the XKB group while switching is on, and applies a mapping's
-    /// language once it is due.
+    /// Follows the XKB group while switching is on, and applies a
+    /// mapping's language once it is due.
     fn switch_with_keyboard(&mut self) {
         let enabled = self.settings.keyboard_model_switching.enabled;
         if !enabled {
@@ -1138,73 +1183,87 @@ impl LinuxDesktopHost {
                 self.keyboard_switch = None;
             }
         }
-        if let Some(choice) = self.keyboard_switcher.take_due(Instant::now()) {
+        if let Some(choice) = self.keyboard_switcher.take_due_when_idle(Instant::now()) {
             let selection = crate::transcription::models::TranscriptionSelection {
                 model: choice.model,
                 language: choice.language,
             };
-            self.keyboard_switch = (selection != self.settings.transcription).then_some(selection);
+            if selection == self.settings.transcription {
+                // The current selection already is the mapping's.
+                self.keyboard_switcher.commit();
+                self.keyboard_switch = None;
+            } else {
+                self.keyboard_switch = Some(selection);
+            }
         }
         // A shortcut being recorded holds the switch until it is done.
         if self.shortcut_edit.is_none()
             && let Some(selection) = self.keyboard_switch.take()
-            && let Err(error) = self.apply_transcription(selection)
         {
-            self.transcription_error = Some(format!("{error:#}"));
+            match self.apply_transcription(selection) {
+                Ok(()) => self.keyboard_switcher.commit(),
+                Err(_) => self.keyboard_switcher.fail(Instant::now()),
+            }
         }
     }
-}
 
-/// Saves one host-owned change on top of the current `settings.json`, so
-/// edits the window saved meanwhile survive.
-/// Annotate's shortcut, while Annotate is on.
-fn capture_shortcut(settings: &AppSettings) -> Option<&crate::app_settings::HotkeyBinding> {
-    #[cfg(hex_capture)]
-    if settings.capture.enabled {
-        return Some(&settings.capture.hotkey);
+    /// Labs › Model switch shortcut: swaps the selection with the saved
+    /// other one in one write, so a failure leaves both exactly as they
+    /// were. There is nothing to download or load.
+    fn swap_model(&mut self) {
+        use crate::transcription::other_model::SwitchError;
+        if crate::transcription::engine::dictation_busy() {
+            tracing::info!("the model switch request was ignored while dictating");
+            return;
+        }
+        let plan = match crate::transcription::other_model::planned(&self.settings) {
+            Ok(Some(plan)) => plan,
+            Ok(None) => return,
+            Err(error) => {
+                self.report_switch_error(&error);
+                return;
+            }
+        };
+        if self.shortcut_edit.is_some() {
+            self.report_switch_error(&SwitchError::Busy);
+            return;
+        }
+        self.manual_choice();
+        // The swap-in selection and the way back are saved together.
+        let result = save_with(|settings| {
+            settings.model_switch_other = Some(plan.other);
+            settings.transcription = plan.to;
+        });
+        match result {
+            Ok(candidate) => {
+                self.settings = candidate;
+                self.settings_valid = true;
+                self.transcription_error = None;
+                self.settings_error = None;
+                self.apply_output_settings();
+                if let Some(listener) = &self.listener {
+                    listener.update(ListenerUpdate::Settings(Box::new(self.settings.clone())));
+                } else if self.listen_when_ready {
+                    self.start();
+                }
+            }
+            Err(error) => {
+                self.report_switch_error(&SwitchError::Invalid(format!("{error:#}")));
+            }
+        }
     }
-    let _ = settings;
-    None
-}
 
-/// What the GNOME custom shortcuts were last synced for: a new key means an
-/// entry was added, removed, or rebound. Typed text is included while its
-/// lab is on and its shortcut is bound, so toggling either resyncs.
-fn gnome_shortcuts_key(settings: &AppSettings, wanted: bool) -> String {
-    format!(
-        "{wanted} {:?} {:?} {:?} {:?}",
-        settings.dictation_hotkey,
-        settings.paste_last_hotkey,
-        capture_shortcut(settings),
-        settings.active_typed_text_hotkey()
-    )
-}
-
-fn settings_modified() -> Option<std::time::SystemTime> {
-    let path = crate::app_settings::path().ok()?;
-    std::fs::metadata(path)
-        .and_then(|metadata| metadata.modified())
-        .ok()
-}
-
-fn save_with(change: impl FnOnce(&mut AppSettings)) -> Result<AppSettings> {
-    let mut settings = AppSettings::load()?;
-    change(&mut settings);
-    settings.save()?;
-    Ok(settings)
-}
-
-#[cfg(not(test))]
-fn save_listening(_: &AppSettings, enabled: bool) -> Result<AppSettings> {
-    save_with(|settings| settings.enable_on_launch = enabled)
-}
-
-/// Tests never write the person's `settings.json`.
-#[cfg(test)]
-fn save_listening(current: &AppSettings, enabled: bool) -> Result<AppSettings> {
-    let mut settings = current.clone();
-    settings.enable_on_launch = enabled;
-    Ok(settings)
+    /// Shows a failed switch in Settings, and beside the HUD when Labs ›
+    /// Failure notices is on.
+    fn report_switch_error(&mut self, error: &crate::transcription::other_model::SwitchError) {
+        self.transcription_error = Some(error.message());
+        if self.settings.labs.failure_notices
+            && let Some((template, detail)) = error.notice()
+            && let Some(listener) = &self.listener
+        {
+            listener.update(ListenerUpdate::Notice(tr_fill(template, detail)));
+        }
+    }
 }
 
 impl Drop for LinuxDesktopHost {
@@ -1232,7 +1291,7 @@ impl LinuxDesktopHost {
                 warming: self.listener.as_ref().is_some_and(|listener| {
                     matches!(listener.startup, ListenerStartup::Awaiting { .. })
                 }),
-                status: self.status.clone(),
+                status: self.status,
                 notice: crate::linux::paste::listener_warning(self.is_running()),
                 shortcuts: self
                     .listener
@@ -1266,7 +1325,7 @@ impl LinuxDesktopHost {
     }
 
     /// Where `hex` shortcut commands go: the listener, once it reports its
-    /// session (a listener still loading its model would replay them late).
+    /// session (a listener still starting would replay them late).
     fn shortcut_route(&self) -> Option<ShortcutRoute> {
         self.listener
             .as_ref()
@@ -1288,14 +1347,16 @@ impl LinuxDesktopHost {
             | DesktopAction::RestartIntoUpdate
             | DesktopAction::ConfirmUpdateSwitch
             | DesktopAction::WindowFocused => {
+                if let Err(error) = self.updater.act(&action) {
+                    self.error = Some(format!("Could not restart Hex: {error:#}"));
+                    return Err(error);
+                }
+                // Only an accepted restart relaunches with the window open;
+                // a refused one leaves the next launch as it was.
                 if matches!(action, DesktopAction::RestartIntoUpdate)
                     && let Some(marker) = reopen_marker()
                 {
                     let _ = std::fs::write(marker, b"");
-                }
-                if let Err(error) = self.updater.act(&action) {
-                    self.error = Some(format!("Could not restart Hex: {error:#}"));
-                    return Err(error);
                 }
             }
             DesktopAction::SetDictationShortcut(shortcut) => {
@@ -1327,7 +1388,7 @@ impl LinuxDesktopHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transcription::models::TranscriptionSelection;
+    use crate::transcription::models::{TranscriptionModelId, TranscriptionSelection};
 
     fn test_host(launch: crate::app_settings::LaunchLoad) -> LinuxDesktopHost {
         let processing = crate::dictation::modes::ProcessingState::from_settings(&launch.settings);
@@ -1340,8 +1401,7 @@ mod tests {
     }
 
     fn host_for_edit(running: bool) -> LinuxDesktopHost {
-        // Tests have no API key, so `start` stops at the key gate and the
-        // restart assertions never open a real microphone.
+        // Unit tests never have an API key, so `start` stops before opening audio.
         let settings = AppSettings {
             transcription: TranscriptionSelection::default(),
             ..Default::default()
@@ -1458,11 +1518,47 @@ mod tests {
         );
     }
 
+    /// The GNOME sync cache key must move when the model-switch lab, its
+    /// binding, or the other model changes, or a stale entry stays behind.
+    #[test]
+    fn the_gnome_shortcut_key_tracks_the_model_switch() {
+        use crate::app_settings::{HotkeyKey, HotkeyModifiers, KeyboardModelChoice};
+
+        let binding = HotkeyBinding {
+            modifiers: HotkeyModifiers::control_option(),
+            key: Some(HotkeyKey::named("m")),
+        };
+        let mut settings = AppSettings {
+            model_switch_hotkey: Some(binding.clone()),
+            model_switch_other: Some(KeyboardModelChoice {
+                model: TranscriptionModelId::ScribeV3,
+                language: "en".into(),
+            }),
+            ..AppSettings::default()
+        };
+        let lab_off = gnome_shortcuts_key(&settings, true);
+
+        settings.labs.model_switch_shortcut = true;
+        let enabled = gnome_shortcuts_key(&settings, true);
+        assert_ne!(lab_off, enabled, "turning the lab on adds an entry");
+
+        settings.model_switch_hotkey = Some(HotkeyBinding {
+            modifiers: HotkeyModifiers::control(),
+            ..binding
+        });
+        let rebound = gnome_shortcuts_key(&settings, true);
+        assert_ne!(enabled, rebound, "changing the binding rewrites it");
+
+        settings.model_switch_other = None;
+        let no_other = gnome_shortcuts_key(&settings, true);
+        assert_ne!(rebound, no_other, "clearing the other model removes it");
+    }
+
     #[test]
     fn a_settings_parse_note_does_not_block_capture() {
         let mut host = test_host(
-            // Without an API key `start` stops before opening a real
-            // microphone, while still proving the validity gate passed.
+            // Tests never have an API key, so the resumed start below stops at
+            // 'API key required' before opening a microphone.
             crate::app_settings::LaunchLoad {
                 settings: host_for_edit(false).settings.clone(),
                 note: Some(crate::app_settings::LaunchNote::Unparseable(
@@ -1474,15 +1570,15 @@ mod tests {
         assert!(host.settings_error.is_some());
         host.start();
         assert!(host.listen_when_ready);
-        assert_eq!(host.status, API_KEY_REQUIRED);
+        assert_eq!(host.status, ListenerStatus::ApiKeyRequired);
         assert!(!host.is_running());
     }
 
     #[test]
     fn malformed_settings_cannot_start_even_after_dismissing_the_error() {
         let mut host = test_host(
-            // Without an API key the resumed start below cannot open the
-            // microphone.
+            // Tests never have an API key, so the resumed start below cannot
+            // open a microphone.
             crate::app_settings::LaunchLoad {
                 settings: host_for_edit(false).settings.clone(),
                 note: Some(crate::app_settings::LaunchNote::Failed(
@@ -1492,11 +1588,11 @@ mod tests {
         );
         host.start();
         assert!(!host.is_running());
-        assert_eq!(host.status, "Couldn't enable");
+        assert_eq!(host.status, ListenerStatus::CouldNotEnable);
         host.dispatch(DesktopAction::ClearError).unwrap();
         host.start();
         assert!(!host.is_running());
-        assert_eq!(host.status, "Couldn't enable");
+        assert_eq!(host.status, ListenerStatus::CouldNotEnable);
         assert!(!host.settings_valid);
 
         let mut recovered = host.settings.clone();
@@ -1505,7 +1601,7 @@ mod tests {
         assert!(host.settings_valid);
         assert_eq!(host.settings, recovered);
         assert!(!host.is_running());
-        assert_eq!(host.status, API_KEY_REQUIRED);
+        assert_eq!(host.status, ListenerStatus::ApiKeyRequired);
     }
 
     #[test]
@@ -1570,9 +1666,9 @@ mod tests {
             assert_eq!(
                 host.status,
                 if expected.is_some() {
-                    "Couldn't enable"
+                    ListenerStatus::CouldNotEnable
                 } else {
-                    "Disabled"
+                    ListenerStatus::Disabled
                 }
             );
         }
@@ -1592,7 +1688,7 @@ mod tests {
             }
             Ok(())
         });
-        host.status = "Enabled".into();
+        host.status = ListenerStatus::Enabled;
         (host, received)
     }
 
@@ -1625,7 +1721,7 @@ mod tests {
         host.cancel_shortcut_edit();
         host.refresh_shortcut_edit();
         assert!(host.shortcut_edit.is_none());
-        assert_eq!(host.status, "Enabled");
+        assert_eq!(host.status, ListenerStatus::Enabled);
         let updates = received.try_iter().collect::<Vec<_>>();
         assert!(matches!(
             updates.as_slice(),
@@ -1736,7 +1832,7 @@ mod tests {
             commands,
             updates: mpsc::channel().0,
         });
-        // A listener still loading its model would replay the command late.
+        // A listener still starting would replay the command late.
         assert!(host.shortcut_route().is_none());
         host.listener.as_mut().unwrap().startup = ListenerStartup::Observed;
         let route = host.shortcut_route().unwrap();
@@ -1779,5 +1875,40 @@ mod tests {
         );
         host.dispatch(DesktopAction::StartListening).unwrap();
         assert!(host.snapshot().operation_error.is_none());
+    }
+
+    #[test]
+    fn start_without_an_api_key_waits_and_stop_clears_the_request() {
+        let mut host = host_for_edit(false);
+        host.listener = None;
+
+        host.dispatch(DesktopAction::StartListening).unwrap();
+
+        assert!(host.listen_when_ready);
+        assert_eq!(host.status, ListenerStatus::ApiKeyRequired);
+        assert!(!host.is_running());
+        assert!(host.listener.is_none());
+
+        host.dispatch(DesktopAction::StopListening).unwrap();
+
+        assert!(!host.listen_when_ready);
+        // Disabled stays disabled at the next launch (#575).
+        assert!(!host.settings.enable_on_launch);
+        host.dispatch(DesktopAction::StartListening).unwrap();
+        assert!(host.settings.enable_on_launch);
+    }
+
+    /// A shortcut being recorded refuses a language change instead of
+    /// writing settings.json from underneath the edit.
+    #[test]
+    fn a_shortcut_edit_refuses_a_language_change() {
+        let mut host = host_for_edit(false);
+        host.begin_shortcut_edit(ShortcutTarget::Dictation, None);
+        assert!(
+            host.apply_transcription(TranscriptionSelection::default())
+                .is_err()
+        );
+        assert!(host.transcription_error.is_some());
+        host.cancel_shortcut_edit();
     }
 }

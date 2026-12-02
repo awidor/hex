@@ -9,28 +9,31 @@ Agent or terminal                                // transcripts.cli; every OS
 │   ├── --raw -> Include the stored pre-processing transcript
 │   ├── --oldest-first -> Reverse timestamp order
 │   ├── --json -> Version 1 response, with truncation flag
-│   └── stats [--since/--until] [--json] -> Labs › Dictation stats (labs.history_stats):
+│   ├── stats [--since/--until] [--json] -> Labs › Dictation stats (labs.history_stats):
 │       dictations, words, words per minute, changed by Output, daily streak,
 │       top apps over every retained entry; toggle off -> fails naming
 │       `hex labs on history-stats` before History is read
+│   └── clear --yes -> delete every retained dictation, in the running Hex
+│       (a control command, not read-only; asks for --yes)
 └── hex meetings
     ├── list -> Newest first, overlapping time range, live status
     ├── show <id|latest> -> Markdown or versioned JSON with notes and entries
+    │   ├── --srt / --vtt -> timed subtitles instead, one cue per speaker turn
     │   ├── --from / --to <mm:ss|h:mm:ss|seconds> -> Only entries overlapping
     │   │   the range, finished or still recording; inverted or past-the-end
     │   │   ranges fail with an error
     │   └── --chapter N -> Only chapter N's entries (not with --from/--to)
-    ├── chapters <id|latest> -> Live chapters (experiment live-chapters):
+    ├── chapters <id|latest> -> Live chapters (Labs › Live chapters):
     │   spans, names, lines, whether corrected; none -> says so; --json
-    └── search <query> -> MCP's stemmed, fuzzy BM25 passages; exact stems first
+    ├── search <query> -> MCP's stemmed, fuzzy BM25 passages; exact stems first
+    └── record [--title] / stop / copy-last / delete <id>  // not read-only
+        -> control commands to the running Hex: record and stop look like the
+           menu bar's, delete moves the Markdown and folder to the Trash;
+           without a running Hex they fail ("this command needs the running Hex")
 ```
 
-Commands work beside the running app and independently of feature opt-ins,
-except `hex history stats` (and `meetings show --srt|--vtt`), which need their
-Labs toggle.
-`control/transcript_cli` dispatches before logging, instance locking, local
-API, GUI, permissions, and Hex Microphone. Nothing is created or repaired.
-Debug `meeting list/show` shares this path; recording remains debug-only.
+The read-only commands (`hex history` without `clear`, `hex meetings list|show|chapters|search`) work beside the running app and independently of feature opt-ins, except `hex history stats`, which fails naming `hex labs on history-stats` while that lab is off. `hex history clear` and `hex meetings record|stop|copy-last|delete` are control commands carried out by the running Hex. `meetings show --srt|--vtt` is read-only and needs no toggle (upstream's subtitle-export lab is gone).
+`control/transcript_cli` dispatches the read-only commands before logging, instance locking, local API, GUI, permissions, and Hex Microphone. Nothing is created or repaired. The control commands (`record`, `stop`, `copy-last`, `delete`, `clear`) instead reach the running Hex through the local API's `/control`, as every `hex` control command does.
 
 History uses one open-file snapshot and the saved retention, so concurrent atomic
 replacement cannot expose a partial write and expiry is enforced before disk
@@ -68,3 +71,5 @@ targeted history, meeting-query, and CLI tests passed; formatting and
 all-target/all-feature Clippy with `-D warnings` passed. The optimized release
 binary passed the occupied-lock/no-write smoke. Claude Opus 5.5 reviewed the
 implementation and integration independently and found no blockers.
+
+**Post-merge status (2026-12):** that observation predates the upstream merge. The merged tree's full test suite is still being fixed and nothing here was runtime-tested after the merge; `record`/`stop`/`copy-last`/`delete`/`clear` and the subtitle output are merged-in upstream surface verified only by unit tests so far.

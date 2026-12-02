@@ -63,16 +63,6 @@ impl NumbersFormat {
             Self::Words => Some("words"),
         }
     }
-
-    /// The name settings save it under.
-    #[cfg(test)]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Digits => "digits",
-            Self::Words => "words",
-        }
-    }
 }
 
 /// What a person chose about how Scribe writes a transcript.

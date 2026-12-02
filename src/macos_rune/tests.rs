@@ -88,6 +88,7 @@ impl Fixture {
                 ),
                 settings,
                 transcription_error: None,
+                hud: crate::dictation::indicator::channel().0,
                 recognition_start: None,
                 listener_failure: Default::default(),
                 event_reader: crate::desktop::events::EventReader::open(""),
@@ -108,6 +109,22 @@ impl Fixture {
             .tick_at(Instant::now() + Duration::from_secs(1));
     }
 
+    /// Drives `step` until the runtime transcribes in `language` or the wait
+    /// runs out. The app's runtime ticks constantly, so a switch a busy
+    /// dictation or meeting holds (#3201) applies at the first idle tick;
+    /// one shot is not that guarantee in a test process whose other tests
+    /// transcribe at the same time.
+    fn drive_until(&mut self, language: &str, mut step: impl FnMut(&mut Self)) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            step(self);
+            if self.language() == language || Instant::now() >= deadline {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Feeds one foreground read to the app switcher.
     fn app(&mut self, application: Option<&str>, due: bool) {
         let now = Instant::now()
@@ -117,7 +134,7 @@ impl Fixture {
                 Duration::ZERO
             };
         self.runtime.follow_app(
-            crate::transcription::app_model_switching::Observation::frontmost(application),
+            crate::transcription::app_model_switching::Observation::frontmost(application, None),
             now,
         );
     }
@@ -179,7 +196,7 @@ fn a_mapping_in_another_language_switches_the_language_once_it_is_due() {
         "en",
         "the switch started before its debounce"
     );
-    fixture.due();
+    fixture.drive_until("es", |fixture| fixture.due());
     assert_eq!(fixture.language(), "es");
     assert_eq!(fixture.runtime.transcription_error, None);
 }
@@ -210,7 +227,7 @@ fn a_modes_speech_choice_switches_when_its_app_comes_to_the_front() {
         "en",
         "the switch started before its debounce"
     );
-    fixture.app(Some("Notes"), true);
+    fixture.drive_until("es", |fixture| fixture.app(Some("Notes"), true));
     assert_eq!(fixture.language(), "es");
 }
 
@@ -243,7 +260,7 @@ fn hexs_own_window_applies_nothing_and_an_edit_waits_for_another_app() {
         "en",
         "the switch started before its debounce"
     );
-    fixture.app(Some("Finder"), true);
+    fixture.drive_until("fr", |fixture| fixture.app(Some("Finder"), true));
     assert_eq!(fixture.language(), "fr");
 }
 

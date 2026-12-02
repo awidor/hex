@@ -1,5 +1,11 @@
 # Labs
 
+**Merge status (2026-12): the upstream merge is unverified — the full test
+suite is still being fixed, goldens need regeneration on Linux, and nothing
+here was runtime-tested after the merge.** The merge also graduated many
+labs upstream into always-on behavior or permanent settings, removed some,
+and added about forty; the table below marks each.
+
 Labs holds features we're unsure about, **especially features people asked
 for that we built**: they land in Labs, off by default, instead of shipping
 on. Each feature also has an **audience** (`labs::Feature::audience`, one
@@ -26,17 +32,16 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 ├── Meetings (beta) yes   meetings.enabled             (macOS)   Meetings joins the sidebar: call detection, recording, transcripts
 ├── Voice Filter (Dev) yes experimental.hex_microphone (macOS, Linux) Voice Filter joins the sidebar; feeds the Hex Microphone (macOS driver, Linux PipeWire source)
 │                                        a stable build never feeds it; with the macOS driver installed it keeps the pane with Uninstall alone
-├── Playground (Dev) yes  labs.playground                        a Playground sidebar item and ⇧⌘D open the story browser
+├── ~~Playground~~ REMOVED upstream in the 2026-12 merge: the story browser is gone; `hex app -- --list-scenes` and `--snap` render scenes headlessly instead
 ├── Live text       no    labs.live_text                         provisional words beside the HUD while dictating, from a `scribe_v3_live` session opened for each
 │                                        capture and billed for all it hears (transcription.md#what-is-sent-where); while Final text is Batch the
 │                                        clip is uploaded too, and the card warns that usage roughly doubles (transcription.md#final-text)
 ├── Failure notices no    labs.failure_notices                   when a dictation fails, its explanation sits beside the HUD for about 6 s, or until the next capture starts
 ├── Live typing     no    labs.live_typing                       (Linux Wayland) provisional words as an underlined input-method preedit in the focused field, from the same
 │                                        live session; the final text is committed there instead of pasted; the card carries the same warning
-├── Settings search no    labs.settings_search                  a search field atop General filters its rows, Advanced's included
+├── ~~Settings search~~ GRADUATED upstream in the 2026-12 merge: ⌘K / Ctrl+K opens a find popover over every settings and labs row in the window (rune_ui/find_popover.rs)
 ├── Appearance      no    labs.appearance + labs.appearance_theme (system/light/dark, default system)  the main window is forced light or dark instead of following the system; the onboarding HUD preview and the Sounds sheet's HUD replay inside the window, and every overlay window, keep following the OS. On Windows the title bar follows too, through its background and light/dark mode; Windows 10 has no caption colour, so DWM keeps its own light or dark caption background (builds before 19041 keep the OS caption) while its text and buttons follow
-├── Release notes link no labs.release_notes_link               the sidebar footer links upstream Hex's notes for this build's version number: its dev changelog for a
-│                                        dev version, its GitHub release for a plain one; the fork publishes no notes of its own
+├── ~~Release notes link~~ GRADUATED upstream in the 2026-12 merge: selecting the version in the sidebar reads a published build's notes; this fork publishes no builds
 ├── Live chapters   no    labs.live_chapters           (macOS)   chapters a meeting while it records, boundary pass after Stop
 ├── Vocabulary biasing no labs.vocabulary_biasing                the saved vocabulary terms go to ElevenLabs as Scribe keyterms, which it bills extra;
 │                                        off, no request carries them (#452/#457; transcription.md#vocabulary-as-keyterms)
@@ -50,7 +55,7 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 ├── Mouse shortcuts no    labs.mouse_shortcuts         (macOS)   mouse buttons record as shortcuts (#209)
 ├── Also pause the browser no pause_browser_media      (macOS)   pause a playing tab too, with Pause media (#301); General shows its permission row
 ├── Share dictation shortcut no share_dictation_shortcut (Windows) apps such as Discord see the shortcut too (#176)
-├── Restore shortcut default no labs.restore_shortcut_default   Paste last dictation's row offers its default back (#613)
+├── ~~Restore shortcut default~~ GRADUATED upstream in the 2026-12 merge: Paste last dictation's shortcut always offers Reset when it isn't the default (#613)
 ├── Keep dictation on clipboard no labs.keep_on_clipboard (macOS, Windows) a pasted dictation stays on the clipboard; the previous one is not restored (#200)
 ├── Copy dictation only no labs.copy_only (macOS, Windows)    a dictation goes to the clipboard and is never pasted; Paste last dictation still pastes (#629)
 ├── Return to app   no    labs.return_to_app           (macOS)   a dictation pastes into the app it started in, switching back to it first when another app came forward
@@ -58,7 +63,7 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 ├── Spoken symbols  no    labs.spoken_symbols          spoken "hashtag", "underscore", "comma", … become symbols joined to their words: "#release", "my_variable", "done, thanks"; Spanish "arroba", "guion bajo", "coma", … too (#678, #1040)
 ├── Remove filler words no labs.filler_words          English dictations lose um, umm, uh, uhh, erm, er, ah in Hex's own text step, with no AI model (#631);
 │                                        separate from Scribe's Leave out filler words setting (transcription.md#scribe-settings)
-├── Subtitle export no    labs.subtitle_export         (macOS)   hex meetings show --srt|--vtt writes a meeting as timed subtitles (#633)
+├── ~~Subtitle export~~ GRADUATED upstream in the 2026-12 merge: hex meetings show --srt|--vtt is always available (#633)
 ├── Second dictation shortcut no labs.second_dictation_shortcut + second_dictation_hotkey
 │                                        another shortcut dictates like the main one (#627); General shows its recorder while on
 ├── More dictation shortcuts no labs.more_dictation_shortcuts + extra_dictation_hotkeys (macOS)
@@ -77,9 +82,8 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 ├── Copy recent dictations no labs.recent_dictations (macOS) the menu bar's Copy Recent Dictation submenu copies one of the last five dictations (#877)
 ├── Skip long pauses no    labs.skip_pauses             (Linux, Windows) a whole-clip dictation upload carries only the head and tail of each long pause,
 │                                        so it is billed and answered for less audio (#899)
-├── Stop when the call ends no labs.stop_when_call_ends (macOS) a recording Hex started on its own stops 30 s after its call app leaves the microphone and goes quiet (#835)
-├── More call apps no    labs.more_call_apps             (every OS with Meetings) Signal, Telegram, WeChat, LINE, Webex, Element, and Phone calls are offered,
-│                                        and calls on Google Voice, Messenger, Teams, FaceTime, GroupMe, and Webex pages are named
+├── ~~Stop when the call ends~~ GRADUATED upstream in the 2026-12 merge into a permanent Meetings settings row (meetings.stop_when_call_ends); Labs › Stop every call recording when the call ends is new and extends it to manual recordings (#835)
+├── ~~More call apps~~ GRADUATED upstream in the 2026-12 merge: every known call app and site is always offered and named
 ├── Fix results in Output no labs.output_fixes           Output's Try card offers Vocabulary and Fix this, which copies an agent prompt naming the wrong result (#989)
 ├── Process API transcripts no labs.api_processing       (every OS) apps using Hex's local API can add process=global to
 │                                        POST /transcriptions and POST /streams/{id}/finish to get the text after Global
@@ -94,52 +98,32 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 │                                        // checks: local_api::timestamps (parse, 403 before the body, response fields,
 │                                        // clamping, empty arrays, a_timed_request_with_the_lab_on_is_always_answerable);
 │                                        // no transcript with times from ElevenLabs (transcription.md#not-verified)
-├── Transcribe files no   labs.transcribe_files        (every OS) `hex transcribe <file>` sends a saved WAV recording to ElevenLabs and prints its
-│                                        transcript, in the saved language (or --language; --model takes only scribe_v3); Hex running
-│                                        sends it to POST /transcriptions, and that Hex uploads it with its API key, keyterms, and
-│                                        Scribe settings, giving way to dictation; Hex stopped, this `hex` process uploads it with the
-│                                        saved Scribe settings, and a missing key is refused before any upload; the file is capped at
-│                                        64 MiB and checked as WAV here; no paste, History, or processing
-│                                        // checks: the_lab_off_refuses_and_names_its_toggle,
-│                                        // a_file_that_is_not_wav_is_refused_before_any_transcription,
-│                                        // a_wav_uses_the_selected_model_and_language, an_empty_transcript_is_no_speech,
-│                                        // only_scribe_can_be_named_and_the_language_can_be_given,
-│                                        // transcribing_here_without_a_key_is_refused_before_any_upload,
-│                                        // a_refusal_follows_hexs_code_rather_than_its_status
-│                                        // (control/cli/transcribe.rs); no transcript answer was observed: no request has been
-│                                        // made to ElevenLabs (transcription.md#not-verified), and nothing ran on macOS or Windows
+├── ~~Transcribe files~~ GRADUATED upstream in the 2026-12 merge: `hex transcribe <file>` is always available, no lab. The merge also
+│                                        widened it past WAV: it reads WAV, M4A/MP4/MOV (AAC, ALAC), CAF, AIFF, MP3, FLAC, Ogg and WebM in pieces of at most 30 s,
+│                                        detecting the format from the contents, and the 64 MiB WAV cap is gone. Otherwise as before: Hex running sends it to
+│                                        POST /transcriptions, which that Hex uploads with its API key, keyterms, and Scribe settings, giving way to dictation; Hex stopped,
+│                                        this `hex` process uploads it with the saved Scribe settings, and a missing key is refused before any upload; no paste, History, or processing
+│                                        // checks: a_file_that_is_not_media_is_refused_before_any_transcription, a_wav_uses_the_selected_model_and_language,
+│                                        // an_empty_transcript_is_no_speech, only_scribe_can_be_named_and_the_language_can_be_given,
+│                                        // transcribing_here_without_a_key_is_refused_before_any_upload, a_refusal_follows_hexs_code_rather_than_its_status
+│                                        // (control/cli/transcribe.rs); no transcript answer was observed on a media file, and nothing ran on macOS or Windows
 ├── Keep recordings no    labs.keep_recordings         History entries keep their dictation audio; Play hears it, and Transcribe again sends it to ElevenLabs
 │                                        in a language chosen for that run (#1032)
 ├── Hide menu bar icon no labs.hide_menu_bar_icon      (macOS) the menu-bar icon hides while no meeting is under way; shortcuts keep working, reopening Hex shows Settings (#1064)
 ├── Pause from menu bar no labs.pause_menu             (macOS) the menu bar's action block offers Pause Hex; while paused every capture shortcut and the secure-input hotkeys are inert, the event tap passes keys through, and Resume waits for a neutral keyboard (#82)
-├── ⌘Q closes Settings no labs.quit_closes_window      (macOS) the app menu's Quit Hex (⌘Q) closes the Settings window instead of quitting Hex; dictation keeps running, the menu bar icon still quits (#1473)
+├── ~~⌘Q closes Settings~~ REMOVED upstream in the 2026-12 merge: ⌘Q always quits Hex (#1473)
 ├── Notch indicator no    labs.notch_indicator         (macOS) on a screen with a notch, the HUD widens the notch sideways in the Dynamic Island's compact style at either visible position: an orange mic and level bars, the macOS spinner, a green checkmark; Hidden still hides it, and flat screens keep the Top/Bottom setting
-├── Movable meeting capsules no labs.movable_meeting_capsules (macOS) panel capsules (Meeting transcript ready, Recording automatically, offers, reminders) drag to another corner and show in the last one, shared with the recording capsule (#1093)
-├── Vocabulary in meeting notes no labs.meeting_notes_vocabulary (every OS with Meetings)
-│                                        final meeting titles and summaries (and Regenerate summary) read the vocabulary ahead of the transcript (#1154)
-├── Meeting finished event no labs.meeting_finished_event (every OS with Meetings)
-│                                        the local API's GET /meetings/events sends each finished meeting's id once its final transcript is written (#964)
-├── Follow live transcript no labs.follow_live_transcript (every OS with Meetings)
-│                                        a recording meeting's transcript card keeps its newest line in view while scrolled to
-│                                        the bottom; scroll up to read, back to the bottom to follow again (#1332)
-│                                        // check: only_a_recording_transcript_follows_and_only_with_its_lab (rune_ui/meetings.rs,
-│                                        // Linux and Windows); not observed on a real call; Labs page goldens need regenerating
+├── ~~Movable meeting capsules~~ GRADUATED upstream in the 2026-12 merge: every meeting capsule drags/throws to a corner by default (#1093)
+├── ~~Vocabulary in meeting notes~~ GRADUATED upstream in the 2026-12 merge: notes always read the vocabulary (#1154)
+├── ~~Meeting finished event~~ GRADUATED upstream in the 2026-12 merge: GET /meetings/events is always available (#964)
+├── ~~Follow live transcript~~ GRADUATED upstream in the 2026-12 merge: a recording meeting's transcript always follows its newest line (#1332)
 ├── Import audio    no    labs.meeting_import           (macOS)   Meetings offers Import audio…: a WAV, M4A, MP3, AIFF, or CAF
 │                                        file is decoded on the Mac, its audio sent to ElevenLabs for the transcript as a
 │                                        recording's final pass is (needs the API key), saved as a normal meeting (Speaker
 │                                        turns), exported as Markdown, and given notes as a finished recording
-├── Descriptive meeting file names no labs.meeting_descriptive_filenames (every OS with Meetings)
-│                                        once notes or a rename give a meeting a title, its exported Markdown is renamed
-│                                        in place to <date> <time> <title>.md; a taken name adds " (2)", and the
-│                                        manifest follows so Reveal, Trash, and retention see the new path
-├── Separate notes file no labs.meeting_notes_file (every OS with Meetings)
-│                                        finished meetings export as <date> <time> <title>.transcript.md with the
-│                                        notes in <date> <time> <title>.notes.md beside it, linking back; both take
-│                                        " (2)" together, follow a descriptive rename, and go to the Trash together
-├── Expire meeting audio separately no labs.expire_meeting_audio (every OS with Meetings)
-│                                        Meetings › Settings adds Keep audio under Keep meetings: finished meetings drop
-│                                        their WAVs on their own schedule (at or beyond Keep meetings it has no effect),
-│                                        keeping transcript, notes, summary, and Markdown
+├── ~~Descriptive meeting file names~~ GRADUATED upstream in the 2026-12 merge into a permanent Meetings settings row (meetings.export.descriptive_filenames)
+├── ~~Separate notes file~~ GRADUATED upstream in the 2026-12 merge into a permanent Meetings settings row (meetings.export.notes_file)
+├── ~~Expire meeting audio separately~~ GRADUATED upstream in the 2026-12 merge: Keep audio is a permanent Meetings settings row (meetings.audio_retention)
 ├── Restore clipboard on GNOME no labs.gnome_clipboard_restore (Linux) on a Wayland desktop without data-control (GNOME), a paste snapshots and restores
 │                                        the clipboard through XWayland, only while this user's Xwayland already runs; never starts it (#1111)
 ├── Transform typed text no labs.typed_text + typed_text_hotkey (Linux) Settings › Output shows a Typed text section whose shortcut is unbound by
@@ -215,6 +199,74 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
                                          // cpal_headphone_types_are_headphones (audio/output_route.rs);
                                          // speakers_only_is_its_own_bit_and_off_by_default (labs.rs);
                                          // not observed on a real Mac or a real Linux or Windows desktop with headphones
+
+New with the 2026-12 upstream merge (every one unit-tested at most; none observed in this fork):
+├── Faster live text no labs.faster_live_text         live words sooner, and the paste taken from the same shorter lookahead, at a little more GPU work
+├── Learn from corrections no labs.learn_from_corrections (macOS) fixing a name in text Hex just pasted adds the corrected spelling to
+│                                        Vocabulary; Hex watches only that field, up to 5 minutes, and sends nothing anywhere
+├── Words on screen no labs.screen_vocabulary         (macOS)   the focused window's uncommon words join one dictation's keyterms, never saved (vocabulary.md)
+├── Model switch shortcut no labs.model_switch_shortcut + model_switch_hotkey   one shortcut swaps dictation to another language
+│                                        (model_switch_other) and back; this fork swaps the LANGUAGE only, the model is always Scribe (transcription/other_model.rs)
+├── Keep mic open after dictating no labs.keep_microphone_open + labs.keep_microphone_open_seconds   with Turn off the mic when not
+│                                        dictating on, the microphone stays open for a while after each dictation, so the next one starts at once
+├── Stats on History no labs.history_stats_strip      the six headline Dictation stats numbers as one compact strip above History's list; needs Dictation stats
+├── Paste Last picker no labs.paste_last_picker       (macOS)   tap Paste Last for the newest dictation or annotation, hold it to pick another;
+│                                        dictations, annotations, screenshots, and recordings list together in History
+├── Vocabulary files no labs.vocabulary_files         import terms from a CSV into the vocabulary sheet (merged), and export the list as CSV (vocabulary.md)
+├── Vocabulary menu no labs.vocabulary_menu           (macOS)   a Vocabulary submenu in the menu bar: add a term or open the sheet, last five terms listed
+├── Rewrite by voice no labs.voice_prompt             say how to change the text at the end of a dictation ("make it shorter"); the rewrite follows it
+├── YOLO mode no       labs.yolo_mode                 press Return after a dictation is pasted, so the message sends itself
+├── Rewrite reads nearby text no labs.cursor_context  (macOS)   the mode's OpenCode rewrite uses the text around the cursor to spell names and fit
+│                                        where it pastes; that text goes to the mode's model, which may be a cloud provider; password fields never read
+├── Copy dictation audio no labs.copy_dictation_audio History entries with a kept recording gain Copy audio; menu bar/tray gains Copy last dictation audio; needs Keep recordings
+├── Stop phrase no     labs.stop_phrase               a spoken phrase at the end of a hands-free dictation finishes it; the phrase never reaches the pasted text
+├── Hold through other keys no labs.hold_through_keys (macOS, Windows) a modifier-only shortcut no longer ends the dictation when another key
+│                                        or a click lands after the first second; let go to finish
+├── Modes editor no    labs.modes_editor              edit each mode's apps, websites, corrections, rewrite, and transformations in a Modes pane; Output stays read-only
+├── Paste short dictations fast no labs.skip_short_rewrites   dictations shorter than a per-mode word count paste with corrections but no OpenCode rewrite
+├── Transcribe dropped audio no labs.drop_transcribe  drop a media file on the Hex window to save its transcript as a text file beside it (transcription.md#file-transcription)
+├── Signature no       labs.signature                 each normal dictation pastes with your signature on its own line at the end; not in raw, printed, or API output
+├── Dictation style no labs.dictation_style           write each dictation as Polished, Casual, Notes, or Verbatim after corrections and rewrite, before transformations
+├── HUD height no      labs.hud_height + labs.hud_bottom_gap (macOS)   how high the HUD sits above the Dock or bottom edge at position Bottom
+├── Indicator follows mouse no labs.indicator_follows_mouse (macOS)   the recording indicator follows the pointer while a dictation records and processes
+├── Voice isolation no labs.voice_isolation           (macOS)   dictation's microphone opens through Apple's voice processing, so Control Center's Mic Mode
+│                                        can offer Voice Isolation; falls back to normal capture when voice processing won't start; may lower other audio
+├── Stop every call recording when the call ends no labs.stop_any_call_recording   an offered, calendar, or by-hand recording also stops 30 s after
+│                                        its call app leaves the microphone (meetings.md)
+├── Clipboard phrase no labs.clipboard_phrase         a spoken phrase pastes the clipboard's current text in place
+├── Auto-close screenshot cards no labs.screenshot_auto_close (macOS)   a shot's corner card closes itself after five seconds at rest; Restore Last Capture brings it back
+├── Dictate from menu bar no labs.dictation_menu      (macOS)   Start/Stop Dictation in the menu bar, same as the shortcut and hex dictation toggle
+├── Liquid Glass HUD no labs.liquid_glass_hud         (macOS)   the HUD and Hex's floating panels wear one smoked Liquid Glass shell; a hover control locks
+│                                        a held dictation hands-free and finishes it once locked
+├── Voice remote no    labs.voice_remote              (macOS, Dev) short standalone spoken commands drive the computer: tier-0 deterministic FSM for
+│                                        scrolling, OpenCode session switching, MRU go back, compact — silent cursor-free control (src/voice_remote/)
+├── Copy a capture as one file no labs.copy_capture_zip   a finished Annotate capture copies as one zip, without video or audio
+├── Agent tools for captures no labs.annotate_agent_tools   hex annotate zoom, inspect, frames, and skill so coding agents can read a capture closely
+├── Install agent skill from Annotate no labs.annotate_agent_install   an Agents section in the Annotate pane writes the hex-annotate skill into each
+│                                        coding agent's skills folder; on macOS a Command-line tool row links hex onto PATH
+├── Shortcut pastes a capture no labs.annotate_shortcut_pastes (macOS)   with Paste showing on a finished capture's capsule, the Annotate shortcut pastes it into the app in front
+├── Suggest the last session no labs.annotate_last_session   the session picked for a capture is remembered per site, terminal folder, or app and
+│                                        listed first for the next one within a day; nothing is sent on its own
+├── Repeat the last send no labs.annotate_repeat_send the next capture of the same site/folder/app within five minutes is sent to the same session when
+│                                        the Undo countdown ends, marked Same as last; Undo takes it back
+├── Arrow keys pick a session no labs.annotate_arrow_suggestions (macOS)   a finished capture opens with up to five sessions; Up/Down, Return sends,
+│                                        Shift-Return also saves a rule
+├── Record the screen under the pointer no labs.annotate_pointer_screen (Linux, Wayland)   a screen capture records the monitor the pointer is on;
+│                                        each monitor keeps its own ScreenCast choice
+├── Mute the microphone while recording no labs.meeting_microphone_mute (macOS)   the call keeps recording; the microphone track stays as silence until unmute
+├── Indicator on any display no labs.meeting_indicator_display (macOS, Windows)   drag the meeting recording indicator to another display and it stays there
+├── Choose meeting audio no labs.meeting_audio_source + labs.meeting_audio_source_choice   record one app or one output device instead of all computer audio
+├── Hide meeting timer in menu bar no labs.hide_meeting_menu_bar_timer (macOS)   only the recording icon in the menu bar, no elapsed time beside it
+├── Upcoming meetings in menu bar no labs.calendar_menu (macOS, needs a connected calendar)   the menu lists the next calendar meetings; choosing one
+│                                        with a call link opens it, without starting a recording
+├── Select all calendars no labs.calendar_bulk_select (macOS)   which connected calendars count for reminders and the menu
+├── Delete transcript lines no labs.transcript_edits  select lines in a saved meeting transcript and delete them; summaries, copies, and the Markdown use what's left
+├── Import audio — already covered above as labs.meeting_import
+├── Confirm long cancels no labs.confirm_long_cancels a dictation that has recorded for a while asks before its cancel discards it; a short one cancels at once
+├── Middle mouse dictation no labs.middle_mouse_dictation (macOS)   hold the middle mouse button half a second for hands-free dictation; long-press again to finish
+├── Meeting radar no   labs.meeting_radar + labs.meeting_radar_terms (macOS, Dev)   mute the call's playback to your ears from the recording indicator
+│                                        while Hex keeps recording, and a quiet alert card when remote speakers mention watched names or topics
+└── (Labs ➔ Screenshots, Live chapters, Import audio, TranscriptEdits and others above run under their groups; every group a build has shows)
 
 Settings › Labs                          // labs.page, a store (labs/store.rs)
 ├── Header -> "Labs", Search N labs (⌘F focuses it), Discover | Turned on · N
@@ -292,18 +344,15 @@ is also when its `scribe_v3_live` session opens
 plate is always installed (prewarmed on macOS whatever the setting, so a
 plate turned on after launch never flashes the last dictation's words,
 #1075; elsewhere only when Live text is on at launch);
-the window always attaches the playground with Rune's own ⇧⌘D off, and its
-sidebar item, ⇧⌘D, the macOS View menu, and story links open it only while
-the toggle is on. Live typing is read at the hold threshold (or the Toggle
+Live typing is read at the hold threshold (or the Toggle
 press). Live chapters are read when a recording starts. Nothing
-starts at launch for a feature that is off. Limit: the macOS window's fixed
-size is chosen when it is created, so it becomes resizable for the
-playground only after Hex restarts.
+starts at launch for a feature that is off. (The playground this paragraph
+also described was removed upstream in the 2026-12 merge.)
 
 Gate a Labs feature where its work starts (the worker, thread, or capture),
 not only where its UI appears: `labs::live_text()`, `labs::live_chapters()`,
-`labs::playground()`, `labs::vocabulary_biasing()`,
-`labs::more_call_apps()`, `app_settings::meetings_enabled()`, or
+`labs::vocabulary_biasing()`,
+`app_settings::meetings_enabled()`, or
 `app_settings::hex_microphone_enabled()`.
 Add a new feature to `labs::Feature` (name, settings key, description, audience), give
 it a row in `rune_ui/labs.rs` and a `hex settings` key, and default it off.
@@ -374,7 +423,10 @@ still reaches the app. Check:
 [suppression/tests.rs](../../src/suppression/tests.rs) (macOS only). Not yet
 observed: a real two-display Mac dragging windows with Hex running.
 
-Restore shortcut default (`restore-shortcut-default`, issue 613): while on,
+Restore shortcut default — **graduated upstream in the 2026-12 merge: the
+button is always there when the shortcut isn't the default, no lab.** The
+behavior below is the shipped behavior now.
+While on,
 General › Advanced › Paste last dictation shows a Restore default shortcut
 button (`restore-paste-last`) whenever the shortcut is not its default
 (Option-Shift-V on macOS, Ctrl+Alt+V elsewhere), and a cleared shortcut's
@@ -385,6 +437,13 @@ row is exactly as before. The gate is the row itself (the feature does no
 other work). Check:
 `restore_default_brings_back_paste_last_only_with_its_lab_on` in
 [tests.rs](../../src/rune_ui/tests.rs).
+
+Settings search — **graduated upstream in the 2026-12 merge: ⌘K / Ctrl+K
+opens a find popover (`rune_ui/find_popover.rs`) over every settings and labs
+row in the window, no lab and no General-only field. `labs.settings_search`
+is answered with "Settings search no longer needs a lab."** The general-pane
+search documented below was replaced by that popover; the rest of this
+section describes the pre-merge design.
 
 Settings search (`settings-search`, every OS): while on, General starts with
 a single-line search field. Typing keeps only the rows and cards whose title
@@ -406,6 +465,11 @@ Checks: `settings_search_shows_with_its_lab_and_filters_general`,
 in a real window; the Labs page goldens were regenerated for macOS
 (`mac-labs`, `mac-labs-link`, light and dark), Windows (`windows-labs`,
 light), and Linux (`linux-labs`, light).
+
+Release notes link — **graduated upstream in the 2026-12 merge: selecting
+the version in the sidebar reads a published build's notes, no lab (this
+fork publishes no builds, so the surface is inert here).** The rest of this
+section describes the pre-merge design.
 
 Release notes link (`release-notes-link`, every OS): while on, the sidebar
 footer shows a small Release notes link under the version and update status.
@@ -636,6 +700,9 @@ exactly as before. Checks: `only_english_dictations_apply_the_filter`,
 [panes.rs](../../src/rune_ui/tests/panes.rs). Not yet observed: a real
 dictation with the toggle on; the Labs page goldens need regenerating on
 Linux with the new row.
+
+Subtitle export — **graduated upstream in the 2026-12 merge: `--srt`/`--vtt`
+are always available, no lab.**
 
 Subtitle export (`subtitle-export`, issue 633, macOS like Meetings; its row
 shows wherever Meetings does): while on, `hex meetings show <id> --srt` or
@@ -1193,6 +1260,10 @@ the toggle on, or what the cut saves in upload time and billed audio (no
 request was made to ElevenLabs); the Labs page goldens need
 regenerating on Linux with the new row.
 
+Stop when the call ends — **graduated upstream in the 2026-12 merge into a
+permanent Meetings settings row (`meetings.stop_when_call_ends`); the lab is
+gone.** The behavior below is the shipped behavior now.
+
 Stop when the call ends (`stop-when-call-ends`, issue 835, macOS like
 Meetings; its row shows wherever Meetings does, in macOS builds): for an
 Always record call that keeps recording after hang-up. The gate,
@@ -1217,6 +1288,10 @@ in [labs.rs](../../src/labs.rs) and the auto-stop checks listed in
 [meetings.md](meetings.md#record). Not yet observed: a real WhatsApp, Zoom,
 or Teams call on a Mac with the toggle on; the row renders only in macOS
 builds, so no golden changes.
+
+More call apps — **graduated upstream in the 2026-12 merge: Hex always
+offers every call app and website it knows, no lab.** The behavior below is
+the shipped behavior now.
 
 More call apps (`more-call-apps`, every OS with Meetings; its row shows
 wherever Meetings does): for calls in messaging apps and on websites call
@@ -1466,6 +1541,10 @@ no permission-granted keyboard test ran. The pause machine's checks run on
 Linux too, while the tap, secure-input, listener, and menu tests, and the
 neutral-keyboard rules, run only in macOS builds. The row renders only in macOS
 builds, so no golden changes.
+
+⌘Q closes Settings — **removed upstream in the 2026-12 merge: ⌘Q always
+quits Hex.** The rest of this section is kept only as history of the removed
+design.
 
 ⌘Q closes Settings (`quit-closes-window`, issue 1473, macOS): for people who
 press ⌘Q to put the Settings window away and expect dictation to keep running.
@@ -1866,6 +1945,10 @@ after it. Details, checks, and live macOS 27.0 measurements:
 `annotate_replay_is_its_own_bit_and_off_by_default` in [labs.rs](../../src/labs.rs).
 The row renders only on macOS 27+, so Linux goldens don't change.
 
+Movable meeting capsules — **graduated upstream in the 2026-12 merge: every
+capsule drags and throws by default, no lab.** The behavior below is the
+shipped behavior now.
+
 Movable meeting capsules (`movable-meeting-capsules`, issue 1093, macOS
 like Meetings; its row shows wherever Meetings does, in macOS builds): for
 panel capsules that sit over another app's window controls or toolbar. The
@@ -1893,6 +1976,10 @@ Choose meeting summary model (`meeting-summary-model`, issues 1107 and 1160)
 graduated: Meetings › Settings › After a meeting › Summaries picks Off, On
 this Mac, or OpenCode, with OpenCode's Model nested under it
 ([meetings.md](meetings.md)). More call apps reuses its bit (1 << 24).
+
+Vocabulary in meeting notes — **graduated upstream in the 2026-12 merge:
+notes always read the vocabulary, no lab.** The behavior below is the
+shipped behavior now.
 
 Vocabulary in meeting notes (`meeting-notes-vocabulary`, issue 1154; every
 OS with Meetings; its row shows wherever Meetings does): for names and terms
@@ -2021,6 +2108,10 @@ grouping on canned answers in ElevenLabs' documented shape;
 answering with times (no real request was made), what it answers for a clip
 with no speech, and the route on macOS or Windows.
 
+Meeting finished event — **graduated upstream in the 2026-12 merge:
+GET /meetings/events is always available, no lab.** The behavior below is
+the shipped behavior now.
+
 Meeting finished event (`meeting-finished-event`, issue 964; every OS with
 Meetings; its row shows wherever Meetings does): for a companion app that
 processes a meeting once its transcript is ready, without watching the
@@ -2054,6 +2145,11 @@ ending the stream); `meeting_finished_event_is_its_own_bit_and_off_by_default`
 in [labs.rs](../../src/labs.rs). Not yet observed: a real recorded call
 sending the event, on any OS; the Labs page goldens that show Meetings rows
 need regenerating with the new row.
+
+Expire meeting audio separately — **graduated upstream in the 2026-12
+merge: Keep audio is a permanent Meetings settings row
+(`meetings.audio_retention`); the lab is gone.** The behavior below is the
+shipped behavior now, except the row's default label is "Same as meetings".
 
 Expire meeting audio separately (`expire-meeting-audio`, every OS with
 Meetings; its row shows wherever Meetings does): meeting WAVs are most of a
@@ -2093,6 +2189,10 @@ in [src/rune_ui/tests/panes.rs](../../src/rune_ui/tests/panes.rs);
 [control/settings.rs](../../src/control/settings.rs). Not yet observed: a real
 pass moving WAVs to a real Trash. The Labs page goldens (`mac-labs`,
 `windows-labs`, `linux-labs`) show the new card.
+
+Descriptive meeting file names — **graduated upstream in the 2026-12 merge
+into a permanent Meetings settings row (`meetings.export.descriptive_filenames`).**
+The behavior below is the shipped behavior now.
 
 Descriptive meeting file names (`meeting-descriptive-filenames`, every OS
 with Meetings; its row shows wherever Meetings does): an exported meeting
@@ -2136,6 +2236,10 @@ writer, which renames it with the title it applies. Checks:
 [labs.rs](../../src/labs.rs). The Labs page goldens (`mac-labs`, `windows-labs`,
 `linux-labs`) show the new card. Not yet observed: a real macOS end-to-end run
 renaming an exported meeting file.
+
+Separate notes file — **graduated upstream in the 2026-12 merge into a
+permanent Meetings settings row (`meetings.export.notes_file`).** The
+behavior below is the shipped behavior now.
 
 Separate notes file (`meeting-notes-file`, every OS with Meetings; its row
 shows wherever Meetings does): a finished meeting's Markdown is exported as
@@ -2351,7 +2455,12 @@ vocabulary list itself (rewriting and search), and Linux's Terminal paste.
   [dictation.rs](../../src/dictation.rs). **Not verified
   on a real compositor**: only unit tests and the build, plus the Linux Labs
   golden's new card.
-- Playground: Rune's playground in the window (every OS), `labs.playground`
+- Playground: **removed upstream in the 2026-12 merge** — the story browser,
+  its sidebar item, ⇧⌘D, and `labs.playground` are gone; `hex app --
+  --list-scenes` and `--snap` render scenes headlessly instead. The rest of
+  this bullet is kept as history of the removed design.
+
+  Rune's playground in the window (every OS), `labs.playground`
   (off by default, applied at once). While on, a **Playground** sidebar item,
   ⇧⌘D (View › Playground on macOS), or Ctrl+Shift+D swaps the window for a list of
   folded groups, nested by path:

@@ -15,13 +15,17 @@ apply. Items about macOS and Windows describe code this fork has not run.
 
 Known to be undone or unverified:
 
-- No real request was ever made to ElevenLabs during development (no API key
-  was available), so every path is unverified against the real service:
-  dictation with Final text Batch and with Final text Live, live text, a
+- Against the real ElevenLabs service only the command line and the two
+  request paths were run (2026-11-11; see "Verified Against ElevenLabs" in
+  `docs/features/transcription.md`): the batch request, the key check, and the
+  realtime session. Still unverified against it: live text in the window, a
   recorded meeting, an Annotate narration, a `/streams` client, and a failed
-  dictation retried with `hex model transcribe`.
+  dictation retried with `hex model transcribe`. The 2026-12 upstream sync
+  itself has not been run on Linux yet: the merged tree compiles and its
+  tests pass on macOS, but no dictation, golden render, or install of it has
+  run anywhere.
 - Latency is unmeasured. `scripts/scribe-latency.py` times the batch and live
-  paths once a key is available.
+  paths; it needs a key and every run is billed.
 - The Scribe realtime WebSocket connects directly and ignores the proxy Hex
   uses for HTTPS.
 - Windows: the code is type-checked by cross compilation only. It has never

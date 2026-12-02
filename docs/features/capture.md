@@ -1,5 +1,12 @@
 # Annotate (macOS, Linux, and Windows)
 
+**Merge status (2026-12): the upstream merge is unverified — the full test
+suite is still being fixed, goldens need regeneration on Linux, and nothing
+here was runtime-tested after the merge. The merge also added the Annotate
+labs listed at the end of this file; the routing they change is off by
+default, so the pre-merge routing documented below is still the default
+shape.**
+
 Annotate is Scrawl's capture engine hosted inside Hex (code and settings keep
 the name `capture`), steps 3 to 5 of
 [the plan](../plans/capture-in-hex.md). It runs the real
@@ -258,11 +265,13 @@ Settings › Annotate                      // capture.pane
 │       capture). Check: rune_ui::scrawl tests
 ├── Show in screen recordings (capture.show_overlays_in_recordings, default
 │   off) -> see capture.own-windows; applies at once, to open windows and a recording capture
-├── Transcriber (capture.transcriber; the row is macOS only) -> `scribe`
-│   (default: ElevenLabs Scribe, as dictation uses it; a saved `parakeet`
-│   from upstream Hex loads as `scribe`) | `apple` (Apple's
-│   SpeechAnalyzer through scrawl-helper, macOS: that capture's narration is
-│   not sent to ElevenLabs; on Linux and Windows `apple` is Scribe too)
+├── Transcription is always ElevenLabs Scribe, as dictation uses it; there
+│   is no transcriber setting. A capture's narration is sent to ElevenLabs
+│   like any other audio. (Upstream's `apple` SpeechAnalyzer fallback —
+│   on-device transcription through Apple's speech recognizer — violated
+│   this fork's everything-through-ElevenLabs invariant and was removed
+│   outright in the 2026-12 merge: the `capture.transcriber` setting, its
+│   pane row, and the dispatch are all gone.)
 ├── Captures folder (capture.folder, default Scrawl's) -> Reveal | choose another
 ├── Keep (capture.media_days / bundle_days) -> Scrawl's presets, or imported days
 ├── Scrawl.app running -> "Scrawl is running" card + Use Hex for captures
@@ -272,8 +281,10 @@ Settings › Annotate                      // capture.pane
     doesn't run. A cabled iPhone needs no row (capture.phone)
 
 First launch with Annotate on            // capture.import
-├── ~/.config/scrawl/config.json -> transcriber (`apple`; else the default), capturesDir,
-│   retention, read once (migration `scrawl-capture-settings`); token not used
+├── ~/.config/scrawl/config.json -> capturesDir,
+│   retention, read once (migration `scrawl-capture-settings`); token not used.
+│   (A `transcriber` choice there is no longer read: the setting was removed
+│   with the on-device Apple path in the 2026-12 merge.)
 ├── Scrawl's router settings -> capture.routing, read once (migration
 │   `scrawl-routing-settings`): rules, autoSend, smartRouting and jevRouting;
 │   never the Jev key (Jev uses $OPENCODE_API_KEY or OpenCode's credential)
@@ -345,8 +356,8 @@ A cabled iPhone                          // capture.phone
 │   │   NSCameraUsageDescription; validate-app.sh requires it)
 │   └── Pointer and pen input -> normalized to the mirror's picture
 ├── Narration -> Hex's timeline, as for the screen, moved onto the movie's clock
-│   (its first frame, measured from the capture's start) and transcribed by Hex's
-│   transcriber (capture.transcriber), not Scrawl's
+│   (its first frame, measured from the capture's start) and transcribed
+│   through ElevenLabs by Hex, not Scrawl's
 ├── Stop -> as any capture; keyframes decoded from the phone's own video
 └── The mirror ends on its own (unplugged, no phone in 12 s, camera denied) ->
     the listener finishes the capture: written if it recorded, else `failed`
@@ -622,7 +633,8 @@ The capsule                              // capture.capsule (rune_ui/capture_cap
         lands within a point of the display's middle rather than exactly on
         it) into the pill and the same card, its content under the notch,
         and shrinks back into it
-        (capture_capsule/notch.rs). The playground's "Prototypes/Capture capsule/notch"
+        (the capture capsule; its notch.rs was removed in the 2026-12 merge).
+        The playground's "Prototypes/Capture capsule/notch"
         story plays it on a 14-inch MacBook Pro and a 27-inch display, side
         by side or each whole, at their real sizes
     The playground's "Prototypes/Capture capsule/family" story (playground/family.rs)
@@ -761,7 +773,7 @@ hex capture stop                         // capture.stop
 │   starts where its first frame was shown (video_offset_ms)
 └── In the background, on one capture-finish thread, one capture at a time:
     ├── 16 kHz audio with its start offset and gaps -> SealedCapture::finish
-    ├── Words (capture.transcriber `scribe`, the default) -> the narration is
+    ├── Words -> the narration is
     │   sent to ElevenLabs as batch `scribe_v3` requests with word timestamps
     │   (transcription.md#what-is-sent-where), each a foreground request on the
     │   dictation engine: after queued dictation, before meeting chunks, never
@@ -778,7 +790,7 @@ hex capture stop                         // capture.stop
     │       unavailable."
     ├── Word times are Scribe's own, kept at 0 or later and never going
     │   backwards (capture_host::word_timings); scrawl.json records source
-    │   `hex`, model `scribe_v3`. Apple keeps its own times
+    │   `hex`, model `scribe_v3`
     ├── Past 20 min -> audio kept to 20 min, the rest one gap
     ├── recording.mp4, capture.json, audio.wav, frames/, scrawl.json,
     │   summary.md; then every file 0600 and folder 0700
@@ -964,8 +976,8 @@ transcribing between chunks (macOS's 30 s chunks) and keep their audio
     └── Hold (≥ 300 ms) -> exports the frozen 15 s clip at the press and records
         Hex's microphone timeline with "While dictating" until release + tail;
         narration is shifted onto the bundle clock after the clip (`video_ms..`),
-        transcribed with word timestamps by capture.transcriber (by default
-        sent to ElevenLabs, as capture.stop), and anchored onto the final keyframe
+        transcribed with word timestamps through ElevenLabs (as capture.stop),
+        and anchored onto the final keyframe
 ```
 
 `scrawl.json` is Scrawl's bundle manifest. Its `transcript.words` are
@@ -1014,20 +1026,17 @@ Checks:
   `word_transcription_is_a_foreground_request_on_the_shared_engine`;
   `foreground_work_waits_for_an_open_stream_instead_of_interrupting_it` in
   [transcription/engine.rs](../../src/transcription/engine.rs);
-  `word_times_are_kept_and_never_go_backwards` in capture_host.rs;
   `words_come_back_as_spans_for_a_capture` in transcription/scribe.rs (a unit
   test with a fake server on loopback). Not verified against ElevenLabs: no
   capture's narration has been sent to the real service
   ([transcription.md](transcription.md#not-verified)).
 - Host, in capture_host.rs (a fake engine that writes through Scrawl's real
   `finalize_capture_bundle_with_flags`, without a screen):
-  `controls_are_idempotent_and_stop_writes_a_scrawl_bundle`,
   `an_engine_that_cannot_start_leaves_nothing_behind`,
   `a_screen_source_that_gives_up_ends_the_capture`,
   `scrawls_engine_claims_nothing_machine_wide`,
   `the_timeline_resamples_pads_gaps_and_ends_at_the_stop`,
   `a_pending_gap_and_a_stalled_tail_come_back_from_the_closed_sink`,
-  `padding_past_the_length_limit_stays_bounded`,
   `captures_finish_one_at_a_time_and_starts_wait_for_room`,
   `a_capture_queued_behind_a_slow_finish_has_already_stopped`,
   `a_failed_start_raced_by_stop_never_wedges_later_starts`,
@@ -1057,7 +1066,6 @@ Checks:
   [audio.rs](../../crates/capture/src/audio.rs). The mirror, its
   `--no-microphone`, and the camera prompt have not run in Hex.
 - Routing, in [routing.rs](../../src/capture_host/routing.rs):
-  `only_a_saved_rule_or_a_signed_page_sends_on_its_own`,
   `a_rule_sends_and_lists_the_rest`,
   `a_guess_sends_nothing_and_a_failure_still_lists_recent_sessions`, and
   its `looked` tests, which write a bundle and route it through `look` and
@@ -1085,8 +1093,7 @@ Checks:
   `a_pick_that_cannot_start_says_why`,
   `the_first_click_or_scroll_means_work_started`, and
   `the_newest_grab_takes_only_its_keys_until_it_drops`. Paste and Inspect
-  need a written capture
-  (`controls_are_idempotent_and_stop_writes_a_scrawl_bundle`); neither has
+  need a written capture; neither has
   pasted into or opened anything in a test.
 - Capsule, in rune_ui/capture_capsule (feature builds only): the flow tests
   (`chips_fold_once_seen_when_work_starts_but_never_under_the_pointer`,
@@ -1097,7 +1104,6 @@ Checks:
   `a_rule_shows_once_and_only_news_the_capsule_cant_know_moves_it`,
   `a_queued_send_says_so_and_says_sent_when_it_goes`,
   `a_cabled_phone_shows_its_chip`, …),
-  `paste_takes_back_a_send_still_undoable_and_the_capsule_stays_gone`,
   `undoing_a_rule_send_reopens_the_list_until_a_pick`,
   `undoing_a_pick_reopens_the_list_it_came_from`,
   `a_pick_during_an_undo_stands_when_the_undo_answers`,
@@ -1115,17 +1121,10 @@ Checks:
   `a_written_copy_offers_paste_and_inspect_as_icons`,
   `every_change_moves_at_once`,
   `entry_lands_the_pose_instantly_then_springs_to_rest_with_its_content`,
-  `the_toast_cycles_its_guesses_and_return_sends_the_one_shown`,
-  `the_menu_bar_hint_is_brief_and_its_chips_send`,
-  `the_cursor_card_lists_its_guesses_at_the_pointer`,
-  `the_notch_hangs_from_the_top_edge`,
-  `the_default_notch_rests_where_it_always_has`,
-  `the_notch_shell_fits_a_measured_notch`,
-  `notch_content_centres_on_the_notch`,
-  `a_wide_recording_row_stays_inside_the_notch_shell`,
-  `a_measured_notch_refreshes_the_entry_and_the_rest`,
-  `a_measured_notch_never_tucks_under_reduce_motion`,
-  `the_menu_bar_flow_folds_up_toward_the_menu_bar`, goldens
+  (the notch-shell, menu-bar-flow, cursor-card, and hint tests this list
+  had here did not survive upstream's 2026-12 capture-capsule
+  restructuring — notch.rs is gone — and their replacements are not yet
+  mapped here), goldens
   `tests/golden/capture-capsule-*.png`, and
   `the_capsule_moves_inside_its_panel_and_comes_to_rest`, which traces every
   scripted state change per frame, Calm and Reduce Motion, for no pops,
@@ -1133,29 +1132,13 @@ Checks:
   motion-lint. `cues_mark_start_stop_sent_and_taking_back`,
   `nothing_heard_says_so`, and `a_capture_with_no_words_says_nothing_was_heard`
   cover the tones and the empty transcript. Observed (Oct 27, worker, r19 motion): all 28
-  capsule runs, Calm and Reduce Motion, pass lint. In
-  [notch.rs](../../src/rune_ui/capture_capsule/notch.rs):
-  `the_default_geometry_is_the_pretend_notch`,
-  `a_measured_notch_moves_the_panel_with_its_edges`,
-  `a_two_x_notch_lands_on_whole_pixels`, and
-  `edges_between_pixels_snap_outward_or_inward`. Flat displays go through
-  the same measured path with the pretend notch, so their panel is
-  pixel-snapped within a point of the display's middle, not exactly on it.
-  Which poll re-measures and re-places is decided by `move_of` in
-  [mod.rs](../../src/rune_ui/capture_capsule/mod.rs), tested by
-  `a_showing_capsule_that_is_not_following_stays_put`,
-  `a_new_capture_places_the_capsule_on_the_pointers_display`,
-  `an_anchor_change_places_the_capsule_again`,
-  `a_capsule_coming_back_from_hidden_places_on_the_pointers_display`, and
-  `following_places_only_for_a_changed_notch`: a showing capsule that isn't
-  following never moves because the pointer's notch changed, a capsule coming
-  back from hidden is placed before it shows rather than on the display it
-  last hid on, and following moves it only for a changed notch. Whether a
-  poll looks at the pointer's screen on its own (an open picker over a
-  pinned capsule with an overlay) is `follows_display`, tested by
-  `only_an_open_picker_over_a_pinned_capsule_looks_again`. The native
-  read, the re-place, and the 100 ms wake itself have no test: they need two
-  real displays.
+  capsule runs, Calm and Reduce Motion, pass lint. (The notch geometry and placement-policy
+  block that stood here — `capture_capsule/notch.rs`, `move_of`, and
+  `follows_display` with their measured-notch tests — did not survive
+  upstream's 2026-12 capsule restructuring: the file and every one of those
+  tests are gone, and the merged placement behavior is not yet mapped.
+  Treat the capsule notch/placement prose in this file as pre-merge design,
+  unverified against the merged tree.)
 - Playground: `hex capsule-playground` (feature builds; hidden), or
   `scripts/build-capsule-playground.sh` for an ad-hoc signed
   `Hex Playground.app`, runs the real capsule in a window of its own against a
@@ -1205,4 +1188,56 @@ buffer. That run's narration words came from upstream's transcriber.
 Unverified in this fork: narration words through ElevenLabs, a capture
 without an API key, and a failed request's outcome have not been observed on
 any OS (macOS: not compiled; Windows: type-checked by cross compilation only;
-Linux: compiled and unit-tested, not run against ElevenLabs).
+Linux: compiled and unit-tested, not run against ElevenLabs). Nothing was
+re-verified after the 2026-12 merge.
+
+## New With The 2026-12 Merge
+
+Upstream added these Annotate labs (all off by default; unit-tested at most,
+none observed in this fork). They change how a finished capture reaches an
+agent, so the routing documented above is the default shape only while they
+stay off:
+
+```ts
+Labs › Agent tools for captures (annotate-agent-tools, EVERY)
+  -> hex annotate zoom, inspect, frames, and skill: a coding agent reads a
+     capture closely — zoom into a region, inspect what changed, pull frames
+Labs › Install agent skill from Annotate (annotate-agent-install, EVERY)
+  -> an Agents section in the Annotate pane: one checked row per coding agent
+     writes the hex-annotate skill into its skills folder; a row copies the
+     npx skills add command; on macOS a Command-line tool row links hex onto
+     PATH (/opt/homebrew/bin, /usr/local/bin, else ~/.local/bin) without
+     replacing a hex another program owns
+Labs › Copy a capture as one file (copy-capture-zip, EVERY)
+  -> a finished capture copies as one zip file, without the video or audio
+Labs › Arrow keys pick a session (annotate-arrow-suggestions, macOS)
+  -> a finished capture's capsule opens with up to five sessions, most
+     likely first; Up/Down move the highlight, Return sends there,
+     Shift-Return also saves a rule, Escape or a click elsewhere folds the
+     list; while it is open those keys go to Hex, everything else typed
+     still reaches the app
+Labs › Suggest the last session (annotate-last-session, EVERY)
+  -> the session picked for a capture is remembered per site, terminal
+     folder, or app, and the next capture of the same one within a day lists
+     it first as a suggestion; nothing is sent on its own, a saved rule
+     still decides first, Undo forgets the pick; picks stay on this computer
+Labs › Repeat the last send (annotate-repeat-send, EVERY)
+  -> the next capture of the same site, terminal folder, or app within five
+     minutes is sent to that session when the Undo countdown ends, marked
+     Same as last; each send re-arms five more minutes; Undo takes the
+     capture back and ends the run
+Labs › Shortcut pastes a capture (annotate-shortcut-pastes, macOS)
+  -> while a finished capture's capsule shows Paste and no list is open, the
+     Annotate shortcut pastes the capture into the app in front; the next
+     press records, and a capsule with a suggestion still opens the search
+Labs › Record the screen under the pointer (annotate-pointer-screen, Linux Wayland)
+  -> a screen capture records the monitor the pointer is on; each monitor
+     keeps its own ScreenCast choice
+Labs › Auto-close screenshot cards (screenshot-auto-close, macOS)
+  -> a shot's or recording's corner card closes itself after five seconds at
+     rest (pointer off it, no note, not open in the editor); Restore Last
+     Capture brings a closed card back
+```
+
+Their checks are the upstream unit tests in `capture_host/` and
+`rune_ui/capture_capsule/`; no fork verification exists yet.

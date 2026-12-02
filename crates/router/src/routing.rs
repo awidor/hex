@@ -10,7 +10,7 @@
 //! A `routing.sites` rule covering the tab's URL comes first ([`site_rule`]).
 //!
 //! With `"experiments": {"smartRouting": true}`, [`smart`] decides instead, from clues
-//! [`look`] gathers (`docs/routing.md`); with `jevRouting` too, [`jev`] weighs them instead.
+//! [`look`] gathers; with `jevRouting` too, [`jev`] weighs them instead.
 
 pub mod jev;
 pub mod look;
@@ -270,13 +270,14 @@ pub enum Browser {
 }
 
 pub fn browser_kind(bundle_id: &str) -> Option<Browser> {
-    const CHROMIUM: [&str; 6] = [
+    const CHROMIUM: [&str; 7] = [
         "com.google.chrome",
         "com.brave.browser",
         "company.thebrowser.browser",
         "com.microsoft.edgemac",
         "com.vivaldi.vivaldi",
         "org.chromium.chromium",
+        "net.imput.helium",
     ];
     let id = bundle_id.to_ascii_lowercase();
     if id == "com.apple.safari" || id == "com.apple.safaritechnologypreview" {
@@ -590,13 +591,13 @@ pub fn route_capture(
     ) {
         Ok(dest) => {
             scrawl_log(format!(
-                "routing: {url} → {} ({}) via {}",
-                dest.title, dest.session, dest.via
+                "routing: routed to {} via {}",
+                dest.session, dest.via
             ));
             Some(dest)
         }
         Err(reason) => {
-            scrawl_log(format!("routing: {url} stays on the clipboard: {reason}"));
+            scrawl_log(format!("routing: stays on the clipboard: {reason}"));
             None
         }
     }
@@ -895,7 +896,7 @@ pub fn read_shown(dir: &Path) -> Option<Shown> {
 }
 
 /// Counts Kit's pick of `session` for the capture in `dir` (a chip, or a send left to stand)
-/// toward a `routing.sites` or `routing.apps` rule, with Jev routing on. Once two agree, the
+/// toward a `routing.sites`, `routing.terminals` or `routing.apps` rule, with Jev routing on. Once two agree, the
 /// rule to offer is saved in its `routing.json` as `offerRule` and returned.
 pub fn learn_capture(dir: &Path, session: &str) -> Option<policy::OfferRule> {
     if !jev::enabled() {
@@ -921,8 +922,12 @@ pub fn learn_capture(dir: &Path, session: &str) -> Option<policy::OfferRule> {
     let bundle_id = crate::bundle::load_bundle(dir)
         .ok()
         .and_then(|(_, bundle)| bundle.target.bundle_id);
-    let (counted, offer) =
-        policy::learn_pick(evidence.url.as_deref(), bundle_id.as_deref(), session);
+    let (counted, offer) = policy::learn_pick(
+        evidence.url.as_deref(),
+        evidence.terminal.as_deref(),
+        bundle_id.as_deref(),
+        session,
+    );
     let counted = counted?;
     // Kept so an undo of the send can take the pick back (`undo`).
     body["learned"] = serde_json::to_value(&counted).ok()?;
@@ -945,9 +950,9 @@ pub fn read_record(dir: &Path) -> Option<smart::Evidence> {
 /// summaries ([`crate::env::Summary`]).
 pub fn record_destination(dir: &Path, bundle: &mut ScrawlBundle, dest: Destination) -> Result<()> {
     bundle.destination = Some(dest);
-    std::fs::write(dir.join("scrawl.json"), serde_json::to_vec_pretty(bundle)?)?;
+    crate::bundle::publish(dir, bundle)?;
     if let Some(summary) = crate::env::get().summary {
-        std::fs::write(dir.join("summary.md"), summary(bundle, dir))?;
+        crate::bundle::replace_private(&dir.join("summary.md"), summary(bundle, dir).as_bytes())?;
     }
     Ok(())
 }
@@ -1042,7 +1047,7 @@ mod tests {
                 .is_loopback()
         );
         assert!(
-            !parse_url("http://studio.example.ts.net:5173/")
+            !parse_url("http://devbox.example.ts.net:5173/")
                 .unwrap()
                 .is_loopback()
         );
@@ -1216,7 +1221,7 @@ mod tests {
     }
     fn sdk_directory(_: &str) -> Option<Registration> {
         Some(Registration {
-            origin: "https://studio.ts.net:5173".into(),
+            origin: "https://devbox.ts.net:5173".into(),
             directory: Some("/p/app".into()),
             ..Registration::default()
         })
@@ -1323,7 +1328,7 @@ mod tests {
             sdk: sdk_directory,
             ..hooks
         };
-        let by_dir = route("https://studio.ts.net:5173/", &hooks).unwrap();
+        let by_dir = route("https://devbox.ts.net:5173/", &hooks).unwrap();
         assert_eq!(
             (by_dir.session.as_str(), by_dir.via.as_str()),
             ("ses_app", "sdk")
@@ -1369,6 +1374,7 @@ mod tests {
         let error = "couldn't list sessions: OpenCode took over 10000 ms to list sessions";
         let live = look::Live {
             url: Some("http://localhost:5173/".into()),
+            terminal: None,
             clues: vec![Clue::new(
                 Source::Page,
                 Pointer::Session {

@@ -44,6 +44,15 @@ pub struct DictationMode {
         serialize_with = "serialize_saved"
     )]
     pub vocabulary: Vec<VocabularyEntry>,
+    /// Rewrite this mode's dictations into plain, neutral wording on this Mac
+    /// (Labs › Neutral voice, macOS). Off for every existing mode.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub neutral_voice: bool,
+    /// Restructure this mode's dictations into a short prompt for a coding
+    /// agent on this Mac (Labs › Rewrite as a prompt, macOS). Off for every
+    /// existing mode.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prompt_rewrite: bool,
 }
 
 /// Persisted OpenCode rewrite settings for one mode.
@@ -56,6 +65,15 @@ pub struct DictationPostProcessing {
     pub model: Option<String>,
     pub variant: Option<String>,
     pub deadline_seconds: u64,
+    /// Dictations under this many words paste without the rewrite (Labs ›
+    /// Paste short dictations fast). 0, every existing mode's
+    /// value, always rewrites.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub skip_under_words: u32,
+}
+
+fn is_zero(words: &u32) -> bool {
+    *words == 0
 }
 
 impl Default for DictationPostProcessing {
@@ -66,6 +84,65 @@ impl Default for DictationPostProcessing {
             model: None,
             variant: None,
             deadline_seconds: 30,
+            skip_under_words: 0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DictationMode;
+
+    /// A mode saved before Labs › Neutral voice has no field, and loads with
+    /// the stage off.
+    #[test]
+    fn a_mode_without_neutral_voice_loads_it_off() {
+        let mode: DictationMode = serde_json::from_str(
+            r#"{"name":"Chat","applications":["Slack"],"replacements":[],"transformations":[]}"#,
+        )
+        .unwrap();
+        assert!(!mode.neutral_voice);
+        assert!(!mode.prompt_rewrite);
+    }
+
+    #[test]
+    fn a_mode_keeps_its_short_dictation_cutoff() {
+        let mode: DictationMode = serde_json::from_str(
+            r#"{"name":"Terminal","post_processing":{"enabled":true,"skip_under_words":30}}"#,
+        )
+        .unwrap();
+        assert_eq!(mode.post_processing.skip_under_words, 30);
+        let saved = serde_json::to_value(&mode).unwrap();
+        assert_eq!(saved["post_processing"]["skip_under_words"], 30);
+        let off = serde_json::to_value(DictationMode::default()).unwrap();
+        assert!(off["post_processing"].get("skip_under_words").is_none());
+    }
+
+    #[test]
+    fn a_mode_keeps_its_prompt_rewrite_choice() {
+        let mode: DictationMode =
+            serde_json::from_str(r#"{"name":"Terminal","prompt_rewrite":true}"#).unwrap();
+        assert!(mode.prompt_rewrite);
+        let saved = serde_json::to_value(&mode).unwrap();
+        assert_eq!(saved["prompt_rewrite"], true);
+        let off = serde_json::to_value(DictationMode::default()).unwrap();
+        assert!(off.get("prompt_rewrite").is_none());
+    }
+
+    #[test]
+    fn a_mode_keeps_its_neutral_voice_choice() {
+        let mode: DictationMode =
+            serde_json::from_str(r#"{"name":"Chat","neutral_voice":true}"#).unwrap();
+        assert!(mode.neutral_voice);
+        let saved = serde_json::to_value(&mode).unwrap();
+        assert_eq!(saved["neutral_voice"], true);
+    }
+
+    /// An off mode writes no key, so an existing settings file isn't
+    /// rewritten with `"neutral_voice": false`.
+    #[test]
+    fn an_off_mode_serializes_without_neutral_voice() {
+        let saved = serde_json::to_value(DictationMode::default()).unwrap();
+        assert!(saved.get("neutral_voice").is_none());
     }
 }

@@ -4,12 +4,16 @@
 pub(crate) mod app_model_switching;
 pub(crate) mod background_priority;
 pub(crate) mod cancel;
+pub(crate) mod cjk_spacing;
 pub(crate) mod engine;
 pub(crate) mod failed_clips;
+pub(crate) mod file_transcript;
 pub(crate) mod keyboard_model_switching;
 pub(crate) mod languages;
 pub(crate) mod models;
+pub(crate) mod other_model;
 pub(crate) mod pause_segmenter;
+pub(crate) mod pieces;
 pub(crate) mod scribe;
 pub(crate) mod service;
 pub(crate) mod stream;

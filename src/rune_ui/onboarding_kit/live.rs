@@ -17,10 +17,11 @@ use crate::desktop::i18n::tr;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use rune::{El, TextEdit, Transition, Tx, text};
+use rune::{El, TextEdit, Transition, Tx, row, text};
+use rune_kit::{Button, ButtonVariant};
 
 use super::super::api_key::{self, Check};
-use super::super::controls::Paint;
+use super::super::controls::{Paint, PushSize};
 use super::super::paste_access::{self, PasteAccess};
 use super::super::platform::Os;
 use super::super::{Ui, onboarding};
@@ -53,8 +54,12 @@ pub(crate) struct Live {
     /// macOS asks for Microphone and Accessibility; Windows only shows the
     /// Microphone row while its privacy switch is off.
     pub(crate) accessibility_row: bool,
-    /// macOS 27 calls Accessibility "Device Control and Data Access".
+    /// macOS 27 calls Accessibility "Device Control and Data Access", and
+    /// 27.3 calls it "System & App Protection Override".
     pub(crate) accessibility_renamed: bool,
+    /// Whether System Settings takes a tile dragged into the Accessibility
+    /// list; macOS 27.3 adds Hex with + instead.
+    pub(crate) accessibility_drag_supported: bool,
     /// The shortcut listener failed after setup and Hex won't relaunch by
     /// itself again: Reopen Hex.
     pub(crate) reopen: bool,
@@ -246,6 +251,7 @@ pub(in crate::rune_ui) fn open(ui: &mut Ui) {
         restart: false,
         accessibility_row: ui.platform.caps.permissions,
         accessibility_renamed: ui.platform.accessibility_renamed,
+        accessibility_drag_supported: ui.platform.accessibility_drag_supported,
         reopen: false,
         relaunch_failed: false,
         paste: ui.platform.paste,
@@ -298,7 +304,7 @@ pub(in crate::rune_ui) enum Page {
 /// The page the first run shows, for the window tests (Linux only).
 #[cfg(all(test, target_os = "linux"))]
 pub(in crate::rune_ui) fn page(ui: &Ui) -> Option<Page> {
-    Some(match ui.first_run.as_ref()?.step {
+    Some(match ui.first_run.as_ref()?.step() {
         Step::Key => Page::Key,
         Step::Parked | Step::YourTurn | Step::Hearing | Step::Heard | Step::Done => Page::Demo,
         Step::Microphone | Step::Accessibility => Page::Permissions,
@@ -315,7 +321,7 @@ pub(in crate::rune_ui) fn fixture(ui: &mut Ui, page: Page) {
     if let Some(s) = ui.first_run.as_mut() {
         // From the start, as a new install plays it, whatever the tour's step.
         s.now = FIXTURE_START;
-        s.step = Step::Key;
+        s.beat = super::stories::Beat::Key;
         s.begin_live(FIXTURE_START);
     }
     fixture_resume(ui, page);
@@ -330,11 +336,11 @@ pub(in crate::rune_ui) fn fixture_resume(ui: &mut Ui, page: Page) {
         return;
     };
     let reached = |s: &Onboard| match page {
-        Page::Key => s.step == Step::Key,
-        Page::Demo => s.step == Step::Heard,
-        Page::Permissions => matches!(s.step, Step::Microphone | Step::Accessibility),
-        Page::Try => s.step == Step::Try,
-        Page::Ready => s.step == Step::Ready,
+        Page::Key => s.step() == Step::Key,
+        Page::Demo => s.step() == Step::Heard,
+        Page::Permissions => matches!(s.step(), Step::Microphone | Step::Accessibility),
+        Page::Try => s.step() == Step::Try,
+        Page::Ready => s.step() == Step::Ready,
     };
     if page == Page::Ready {
         s.jump_to_ready();
@@ -385,6 +391,7 @@ pub(in crate::rune_ui) fn poll(ui: &mut Ui, tx: &mut Tx) -> bool {
     let view = ui.tour.as_ref().map(|tour| tour.flow.view());
     let caps = ui.settings.dictation_hotkey.keycaps();
     let toggle = ui.settings.shortcut_mode == crate::dictation::ShortcutMode::Toggle;
+    let release_microphone = ui.settings.release_microphone_while_idle;
     let warming = ui.view.as_ref().is_some_and(|view| view.listener.warming);
     let has_key = ui.api_key.is_set();
     let streams = streams(ui);
@@ -411,15 +418,18 @@ pub(in crate::rune_ui) fn poll(ui: &mut Ui, tx: &mut Tx) -> bool {
     let checked = checked.unwrap_or(Checked { at: now, status });
     // Setup that is ready never moves the tour past it by itself, and the
     // tour watches the practice dictation only once it has.
-    if view
-        .as_ref()
-        .is_some_and(|view| view.ready && view.step == TourStep::Setup)
+    if status.ready()
+        && ui
+            .tour
+            .as_ref()
+            .is_some_and(|tour| tour.flow.step() == TourStep::Setup)
     {
         onboarding::input(ui, Input::Continue);
     }
     let asks_permissions = ui.platform.caps.permissions;
     let login = super::login::of(&ui.platform);
     let accessibility_renamed = ui.platform.accessibility_renamed;
+    let accessibility_drag_supported = ui.platform.accessibility_drag_supported;
     let relaunch_failed = ui.platform.relaunch_failed;
     let paste = ui.platform.paste;
     let live_window = !ui.is_fixture();
@@ -447,18 +457,14 @@ pub(in crate::rune_ui) fn poll(ui: &mut Ui, tx: &mut Tx) -> bool {
 
     // Permissions, as the tour's setup rows show them.
     if let Some(view) = &view {
-        for row in &view.rows {
-            match row.item {
-                SetupItem::Microphone => live.microphone = row.status,
-                SetupItem::Accessibility => live.accessibility = row.status,
-                _ => {}
-            }
-        }
+        live.microphone = view.microphone;
+        live.accessibility = view.accessibility;
         live.restart = view.restart;
         if view.practice == Practice::TooShort && live.practice != Practice::TooShort {
             s.taps = s.taps.saturating_add(1);
         }
         live.accessibility_renamed = accessibility_renamed;
+        live.accessibility_drag_supported = accessibility_drag_supported;
         live.relaunch_failed = relaunch_failed;
         live.reopen = view.reopen;
         live.practice = view.practice;
@@ -477,6 +483,7 @@ pub(in crate::rune_ui) fn poll(ui: &mut Ui, tx: &mut Tx) -> bool {
         live.granted_at = None;
     }
     live.listening = live.practice == Practice::Listening;
+    live.release_microphone = release_microphone;
 
     s.granted = granted;
     s.mic_granted = mic_granted;
@@ -640,7 +647,7 @@ pub(super) fn warming_copy() -> &'static str {
 /// What the practice dictation's last try needs said.
 pub(super) fn hint_copy(live: &Live) -> Option<&'static str> {
     Some(match live.practice {
-        Practice::TooShort => "Keep holding the shortcut while you talk, then let go.",
+        Practice::TooShort => tr("Keep holding the shortcut while you talk, then let go."),
         Practice::NothingHeard => tr("Hex didn't hear any words. Try again a little louder."),
         Practice::Failed => tr("That didn't work. Try again."),
         Practice::Transcribing => tr("Typing what you said…"),
@@ -658,8 +665,33 @@ pub(super) fn use_toggle(ui: &mut Ui) {
     }
 }
 
+/// "Hex's shortcut didn't start" with Reopen Hex, where the practice and
+/// the other pages show it once the listener failed.
+pub(super) fn recovery(p: Paint) -> El {
+    row()
+        .key("reopen")
+        .gap(10.0)
+        .center_y()
+        .child(
+            text(tr("Hex's shortcut didn't start."))
+                .key("why")
+                .font(super::landing::LEAD)
+                .color(p.muted()),
+        )
+        .child(
+            Button::new(tr("Reopen Hex"))
+                .variant(ButtonVariant::Neutral)
+                .on_press(reopen)
+                .build_push(p.k)
+                .key("reopen-hex"),
+        )
+}
+
 /// [`hint_copy`] under the practice field.
 pub(super) fn hint(p: Paint, live: &Live) -> Option<El> {
+    if live.reopen {
+        return None;
+    }
     let copy = hint_copy(live)?;
     Some(
         text(copy)

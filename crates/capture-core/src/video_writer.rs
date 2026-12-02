@@ -26,6 +26,8 @@ pub(crate) const STREAM_COLOR_SPACE: &str = "kCGColorSpaceSRGB";
 
 struct State {
     writer: Option<AvWriter>,
+    /// Whether `AVAssetWriter::startWriting` has succeeded.
+    started: bool,
     /// Frames composited before this are left out, as the cursor collector leaves them out.
     attached: Option<HostTime>,
     /// The first written frame's presentation time: the movie's time zero.
@@ -50,14 +52,16 @@ impl VideoWriter {
         path: &Path,
         (width, height): (u32, u32),
         fps: u32,
+        quality: f64,
         events: Sender<RecordingEvent>,
     ) -> Result<Arc<Self>, String> {
-        let writer = AvWriter::hevc(path, width, height, fps)?;
+        let writer = AvWriter::hevc(path, width, height, fps, quality)?;
         Ok(Arc::new(Self {
             path: path.to_path_buf(),
             events,
             state: Mutex::new(State {
                 writer: Some(writer),
+                started: false,
                 attached: None,
                 first: None,
                 end: None,
@@ -112,16 +116,34 @@ impl VideoWriter {
         let Some(writer) = state.writer.as_ref() else {
             return;
         };
-        if state.first.is_none() {
-            // SAFETY: A valid, positive-timescale time.
-            let start = unsafe { objc2_core_media::CMTime::new(pts.value, pts.timescale) };
-            if let Err(error) = writer.start(start) {
+        if !state.started {
+            if let Err(error) = writer.start_writing() {
                 state.failed = true;
                 let _ = self.events.send(RecordingEvent::Failed(error));
                 return;
             }
-            state.first = Some(pts);
-            let _ = self.events.send(RecordingEvent::Started);
+            state.started = true;
+        }
+        if state.first.is_none() {
+            if !writer.is_video_ready() {
+                state.dropped += 1;
+                return;
+            }
+            // SAFETY: A valid, positive-timescale time.
+            let start = unsafe { objc2_core_media::CMTime::new(pts.value, pts.timescale) };
+            writer.start_session(start);
+            match writer.append_video(native) {
+                Ok(true) => {
+                    state.first = Some(pts);
+                    let _ = self.events.send(RecordingEvent::Started);
+                }
+                Ok(false) => state.dropped += 1,
+                Err(error) => {
+                    state.failed = true;
+                    let _ = self.events.send(RecordingEvent::Failed(error));
+                }
+            }
+            return;
         }
         match writer.append_video(native) {
             Ok(true) => {}
@@ -275,11 +297,72 @@ mod tests {
         unsafe { CFRetained::from_raw(NonNull::new(sample).unwrap()) }
     }
 
+    /// Driven by `python3 perf/run-encoder-memory.py <out.json> <pool:0|1> <label>`.
+    #[test]
+    #[ignore = "opt-in native memory probe; requires HEX_MEMORY_OUT"]
+    fn headless_encoder_memory() {
+        let out = PathBuf::from(std::env::var("HEX_MEMORY_OUT").unwrap());
+        let pooled = std::env::var("HEX_MEMORY_POOL").as_deref() == Ok("1");
+        std::fs::create_dir_all(&out).unwrap();
+        for cycle in 0..=50 {
+            let encode = || {
+                let dir = crate::test_dir::tempdir().unwrap();
+                let writer = AvWriter::hevc(
+                    &dir.path().join("recording.mp4"),
+                    640,
+                    360,
+                    60,
+                    crate::HEVC_QUALITY,
+                )
+                .unwrap();
+                // SAFETY: Exact positive-timescale media times.
+                writer
+                    .start(unsafe { objc2_core_media::CMTime::new(0, 60_000) })
+                    .unwrap();
+                for index in 0..30 {
+                    let sample = frame(index);
+                    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                    while !writer.append_video(&sample).unwrap() {
+                        assert!(std::time::Instant::now() < deadline);
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                }
+                // SAFETY: Exact positive-timescale media time.
+                writer
+                    .finish(
+                        Some(unsafe { objc2_core_media::CMTime::new(30_000, 60_000) }),
+                        FINISH_TIMEOUT,
+                    )
+                    .unwrap();
+            };
+            if pooled {
+                objc2::rc::autoreleasepool(|_| encode());
+            } else {
+                encode();
+            }
+            if cycle % 10 == 0 {
+                for (tool, flag) in [("footprint", "-p"), ("vmmap", "-summary")] {
+                    let result = std::process::Command::new(tool)
+                        .args([flag, &std::process::id().to_string()])
+                        .output()
+                        .unwrap();
+                    assert!(result.status.success());
+                    std::fs::write(
+                        out.join(format!("encoder-{cycle:03}-{tool}.txt")),
+                        result.stdout,
+                    )
+                    .unwrap();
+                }
+                println!("encoder cycle={cycle} pooled={pooled}");
+            }
+        }
+    }
+
     #[test]
     fn writes_a_tagged_hevc_movie_from_frames() {
         let dir = crate::test_dir::tempdir().unwrap();
         let path = dir.path().join("recording.mp4");
-        let writer = AvWriter::hevc(&path, 640, 360, 60).unwrap();
+        let writer = AvWriter::hevc(&path, 640, 360, 60, crate::HEVC_QUALITY).unwrap();
         // SAFETY: Exact times.
         writer
             .start(unsafe { objc2_core_media::CMTime::new(0, 60_000) })

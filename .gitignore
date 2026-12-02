@@ -14,3 +14,9 @@ __pycache__/
 
 # Local secrets (the ElevenLabs API key for tests); never committed.
 .env
+
+# Vendored capture crates build out-of-workspace; their artifacts stay local.
+crates/capture/target/
+crates/capture-core/target/
+crates/capture/Cargo.lock
+crates/capture-core/Cargo.lock

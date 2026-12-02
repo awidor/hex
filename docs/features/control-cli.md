@@ -41,6 +41,9 @@ Agent or terminal                                  // control.cli; every OS
 ├── hex paste-last -> pastes the last dictation
 │   ├── Setup gates the listener -> not-ready
 │   └── Recording or shortcut gesture in progress -> busy (menu bar: nothing)
+├── hex screenshot [--pick] (macOS) -> a screenshot of the display under the
+│   pointer printed as its path; --pick opens the area/window picker
+│   (Labs › Screenshots; capture.md)
 ├── hex typed-text (Linux) -> the Transform typed text shortcut's one job
 │   ├── Labs › Transform typed text off -> disabled
 │   ├── Terminal paste on -> disabled (it would send Ctrl+Shift+V)
@@ -48,21 +51,24 @@ Agent or terminal                                  // control.cli; every OS
 │   └── Recording, a pending start, or a capture still finishing -> done,
 │       but the listener drops the job: no keys are sent and no state changes
 ├── hex transcribe <file> [--model scribe_v3] [--language <code|auto>]
-│   ├── The file's audio is sent to ElevenLabs (transcription.md)
-│   ├── Labs › Transcribe files off -> disabled, exit 1; the file is never read
-│   ├── Not WAV, or over 64 MiB -> refused here, before Hex is asked
-│   ├── A model other than scribe_v3 -> unknown-model; a language that is not
-│   │   an ISO 639 code or auto -> refused; default: the saved language
-│   ├── Hex running -> the file to POST /transcriptions; the running Hex sends
-│   │   it with its own API key, vocabulary, and Scribe settings, queued
-│   │   behind any dictation; stdout gets the transcript
+│   ├── Reads WAV, M4A/MP4/MOV (AAC, ALAC), CAF, AIFF, MP3, FLAC, Ogg and
+│   │   WebM, in pieces of at most 30 s; every piece is sent to ElevenLabs
+│   │   (transcription.md#file-transcription); always available, no lab gate
+│   ├── A file that is not media, or a truncated one -> refused before any
+│   │   transcription
+│   ├── A model other than scribe_v3 -> refused; a language that is not an
+│   │   ISO 639 code or auto -> refused; default: the saved language
+│   ├── Hex running -> piece by piece through its local API, each piece
+│   │   queued behind any dictation; stdout gets the joined transcript
 │   ├── Hex stopped -> sent from this process with the saved Scribe settings;
 │   │   no key -> api-key-missing before anything is uploaded
 │   └── No speech -> no-speech, exit 4; nothing pasted, kept, or processed
-├── hex meetings record [--title] | stop | copy-last
+├── hex meetings record [--title] | stop | copy-last | delete <id>
 │   ├── Meetings off -> feature-off; recording shows in the menu bar and HUD
 │   │   exactly like a menu-bar recording
-│   └── No meetings cancel: Hex cannot discard a recording
+│   ├── No meetings cancel: Hex cannot discard a recording
+│   └── delete -> the exact id list --json prints; the exported Markdown and
+│       the recording folder move to the Trash, nothing is removed outright
 ├── hex settings list | get <key|prefix> | set <key> <value>
 │   ├── The window's save, then ReloadSettings -> live, no restart
 │   ├── Unknown key, bad value, read-only key -> refused, nothing written
@@ -116,14 +122,7 @@ the local API's owner-only discovery file and the bearer-authenticated
 so they never compete with the running app for its files. Opt-ins stay
 explicit settings: no command turns Meetings on as a side effect.
 
-`hex transcribe` reaches the running Hex without `/control`: it reads and
-checks the WAV here, then sends it to the same discovery file's
-`POST /transcriptions` (`Content-Type: audio/wav`, 64 MiB cap) with
-`model=scribe_v3` and the language, and the running app sends it to
-ElevenLabs. Its Labs toggle is read from
-`settings.json` (`AppSettings::read`), the same read `hex labs` lists from, so
-the check works with Hex running or stopped; a running Hex saves the toggle
-there at once. Off, nothing is read.
+`hex transcribe` reaches the running Hex without `/control`: it decodes the file here into pieces of at most 30 s, then POSTs each piece to the same discovery file's `/transcriptions` route, and the running app sends it to ElevenLabs queued behind dictation. There is no lab gate on the command anymore: upstream's file-transcription lab now covers only the window's drop target (Labs › Transcribe dropped audio, transcription.md#file-transcription).
 
 On Linux and Windows `control::host::answer` carries every command out through
 the OS's adapter (`linux::app::LinuxControl`, `windows::rune::WindowsControl`):
@@ -184,18 +183,13 @@ the quit refusal, printing stops, `model use`
 `linux::tests` parse the shared tree beside Linux's own commands;
 `rune_ui::platform::parity_tests` fail when a capability differs across OSes
 without a recorded reason; `settings_name_real_capabilities_and_keys` checks
-the settings-to-capability table; `control::cli::transcribe::tests` cover the
-lab-off refusal, a non-WAV file refused before any transcription, the selected
-model and language, only `scribe_v3` being nameable, a keyless run here
-refused before any upload, and an empty transcript as `no-speech`.
+the settings-to-capability table; `control::cli::transcribe::tests` cover a file that is not media and a truncated file refused before any transcription, the selected model and language, only `scribe_v3` being nameable, pieces joining with one space, a keyless run here refused before any upload, and no speech as exit 4.
 
 Observed upstream (Oct 30, apollo, an isolated data root and `hex service`
 without a display): vocabulary add/list/remove, history clear, window hide,
 commands check, quit, start, and restart answered as documented. `hex status`,
 `hex settings`, `hex model`, `hex key`, `hex transcribe`, and
-`hex check-for-updates` are unverified in this fork: Linux is compiled and
-unit-tested, Windows is type-checked by cross compilation only, macOS is not
-compiled, and no command has sent anything to ElevenLabs.
+`hex check-for-updates` are unverified end to end in this fork: Linux is compiled and unit-tested, Windows is type-checked by cross compilation only, macOS is not compiled.
 
 Gaps: no command has run against a live app; the unit checks substitute the
 host. The control loop's start/stop wiring (tone timing, recording behavior)
@@ -203,5 +197,4 @@ has no end-to-end test. A CLI volume change does not preview a tone as the windo
 permission prompts, calendar connection, and meeting deletion or renaming have
 no command. Linux and Windows dictation through the CLI has not run with a
 microphone, and meeting recording through the CLI has not run on Linux or
-Windows. No transcript answer from `hex transcribe` or `hex model transcribe`
-has been observed, and neither has `hex key check` against ElevenLabs.
+Windows. `hex model transcribe` and `hex key check` were run against the real ElevenLabs service once before the merge (2026-11-11, transcription.md#verified-against-elevenlabs); `hex transcribe` on a media file was not. **The 2026-12 upstream merge is unverified: the full test suite is still being fixed and no command has run against a live post-merge app.**

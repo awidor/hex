@@ -8,9 +8,7 @@ transcribed without a network connection and an ElevenLabs API key. There is
 one model, `scribe_v3`, with nothing to download or install; what a person
 chooses is the language.
 
-No request was ever made to ElevenLabs while this was built (no API key was
-available). Everything below is implemented behavior with unit tests against
-fake servers on loopback; see [Not Verified](#not-verified).
+The batch and realtime request paths were verified against the real ElevenLabs service once, on 2026-11-11, before the upstream merge (see [Verified Against ElevenLabs](#verified-against-elevenlabs)). Everything else is implemented behavior with unit tests against fake servers on loopback. **The 2026-12 upstream merge is not yet verified:** the full test suite is still being fixed, the goldens need regeneration on Linux, and nothing was runtime-tested after the merge; every check and observation below is pre-merge. See [Not Verified](#not-verified).
 
 ## How To Get To It
 
@@ -30,6 +28,7 @@ Transcription                                    // one model; every OS
 ├── Vocabulary as keyterms                       // transcribe.keyterms
 │   └── General › Vocabulary + Labs › Vocabulary biasing
 ├── hex model list | status | check              // what is selected, key, where audio goes
+├── hex transcribe <file>                        // transcribe.files: a saved recording, any length
 └── hex model transcribe <wav>                   // transcribe.failed-clips: retry a kept clip
 ```
 
@@ -189,11 +188,10 @@ Whole clip -> batch model scribe_v3              // transcribe.batch
 └── Who sends one
     ├── A dictation's finish (shortcut, hex dictation, local API /dictations)
     ├── Each meeting chunk that reaches speech level (meetings.md#transcribe)
-    ├── Annotate narration (capture.md); macOS with capture.transcriber
-    │   `apple` uses Apple's recognizer instead
+    ├── Annotate narration (capture.md)
     ├── History › Transcribe again (Labs › Keep recordings)
     ├── Local API POST /transcriptions, and /streams windows
-    ├── hex transcribe <file> (Labs › Transcribe files)
+    ├── hex transcribe <file> (audio or video files, piece by piece)
     └── hex model transcribe <wav>, from the CLI's own process
 
 Live session -> realtime model scribe_v3_live    // transcribe.live
@@ -271,7 +269,6 @@ Checks: `a_clip_is_uploaded_as_raw_pcm_with_its_options`,
 `a_long_pause_ends_a_segment_without_punctuation` in scribe/client.rs;
 `words_come_back_as_spans_for_a_capture` in scribe.rs;
 `audio_goes_up_partials_come_back_and_a_commit_returns_the_text`,
-`committed_segments_accumulate_ahead_of_the_tentative_text`,
 `a_host_that_is_down_fails_the_session_not_the_caller`,
 `a_cancelled_finish_stops_waiting`, and
 `a_commit_with_nothing_said_returns_no_text` in scribe/live.rs;
@@ -370,8 +367,8 @@ Settings › General › Transcription › Language    // transcribe.language
 │   only scribe_v3); both read-only to hex settings set
 ├── No saved selection -> Auto
 ├── Labs › keyboard-language and app switching change this language only
-│   (README.md#switch-models-with-keyboard-language,
-│   README.md#switch-models-with-the-app-in-front)
+│   (README.md#switch-language-with-keyboard-layout,
+│   README.md#switch-language-with-the-app-in-front)
 └── settings.json -> "transcription": {"model": "scribe_v3", "language": "<code>|auto"}
     └── Written by upstream Hex -> any saved model name loads as scribe_v3,
         the language is kept, removed keys are ignored
@@ -449,7 +446,8 @@ The saved vocabulary as Scribe keyterms          // transcribe.keyterms
 ├── Live session -> up to 50 terms of at most 20 characters, same rules
 ├── A term over a limit is skipped, not cut; the rest are still sent
 ├── "Sounds like" spellings are not sent; rewriting and search use them
-└── macOS dictation -> the focused mode's own terms first, then the shared list
+├── macOS dictation -> the focused mode's own terms first, then the shared list
+└── Labs › Words on screen (macOS) -> the focused window's uncommon terms join one dictation's keyterms, never saved (vocabulary.md)
 ```
 
 The list, its editor, and the other things that read it are in
@@ -461,9 +459,7 @@ Source: `keyterms` and `keyterms_of` in
 [transcription/scribe/client.rs](../../src/transcription/scribe/client.rs);
 `url` in [transcription/scribe/live.rs](../../src/transcription/scribe/live.rs).
 
-Checks: `keyterms_are_the_terms_scribe_accepts_in_list_order` and
-`every_saved_term_fits_scribes_keyterm_limit` in dictation/vocabulary.rs;
-`a_clip_is_uploaded_as_raw_pcm_with_its_options` in scribe/client.rs (fake
+Checks: `a_clip_is_uploaded_as_raw_pcm_with_its_options` in scribe/client.rs (fake
 server on loopback: terms arrive as separate fields and refused ones are
 left out); `audio_goes_up_partials_come_back_and_a_commit_returns_the_text`
 in scribe/live.rs. No test covers the Labs gate or the boost switch in
@@ -527,7 +523,7 @@ Checks: `a_refused_key_is_named_whatever_the_body_says`,
 and `an_answer_that_is_not_a_transcript_is_malformed` in scribe/client.rs
 (fake server on loopback); `a_refused_key_fails_the_next_feed` in
 scribe/live.rs; `a_failed_request_to_elevenlabs_says_why` in
-local_api/transcriptions.rs; `an_empty_transcript_is_no_speech` in
+local_api/transcriptions.rs; `a_file_with_no_audio_answers_no_speech` in
 control/cli/transcribe.rs. The error bodies in these tests are written from
 ElevenLabs' documentation. Not verified against ElevenLabs: the real status
 codes and body shapes for a refused key, spent quota, and rate limiting, and
@@ -545,7 +541,7 @@ A dictation whose transcription fails            // transcribe.failed-clips
 │       abandoned job, a failure that is not ElevenLabs', an empty clip
 ├── Where -> failed-dictations/dictation-<unix ms>.wav in Hex's data folder
 │   ├── 16 kHz mono 16-bit WAV; folder 0700 and file 0600 on Unix
-│   └── With Labs › Skip long pauses on, the clip as it was sent (pauses cut)
+│   └── With Labs › Skip long pauses on (Windows, Linux), the clip as it was sent (pauses cut)
 ├── The failure message gains "; the audio was kept: hex model transcribe <file>"
 ├── At most 20 clips and at most 7 days; older ones are removed whenever a
 │   clip is added
@@ -581,6 +577,55 @@ never write into this computer's data folder (`keep` returns nothing under
 test), so no test covers a failed dictation producing a file and its message
 end to end. Not observed: a kept clip retried with `hex model transcribe`
 against ElevenLabs.
+
+### File Transcription
+
+New with the 2026-12 upstream merge: media files can be transcribed directly,
+on every OS.
+
+```ts
+hex transcribe <file> [--language <code|auto>] [--json]   // transcribe.files
+├── Reads WAV, M4A/MP4/MOV (AAC, ALAC), CAF, AIFF, MP3, FLAC, Ogg and WebM
+│   (Vorbis, Opus); the format is detected from the contents, not the name
+├── A file of any length is read in pieces of at most 30 s, in memory;
+│   every piece is sent to ElevenLabs and the texts join with one space
+├── Through the running Hex's local API when it runs (a piece queues behind
+│   dictation there), or from this process when it doesn't; either way the
+│   saved language and Scribe settings apply unless --language is given
+├── --model takes only scribe_v3; anything else is refused before an upload
+├── No API key -> refused before anything is uploaded
+├── No speech in any piece -> exit 4, nothing printed
+├── A file that is not media, or a truncated one -> refused before any
+│   transcription
+└── Nothing is pasted, saved to History, or processed
+
+Labs › Transcribe dropped audio (drop-transcribe, off by default)
+├── A file dropped anywhere on the Hex window is queued and transcribed one
+│   at a time on a worker thread, in this process
+├── The lab card's "Transcribe a file…" button opens the native file dialog
+│   for the same queue (the only way on Wayland, which reports no file drags)
+├── The transcript is written as <stem>.txt beside the file (Downloads when
+│   its own folder is unwritable or it is a promised drop's temp copy), with
+│   " 2", " 3"… for a taken name, atomically
+└── A toast says how each file went; nothing is pasted or saved to History
+```
+
+Source: [control/cli/transcribe.rs](../../src/control/cli/transcribe.rs)
+(`run`, `prepare_job`, `here`), the shared media reader in
+[transcription/pieces.rs](../../src/transcription/pieces.rs),
+[transcription/file_transcript.rs](../../src/transcription/file_transcript.rs)
+(`transcribe_audio_file`, `EXTENSIONS`), and the window side in
+[rune_ui/drop_transcribe.rs](../../src/rune_ui/drop_transcribe.rs).
+
+Checks: `a_file_that_is_not_media_is_refused_before_any_transcription`,
+`a_truncated_file_is_refused_before_any_transcription`,
+`every_piece_hearing_nothing_is_no_speech`,
+`pieces_join_with_one_space_in_order`,
+`only_scribe_can_be_named_and_the_language_can_be_given`, and
+`transcribing_here_without_a_key_is_refused_before_any_upload` in
+control/cli/transcribe.rs (piece transcription is stubbed; nothing reaches
+ElevenLabs). Not verified: a real media file end to end (the pre-merge verification transcribed WAV speech clips only), the compressed
+format decoders, and the window drop target, which is a fixture only.
 
 ### Cost And Privacy
 
@@ -653,6 +698,7 @@ On 2026-11-11, on Linux, with a key restricted to Speech to Text:
 
 ## Not Verified
 
+- **The 2026-12 upstream merge is unverified:** the full test suite is still being fixed, the goldens need regeneration on Linux, and nothing was runtime-tested after the merge. The 2026-11-11 ElevenLabs verification above and every observation in this file predate the merge.
 - A dictation from key press to pasted text: the shortcut, the microphone
   path, pasting, and the first-run onboarding were not exercised by a person.
   The app itself was installed with `scripts/install-linux.sh` and launched on KDE Plasma (Wayland)

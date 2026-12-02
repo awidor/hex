@@ -13,6 +13,12 @@ use crate::model::{
 
 // The operating system side of capture: global shortcuts, input monitoring, the frontmost app,
 // displays and windows, and the screen recorder. Each platform module provides the same items.
+#[path = "capture/candidates.rs"]
+mod candidates;
+pub use candidates::CandidateBuffer;
+#[cfg(target_os = "macos")]
+#[path = "capture/macos_recording.rs"]
+mod macos_recording;
 #[cfg_attr(target_os = "macos", path = "capture/macos.rs")]
 #[cfg_attr(target_os = "windows", path = "capture/windows.rs")]
 #[cfg_attr(target_os = "linux", path = "capture/linux.rs")]
@@ -29,88 +35,6 @@ pub(crate) const CANDIDATE_EDGE_NO_VIDEO: f64 = 1280.0;
 /// The candidates' memory ceiling, however long the capture runs.
 pub const CANDIDATE_BUDGET_BYTES: usize = 384 << 20;
 
-/// The candidate frames of a capture, bounded in memory. When full it drops every other frame
-/// (keeping the first and the ones taken for a click, stroke or shortcut) and samples half as
-/// often from then on, so a long capture keeps its whole timeline, evenly, at a coarser step.
-pub struct CandidateBuffer {
-    frames: Vec<(RgbaFrame, bool)>,
-    cap: usize,
-    budget: usize,
-    interval: Duration,
-}
-
-impl CandidateBuffer {
-    pub fn new(budget_bytes: usize) -> Self {
-        Self {
-            frames: Vec::new(),
-            cap: 0,
-            budget: budget_bytes,
-            interval: FRAME_SAMPLE_INTERVAL,
-        }
-    }
-
-    /// How often to sample now.
-    pub fn interval(&self) -> Duration {
-        self.interval
-    }
-
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.frames.len()
-    }
-
-    pub fn push(&mut self, frame: RgbaFrame, urgent: bool) {
-        if self.cap == 0 {
-            self.cap = (self.budget / frame.rgba.len().max(1)).clamp(60, 1_200);
-        }
-        self.frames.push((frame, urgent));
-        if self.frames.len() >= self.cap {
-            self.thin();
-        }
-    }
-
-    fn thin(&mut self) {
-        let mut regular = 0_usize;
-        let mut kept: Vec<(RgbaFrame, bool)> = std::mem::take(&mut self.frames)
-            .into_iter()
-            .enumerate()
-            .filter(|(i, (_, urgent))| {
-                let keep = *i == 0 || *urgent || regular.is_multiple_of(2);
-                if !urgent {
-                    regular += 1;
-                }
-                keep
-            })
-            .map(|(_, f)| f)
-            .collect();
-        // Mostly urgent frames (a storm of clicks): thin those too.
-        if kept.len() > self.cap * 3 / 4 {
-            kept = kept
-                .into_iter()
-                .enumerate()
-                .filter(|(i, _)| i.is_multiple_of(2))
-                .map(|(_, f)| f)
-                .collect();
-        }
-        self.frames = kept;
-        self.interval *= 2;
-    }
-
-    /// Forgets frames taken after `t_ms`, except the first.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub fn drop_since(&mut self, t_ms: u64) {
-        let mut index = 0;
-        self.frames.retain(|(frame, _)| {
-            index += 1;
-            index == 1 || frame.t_ms <= t_ms
-        });
-    }
-
-    pub fn into_frames(self) -> Vec<RgbaFrame> {
-        self.frames.into_iter().map(|(f, _)| f).collect()
-    }
-}
-
 /// What a finished screen capture leaves behind.
 pub struct ScreenRecording {
     /// Small candidate frames for keyframe selection (see `CANDIDATE_EDGE`).
@@ -123,13 +47,12 @@ pub struct ScreenRecording {
     pub no_screen: Option<String>,
 }
 
-/// Why a screen capture recorded no frame: Screen Recording off for this app (by the name
-/// macOS lists it under), or the shots failed.
-pub fn no_screen_reason() -> String {
-    if screen_capture_usable(false) {
-        "the screen recorded no frames".into()
-    } else {
-        format!("Screen Recording is off for {}", host_app_name())
+/// Why a screen capture recorded no frame: what the screen source said, or the platform's reason.
+pub fn no_screen_reason(failure: Option<String>) -> String {
+    match failure {
+        Some(why) => why,
+        None if screen_capture_usable(false) => "the screen recorded no frames".into(),
+        None => format!("Screen Recording is off for {}", host_app_name()),
     }
 }
 
@@ -365,63 +288,56 @@ pub enum MovieQuality {
     /// Sized for agents: H.264, 1280 px long edge (2560 for a whole display, for crops).
     #[default]
     Compact,
-    /// For people: every pixel, as hardware HEVC (`capture_core::Encoder::Hevc`).
-    Full,
+    /// For people: hardware HEVC (`capture_core::Encoder::Hevc`) at the size, frame rate, and
+    /// quality asked.
+    Full(MovieSize),
 }
 
-#[derive(Clone, Debug)]
-pub struct Start {
-    /// The capture's start on the boot-time nanosecond clock that audio and input timestamps share.
-    pub t0_boot_ns: u64,
-    pub target: Target,
-    pub bundle_dir: Option<PathBuf>,
-    pub audio: AudioIn,
-    pub window_log: bool,
-    pub note: Option<String>,
-    pub movie: MovieQuality,
+/// A [`MovieQuality::Full`] movie's size, frame rate, and quality.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MovieSize {
+    /// At most one pixel a point, so a Retina display records at its size in points.
+    pub one_x: bool,
+    /// The longest side in pixels; `None` keeps the source's (or one pixel a point's).
+    pub long_edge: Option<u32>,
+    pub fps: u32,
+    /// HEVC's constant quality, in hundredths.
+    pub quality: u8,
+    /// Also records other apps' audio (never Hex's) into `system.m4a`.
+    pub system_audio: bool,
 }
 
-impl Default for Start {
+impl Default for MovieSize {
+    /// Every pixel at up to 60 fps, at `capture_core`'s quality for Retina text.
     fn default() -> Self {
         Self {
-            t0_boot_ns: boot_time_ns(),
-            target: Target::ActiveDisplay,
-            bundle_dir: None,
-            audio: AudioIn::External,
-            window_log: true,
-            note: None,
-            movie: MovieQuality::Compact,
+            one_x: false,
+            long_edge: None,
+            fps: 60,
+            quality: 70,
+            system_audio: false,
         }
     }
 }
 
-impl Start {
-    pub fn screen(target: TargetInfo) -> Self {
-        Self {
-            window_log: target.mode == CaptureMode::Display,
-            target: Target::Screen(target),
-            ..Self::default()
-        }
-    }
-
-    pub fn screen_with_mic(target: TargetInfo) -> Self {
-        Self::screen(target).with_audio(AudioIn::Microphone)
-    }
-
-    pub const fn with_audio(mut self, audio: AudioIn) -> Self {
-        self.audio = audio;
-        self
-    }
-
-    pub fn phone(device: Option<String>, name: Option<String>) -> Self {
-        Self {
-            target: Target::Phone { device, name },
-            audio: AudioIn::None,
-            window_log: false,
-            ..Self::default()
+impl MovieSize {
+    /// The long edge a source `points` large records at: one pixel a point with
+    /// [`Self::one_x`], capped at [`Self::long_edge`]. `None` keeps every pixel.
+    pub fn long_edge_for(self, points: (f64, f64)) -> Option<u32> {
+        let longest = points.0.max(points.1);
+        let one_x =
+            (self.one_x && longest.is_finite() && longest >= 1.0).then(|| longest.round() as u32);
+        match (one_x, self.long_edge) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         }
     }
 }
+
+mod start;
+mod token;
+pub use start::Start;
+pub use token::{OutputBounds, PortalToken};
 
 #[derive(Clone, Debug, Default)]
 pub struct RouteContext {
@@ -865,6 +781,9 @@ pub(crate) struct Sampler {
     pub video_output_path: Option<PathBuf>,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub movie_quality: MovieQuality,
+    /// The screen-cast portal's token choice; ignored off Linux.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub portal_token: PortalToken,
     /// Scrawl's own windows to leave out of the recording.
     #[cfg_attr(any(target_os = "windows", target_os = "linux"), allow(dead_code))]
     pub excluded_window_ids: Arc<Mutex<Vec<u32>>>,
@@ -879,9 +798,14 @@ pub(crate) struct Sampler {
     pub urgent: Arc<AtomicBool>,
     pub frames: Arc<Mutex<CandidateBuffer>>,
     /// Why the screen source gave up before the stop (Linux: the portal's picker was cancelled
-    /// or the stream never started), so the host can end the capture.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// or the stream never started; macOS: ScreenCaptureKit or the HEVC encoder failed), so the
+    /// host can end the capture.
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
     pub failure: Arc<Mutex<Option<String>>>,
+    /// Whether to take periodic candidate screenshots alongside the movie (`false` for plain
+    /// video clips that don't build Annotate keyframes or contact sheets).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub sample_candidates: bool,
     /// Where the Windows recorder stores when its movie started (ms since `started_at`).
     #[cfg(target_os = "windows")]
     pub video_offset_ms: Arc<AtomicU64>,
@@ -912,9 +836,13 @@ impl ScreenCaptureSession {
             Arc::default(),
             CANDIDATE_BUDGET_BYTES,
             MovieQuality::Compact,
+            PortalToken::None,
+            None,
+            true,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn start_with_budget(
         target: TargetInfo,
         video_output_path: Option<PathBuf>,
@@ -922,10 +850,17 @@ impl ScreenCaptureSession {
         own_windows_recorded: Arc<AtomicBool>,
         budget_bytes: usize,
         movie_quality: MovieQuality,
+        portal_token: PortalToken,
+        t0_boot_ns: Option<u64>,
+        sample_candidates: bool,
     ) -> Self {
         let started_at = Instant::now();
         #[cfg(target_os = "macos")]
-        let started_host = capture_core::HostTime::now();
+        let started_host = t0_boot_ns
+            .map(capture_core::HostTime::from_nanos)
+            .unwrap_or_else(capture_core::HostTime::now);
+        #[cfg(not(target_os = "macos"))]
+        let _ = t0_boot_ns;
         let stopping = Arc::new(AtomicBool::new(false));
         let urgent_snapshot = Arc::new(AtomicBool::new(true));
         let frames = Arc::new(Mutex::new(CandidateBuffer::new(budget_bytes)));
@@ -943,6 +878,7 @@ impl ScreenCaptureSession {
                     target: sampler_target,
                     video_output_path,
                     movie_quality,
+                    portal_token,
                     excluded_window_ids,
                     own_windows_recorded,
                     started_at,
@@ -952,6 +888,7 @@ impl ScreenCaptureSession {
                     urgent: thread_urgent,
                     frames: thread_frames,
                     failure: thread_failure,
+                    sample_candidates,
                     #[cfg(target_os = "windows")]
                     video_offset_ms: Arc::new(AtomicU64::new(0)),
                 })
@@ -1010,7 +947,10 @@ impl ScreenCaptureSession {
         );
         let frames = buffer.into_frames();
         // Never a made-up frame: the capture goes with its voice and marks alone, and says why.
-        let no_screen = frames.is_empty().then(no_screen_reason);
+        // A clip skips candidate frames and records only the movie, so a live movie counts as
+        // having captured the screen.
+        let no_screen =
+            (video.is_none() && frames.is_empty()).then(|| no_screen_reason(self.failure()));
         ScreenRecording {
             frames,
             video,
@@ -2237,15 +2177,7 @@ pub fn write_bundle_artifacts(
 /// Writes `scrawl.json` atomically (a temporary file renamed into place): the last step of a
 /// build, which marks the bundle finished.
 pub fn publish_manifest(out_dir: &Path, bundle: &crate::model::ScrawlBundle) -> Result<()> {
-    let manifest_bytes = serde_json::to_vec_pretty(bundle)?;
-    let tmp = out_dir.join(".scrawl.json.tmp");
-    crate::routing::undo::write_private(&tmp, &manifest_bytes)
-        .with_context(|| format!("could not write {}", tmp.display()))?;
-    if let Err(error) = std::fs::rename(&tmp, out_dir.join("scrawl.json")) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(error).context("could not publish scrawl.json");
-    }
-    Ok(())
+    scrawl_router::bundle::publish(out_dir, bundle)
 }
 
 /// Everything [`write_bundle_artifacts`] writes except the manifest.
@@ -2295,12 +2227,14 @@ pub fn is_scrawl_app_running() -> bool {
     {
         use objc2_app_kit::NSRunningApplication;
         use objc2_foundation::NSString;
-        let current_pid = std::process::id() as i32;
-        let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(
-            &NSString::from_str(SCRAWL_BUNDLE_ID),
-        );
-        apps.iter()
-            .any(|app| app.processIdentifier() != current_pid && !app.isTerminated())
+        objc2::rc::autoreleasepool(|_| {
+            let current_pid = std::process::id() as i32;
+            let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(
+                &NSString::from_str(SCRAWL_BUNDLE_ID),
+            );
+            apps.iter()
+                .any(|app| app.processIdentifier() != current_pid && !app.isTerminated())
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -2704,6 +2638,9 @@ impl Engine {
                     Arc::clone(&own.recorded),
                     engine_cfg.candidate_budget_bytes(),
                     req.movie,
+                    req.portal_token,
+                    Some(req.t0_boot_ns),
+                    !req.clip,
                 );
                 self.host
                     .metric("sck_start_ms", stage.elapsed().as_secs_f64() * 1_000.0);
@@ -2747,6 +2684,7 @@ impl Engine {
             t0_boot_ns: req.t0_boot_ns,
             note: req.note,
             host_narration: req.audio == AudioIn::External,
+            clip: req.clip,
             source,
             stopped_input: None,
         })
@@ -2792,6 +2730,7 @@ pub struct Capture {
     note: Option<String>,
     /// A phone capture's narration is `finish`'s audio, not the movie's.
     host_narration: bool,
+    clip: bool,
     source: InnerSource,
     stopped_input: Option<(Vec<InteractionEvent>, Vec<Stroke>, Vec<u64>)>,
 }
@@ -2807,6 +2746,7 @@ pub struct SealedCapture {
     t0_boot_ns: u64,
     note: Option<String>,
     host_narration: bool,
+    clip: bool,
     route_hint: RouteContext,
     events: Vec<InteractionEvent>,
     strokes: Vec<Stroke>,
@@ -3019,6 +2959,7 @@ impl Capture {
             t0_boot_ns: self.t0_boot_ns,
             note: self.note,
             host_narration: self.host_narration,
+            clip: self.clip,
             route_hint,
             events,
             strokes,
@@ -3112,7 +3053,7 @@ impl SealedCapture {
                     self.host.log(&format!("iPhone capture failed: {error:#}"));
                 }
                 finalized.map(|(dir, bundle, summary)| {
-                    let words = bundle.transcript.words.len();
+                    let words = crate::transcribe::word_count(&bundle.transcript);
                     let duration_ms = bundle.duration_ms;
                     let missing_transcript = bundle
                         .transcript
@@ -3150,21 +3091,32 @@ impl SealedCapture {
                     bundle: bundle_dir.clone(),
                     stage: Stage::Transcribing,
                 });
-                crate::pipeline::finalize_capture_bundle_for_config(
-                    &bundle_dir,
-                    self.target,
-                    recording,
-                    strokes,
-                    events,
-                    flags,
-                    recorded_audio,
-                    self.note,
-                    activity,
-                    self.transcriber.as_deref(),
-                    Some(&self.engine_cfg),
-                )
-                .map(|(dir, bundle, summary)| {
-                    let words = bundle.transcript.words.len();
+                let finalized = if self.clip {
+                    crate::pipeline::finalize_clip_bundle(
+                        &bundle_dir,
+                        self.target,
+                        recording,
+                        recorded_audio,
+                        self.note,
+                        self.transcriber.as_deref(),
+                    )
+                } else {
+                    crate::pipeline::finalize_capture_bundle_for_config(
+                        &bundle_dir,
+                        self.target,
+                        recording,
+                        strokes,
+                        events,
+                        flags,
+                        recorded_audio,
+                        self.note,
+                        activity,
+                        self.transcriber.as_deref(),
+                        Some(&self.engine_cfg),
+                    )
+                };
+                finalized.map(|(dir, bundle, summary)| {
+                    let words = crate::transcribe::word_count(&bundle.transcript);
                     let missing_transcript = bundle
                         .transcript
                         .missing
@@ -3246,6 +3198,31 @@ mod tests {
             Some((path.clone(), 120))
         );
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// A capture stopped with no picture names the screen source's failure when it gave one, and
+    /// otherwise the platform's reason, never that failure string.
+    #[test]
+    fn a_capture_with_no_frames_says_why_the_screen_gave_nothing() {
+        let stop_with = |failure: Option<&str>| {
+            ScreenCaptureSession {
+                failure: Arc::new(Mutex::new(failure.map(str::to_owned))),
+                started_at: Instant::now(),
+                stopping: Arc::new(AtomicBool::new(false)),
+                urgent_snapshot: Arc::new(AtomicBool::new(false)),
+                frames: Arc::new(Mutex::new(CandidateBuffer::new(1 << 20))),
+                sampler_thread: None,
+                _recording: crate::retention::Recording::start(),
+            }
+            .stop()
+            .no_screen
+        };
+        let failure = "the screen sharing stream sent no frames";
+        assert_eq!(stop_with(Some(failure)).as_deref(), Some(failure));
+        let reason = stop_with(None).expect("a stopped capture with no frame still says why");
+        assert_ne!(reason, failure);
+        #[cfg(target_os = "linux")]
+        assert_eq!(reason, "the screen recorded no frames");
     }
 
     /// Clicks on `scrawl-helper`'s windows (the SwiftUI capsule, Settings, onboarding) are
@@ -3809,6 +3786,7 @@ mod tests {
             t0_boot_ns: 123_456_789,
             note: Some("unit test".into()),
             host_narration: false,
+            clip: false,
             source: InnerSource::Screen {
                 session: screen_session,
                 audio: None,
@@ -3895,6 +3873,7 @@ mod tests {
             t0_boot_ns: 100,
             note: None,
             host_narration: false,
+            clip: false,
             source: InnerSource::Screen {
                 session: ScreenCaptureSession {
                     failure: Arc::default(),
@@ -3934,6 +3913,7 @@ mod tests {
             t0_boot_ns: 100,
             note: None,
             host_narration: false,
+            clip: false,
             source: InnerSource::Screen {
                 session: ScreenCaptureSession {
                     failure: Arc::default(),

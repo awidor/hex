@@ -47,11 +47,24 @@ pub fn logs_dir() -> Result<PathBuf> {
     machine_local(&LOGS, "logs")
 }
 
-/// `name` in the support folder, except on Windows, where logs belong to
-/// this computer: `%LOCALAPPDATA%\hex`, not the Roaming `%APPDATA%\hex`,
-/// which managed networks copy to a server at every sign-in. An older Hex's
-/// Roaming copy moves over once. While it can't (a running Hex holds its
-/// files), the Roaming copy keeps being used.
+/// Where Hex Annotate writes new `.hexannotation` packages by default:
+/// `<support>/annotations`, except on Windows without an explicit
+/// `HEX_APPLICATION_SUPPORT_DIR`, where `%LOCALAPPDATA%\hex\annotations` keeps
+/// large screen-recording media out of Roaming Profiles.
+pub fn annotations_dir() -> Result<PathBuf> {
+    let roaming = support_dir()?.join("annotations");
+    Ok(match local_support_dir() {
+        Some(local) => move_once(&roaming, &local.join("annotations")),
+        None => roaming,
+    })
+}
+
+/// `name` in the support folder, except on Windows, where logs and models
+/// belong to this computer: `%LOCALAPPDATA%\hex`, not the Roaming
+/// `%APPDATA%\hex`, which managed networks copy to a server at every sign-in.
+/// An older Hex's Roaming copy moves over once. While it can't (a running Hex
+/// holds its files), the Roaming copy keeps being used, so nothing downloads
+/// again.
 fn machine_local(cell: &std::sync::OnceLock<PathBuf>, name: &str) -> Result<PathBuf> {
     if let Some(path) = cell.get() {
         return Ok(path.clone());
@@ -124,8 +137,9 @@ fn tighten(path: &Path, mode: u32) {
 }
 
 /// Creates the logs directory, appends process diagnostics to `process.log`
-/// alongside stderr, installs the global tracing subscriber, and routes Ctrl-C
-/// to `shutdown`. Returns the logs directory.
+/// alongside stderr, installs the global tracing subscriber, keeps the logs
+/// bounded (`desktop::log_trim`), and routes Ctrl-C to `shutdown`. Returns the
+/// logs directory.
 pub fn init_process_logging(shutdown: &'static AtomicBool) -> Result<PathBuf> {
     let log_dir = logs_dir()?;
     create_private_dir(&log_dir)?;
@@ -137,6 +151,7 @@ pub fn init_process_logging(shutdown: &'static AtomicBool) -> Result<PathBuf> {
         .with_writer(std::io::stderr.and(Mutex::new(process_log)))
         .init();
     log_panics();
+    crate::desktop::log_trim::start(&log_dir);
     ctrlc::set_handler(|| shutdown.store(true, Ordering::Relaxed))?;
     Ok(log_dir)
 }
@@ -172,6 +187,13 @@ pub fn personal_commands_status_file() -> Result<PathBuf> {
 /// lives here, not in the config folder, so a config cannot allow itself.
 pub fn transform_trust_file() -> Result<PathBuf> {
     Ok(support_dir()?.join("transform-trust.json"))
+}
+
+/// Bounded local confusion-pair counts for Labs › Learn from corrections,
+/// stored owner-only beside settings rather than inside `settings.json`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn correction_pairs_file() -> Result<PathBuf> {
+    Ok(support_dir()?.join("correction-pairs.json"))
 }
 
 pub fn personal_commands_workspace() -> Result<PathBuf> {
@@ -215,19 +237,52 @@ pub fn desktop_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("Desktop"))
 }
 
+/// The Windows profile `USERPROFILE` names, when it is not the signed-in
+/// user's own: a copy of Hex launched with another profile folder (an
+/// isolated benchmark) keeps that profile's folders in use.
+#[cfg(windows)]
+fn redirected_profile() -> Option<PathBuf> {
+    let profile = home_dir()?;
+    let own = dirs::home_dir()?;
+    let name = |path: &Path| {
+        path.to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_string()
+    };
+    (!name(&profile).eq_ignore_ascii_case(&name(&own))).then_some(profile)
+}
+
 /// The Documents folder: `dirs::document_dir`, or `Documents` in a Windows
 /// profile `USERPROFILE` points to that is not the signed-in user's own.
 pub fn document_dir() -> Option<PathBuf> {
     #[cfg(windows)]
-    if let (Some(profile), Some(own)) = (home_dir(), dirs::home_dir())
-        && !profile
-            .to_string_lossy()
-            .trim_end_matches(['\\', '/'])
-            .eq_ignore_ascii_case(own.to_string_lossy().trim_end_matches(['\\', '/']))
-    {
+    if let Some(profile) = redirected_profile() {
         return Some(profile.join("Documents"));
     }
     dirs::document_dir()
+}
+
+/// The Downloads folder (Labs › Transcribe dropped audio saves there when a
+/// dropped file's own folder can't take its transcript): `dirs::download_dir`,
+/// else `Downloads` in the home folder, and in a redirected Windows profile
+/// `Downloads` in that profile.
+pub fn downloads_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Some(profile) = redirected_profile() {
+        return Some(profile.join("Downloads"));
+    }
+    dirs::download_dir().or_else(|| home_dir().map(|home| home.join("Downloads")))
+}
+
+/// The Audio folder (the file dialog for Labs › Transcribe dropped audio
+/// starts there): `dirs::audio_dir`, or `Music` in a redirected Windows
+/// profile.
+pub fn audio_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Some(profile) = redirected_profile() {
+        return Some(profile.join("Music"));
+    }
+    dirs::audio_dir()
 }
 
 fn user_config_dir_in(home: &std::path::Path, test_build: bool) -> PathBuf {
@@ -242,18 +297,18 @@ mod tests {
     #[test]
     fn an_older_roaming_folder_moves_to_the_local_one_once() {
         let root = std::env::temp_dir().join(format!("hex-local-move-{}", std::process::id()));
-        let roaming = root.join("Roaming").join("hex").join("logs");
-        let local = root.join("Local").join("hex").join("logs");
+        let roaming = root.join("Roaming").join("hex").join("models");
+        let local = root.join("Local").join("hex").join("models");
         fs::create_dir_all(&roaming).unwrap();
-        fs::write(roaming.join("process.log"), b"lines").unwrap();
+        fs::write(roaming.join("model.gguf"), b"weights").unwrap();
 
         assert_eq!(move_once(&roaming, &local), local);
-        assert_eq!(fs::read(local.join("process.log")).unwrap(), b"lines");
+        assert_eq!(fs::read(local.join("model.gguf")).unwrap(), b"weights");
         assert!(!roaming.exists());
 
         // Later runs, and fresh installs, use the local folder as it is.
         assert_eq!(move_once(&roaming, &local), local);
-        let fresh = root.join("Fresh").join("logs");
+        let fresh = root.join("Fresh").join("models");
         assert_eq!(move_once(&root.join("none"), &fresh), fresh);
         fs::remove_dir_all(root).unwrap();
     }
@@ -261,13 +316,13 @@ mod tests {
     #[test]
     fn a_move_that_fails_keeps_the_roaming_folder_in_use() {
         let root = std::env::temp_dir().join(format!("hex-local-stay-{}", std::process::id()));
-        let roaming = root.join("Roaming").join("logs");
+        let roaming = root.join("Roaming").join("models");
         fs::create_dir_all(&roaming).unwrap();
         // A file where the local parent folder should be makes the move fail.
         fs::write(root.join("Local"), b"").unwrap();
 
         assert_eq!(
-            move_once(&roaming, &root.join("Local").join("logs")),
+            move_once(&roaming, &root.join("Local").join("models")),
             roaming
         );
         assert!(roaming.exists());

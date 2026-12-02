@@ -93,6 +93,7 @@ and HUD's trees have no test.
 
 ## Not verified
 
+- **The 2026-12 upstream merge is unverified:** the full test suite is still being fixed, the goldens need regeneration on Linux, and nothing was runtime-tested after the merge; the checks above ran pre-merge at most.
 - No live screen reader session: Narrator, NVDA, VoiceOver, or Orca reading
   the window has not been observed.
 - No live UI Automation read of a running Hex.

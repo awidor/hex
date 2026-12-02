@@ -4,6 +4,12 @@ use rune::Tx;
 
 use super::*;
 
+thread_local! {
+    /// What the editor lent or gave back, for a test standing in for the
+    /// stack's overlay.
+    pub(super) static LENT: std::cell::RefCell<Vec<(u64, Lent)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn shot(size: [u32; 2]) -> Shot {
     let images = rune::ImageCache::new(std::sync::Arc::new(|| {}));
     let image = images.rgba(
@@ -137,37 +143,11 @@ fn thumbnail_goldens() {
                 _ => stack(),
             };
             let (w, h, pixels) = render(&gpu, cards, dark);
-            let name = name_theme;
-            if let Some(renders) = std::env::var_os("HEX_GOLDEN_RENDERS") {
-                let renders = std::path::PathBuf::from(renders);
-                std::fs::create_dir_all(&renders).unwrap();
-                rune::render::write_png(&renders.join(format!("{name}.png")), w, h, &pixels)
-                    .unwrap();
-            }
-            let path = folder.join(format!("{name}.png"));
-            if std::env::var_os("HEX_UPDATE_GOLDENS").is_some() {
-                rune::render::write_png(&path, w, h, &pixels).unwrap();
-                continue;
-            }
-            let actual = std::env::temp_dir().join(format!("rune-settings-{name}-actual.png"));
-            let golden = path.exists().then(|| {
-                let file = std::io::BufReader::new(std::fs::File::open(&path).unwrap());
-                let mut reader = png::Decoder::new(file).read_info().unwrap();
-                let mut golden = vec![0; reader.output_buffer_size().unwrap()];
-                let info = reader.next_frame(&mut golden).unwrap();
-                ((info.width, info.height), golden)
-            });
-            let differing = match &golden {
-                Some((size, golden)) if *size == (w, h) => pixels
-                    .chunks(4)
-                    .zip(golden.chunks(4))
-                    .filter(|(a, b)| a.iter().zip(b.iter()).any(|(x, y)| x.abs_diff(*y) > 12))
-                    .count(),
-                _ => usize::MAX,
-            };
-            if differing > (w * h) as usize / 500 {
-                rune::render::write_png(&actual, w, h, &pixels).unwrap();
-                misses.push(format!("{name}: differs; actual at {}", actual.display()));
+            let path = folder.join(format!("{name_theme}.png"));
+            if let Err(miss) =
+                crate::rune_ui::offscreen::compare_golden(&name_theme, &path, w, h, &pixels)
+            {
+                misses.push(miss);
             }
         }
     }
@@ -197,7 +177,11 @@ fn thumbnail_frames() {
         150,
         |index, rt| match index {
             12 => rt.update(|s: &mut Cards, tx| {
-                s.push(desktop([1440, 900], 0), Some([120.0, 90.0, 260.0, 170.0]));
+                s.push(
+                    desktop([1440, 900], 0),
+                    Some([120.0, 90.0, 260.0, 170.0]),
+                    None,
+                );
                 tx.animated();
             }),
             110 => rt.update(|s: &mut Cards, tx| {
@@ -214,15 +198,23 @@ fn thumbnail_frames() {
         240,
         |index, rt| match index {
             10 => rt.update(|s: &mut Cards, tx| {
-                s.push(desktop([1200, 900], 1), Some([40.0, 60.0, 200.0, 150.0]));
+                s.push(
+                    desktop([1200, 900], 1),
+                    Some([40.0, 60.0, 200.0, 150.0]),
+                    None,
+                );
                 tx.animated();
             }),
             60 => rt.update(|s: &mut Cards, tx| {
-                s.push(recording(desktop([1440, 900], 2)), None);
+                s.push(recording(desktop([1440, 900], 2)), None, None);
                 tx.animated();
             }),
             110 => rt.update(|s: &mut Cards, tx| {
-                s.push(desktop([1440, 900], 0), Some([60.0, 200.0, 300.0, 190.0]));
+                s.push(
+                    desktop([1440, 900], 0),
+                    Some([60.0, 200.0, 300.0, 190.0]),
+                    None,
+                );
                 tx.animated();
             }),
             190 => rt.update(|s: &mut Cards, tx| {
@@ -287,8 +279,8 @@ fn the_card_keeps_the_shots_shape() {
 fn a_card_stays_until_its_closed() {
     let mut cards = Cards::one(shot([800, 600]), false);
     let mut tx = Tx::default();
-    poll(&mut cards, 0.0, &mut tx);
-    poll(&mut cards, 3_600.0, &mut tx);
+    step(&mut cards, 0.0, &mut tx, false);
+    step(&mut cards, 3_600.0, &mut tx, false);
     assert_eq!(cards.cards.len(), 1);
     let id = cards.cards[0].id;
     cards.close(id, &mut tx);
@@ -296,10 +288,38 @@ fn a_card_stays_until_its_closed() {
 }
 
 #[test]
+fn auto_close_closes_only_a_card_left_alone() {
+    // The newest, in the corner, has the pointer on it; the older one above
+    // it is left alone.
+    let mut cards = Cards::still(
+        vec![shot([800, 600]), shot([800, 600])],
+        (800.0, 600.0),
+        Some(1),
+    );
+    let newest = cards.cards[1].id;
+    let mut tx = Tx::default();
+    step(&mut cards, 0.0, &mut tx, true);
+    step(&mut cards, AUTO_CLOSE_S - 0.1, &mut tx, true);
+    assert_eq!(cards.cards.len(), 2);
+    step(&mut cards, AUTO_CLOSE_S, &mut tx, true);
+    assert_eq!(cards.cards.len(), 1);
+    assert_eq!(cards.cards[0].id, newest);
+    // Its countdown starts once the pointer leaves it.
+    cards.hover(None);
+    step(&mut cards, 10.0, &mut tx, true);
+    step(&mut cards, 10.0 + AUTO_CLOSE_S - 0.1, &mut tx, true);
+    assert_eq!(cards.cards.len(), 1);
+    step(&mut cards, 10.0 + AUTO_CLOSE_S, &mut tx, true);
+    assert!(cards.cards.is_empty());
+    // Both close as ✕ closes them, for Restore Last Capture.
+    assert_eq!(cards.closed.len(), 2);
+}
+
+#[test]
 fn the_newest_rests_in_the_corner_and_the_older_ones_above_it() {
     let mut cards = Cards::still(Vec::new(), (800.0, 600.0), None);
-    let old = cards.push(shot([1440, 900]), None);
-    let new = cards.push(shot([1440, 900]), None);
+    let old = cards.push(shot([1440, 900]), None, None);
+    let new = cards.push(shot([1440, 900]), None, None);
     let slots = cards.slots();
     let [x, y, w, h] = slots[1].1;
     assert_eq!(slots[1].0, new);
@@ -330,7 +350,7 @@ fn cards_of_any_shape_share_the_corners_right_edge() {
 fn the_oldest_cards_close_once_the_stack_reaches_the_top() {
     let mut cards = Cards::still(Vec::new(), (800.0, 400.0), None);
     let ids: Vec<u64> = (0..4)
-        .map(|_| cards.push(shot([1440, 900]), None))
+        .map(|_| cards.push(shot([1440, 900]), None, None))
         .collect();
     let kept: Vec<u64> = cards.cards.iter().map(|card| card.id).collect();
     assert_eq!(kept, ids[2..]);
@@ -385,4 +405,46 @@ fn restore_brings_back_the_card_closed_last_but_never_a_trashed_one() {
     cards.close(id, &mut tx);
     std::fs::remove_file(&file).unwrap();
     assert!(!cards.restore());
+}
+
+#[test]
+fn snappier_thumbnail_and_flight_timings_stay_critically_damped() {
+    const {
+        assert!(flight::FLY.duration <= 0.35 && flight::FLY.bounce == 0.0);
+        assert!(flight::LIFT.duration < flight::FLY.duration && flight::LIFT.bounce == 0.0);
+        assert!(FADE.duration <= 0.16 && LEAVE.duration <= 0.18 && LEAVE_S <= 0.30);
+    }
+    assert_eq!(
+        REDUCED,
+        crate::rune_ui::capture_capsule::tuning::spring(crate::rune_hud::spring::REDUCED_FADE)
+    );
+}
+
+#[test]
+fn card_drag_out_allows_in_app_drops_onto_the_editor() {
+    let cards = Cards::one(shot([800, 600]), false);
+    let mut rt = crate::rune_ui::offscreen::runtime(
+        cards,
+        card::view,
+        PREVIEW,
+        rune::Env {
+            system_dark: true,
+            scale: 2.0,
+        },
+        rune::text::TextSystem::new(rune_theme_opencode::FONTS, rune_theme_opencode::FAMILIES),
+    );
+    rt.settle_all();
+    rt.frame(0.0);
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("card-"))),
+        "a rendered card"
+    );
+
+    #[cfg(target_os = "macos")]
+    {
+        let cmd = files::open_in_preview_command(std::path::Path::new("/tmp/shot.png"));
+        assert_eq!(cmd.get_program(), "/usr/bin/open");
+    }
 }

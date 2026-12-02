@@ -16,10 +16,7 @@ every timing, input, or recovery guarantee; see the
 [platform map](README.md#other-platforms-and-consumers). This is a map, not a
 verified end-to-end driver. Linked checks are locators. In this fork Linux is
 compiled and unit-tested, Windows is type-checked by cross compilation only
-and never run, macOS code is not compiled, and no dictation has been sent to
-ElevenLabs ([transcription.md](transcription.md#not-verified)). Dated
-observations below come from upstream Hex builds and were not repeated in
-this fork.
+and never run, and macOS code is not compiled. The Scribe batch and realtime request paths were verified against the real ElevenLabs service once before the merge (2026-11-11), but no end-to-end dictation — key press to pasted text — has run in this fork ([transcription.md](transcription.md#not-verified)). **The 2026-12 upstream merge is unverified: the full test suite is still being fixed, goldens need regeneration on Linux, and nothing was runtime-tested after the merge.** Dated observations below come from upstream Hex builds and were not repeated in this fork.
 
 ## How To Get To It
 
@@ -287,7 +284,7 @@ Secure input turns on  // dictate.secure-input
 │   in front when it turned on (kCGSSessionSecureInputPID, as `ioreg -l` shows
 │   it), which is not necessarily the one holding secure input
 ├── Registered as Carbon hotkeys: Annotate, Annotate replay, Paste last,
-│   Paste meeting, and with Labs › Screenshots its two shortcuts
+│   and with Labs › Screenshots its two shortcuts
 │   ├── A press -> the same key down the tap would have sent (log: "shortcut
 │   │   arrived through secure input"); a release -> its key up
 │   ├── Annotate's "starts once a modifier comes up" still works: the tap
@@ -398,7 +395,7 @@ Output > Typed text                        // labs.md
         stays on the clipboard
 ```
 
-Checks: `typed_text_is_its_own_bit_and_off_by_default` ([labs.rs](../../src/labs.rs)),
+Checks: `every_feature_is_off_by_default_and_round_trips` ([labs.rs](../../src/labs.rs); the per-feature registration tests were consolidated into it in the merge),
 `the_typed_text_shortcut_needs_its_lab_and_its_own_keys`
 ([app_settings.rs](../../src/app_settings.rs)),
 `typed_text_is_registered_only_while_its_lab_is_on` and
@@ -483,7 +480,7 @@ Labs > Second dictation shortcut > recorder    // dictate.second-dictation
 │   └── Own flavour -> processed and pasted exactly like dictation
 │       (modes, History kind Dictation, last dictation updated)
 ├── Clear (trash) -> unbound again; the lab off -> inactive and unregistered
-└── Paste Last and meeting paste -> only from the main shortcut
+└── Paste Last -> unaffected; it pastes the last completed dictation as before
 ```
 
 Checks: `second_dictation_shortcut_owns_the_capture_it_starts` (Linux reducer),
@@ -526,6 +523,57 @@ Paste job -> Carries it through transcription and processing    // dictate.retur
 ```
 
 Details and checks in [labs.md](labs.md).
+
+### New with the 2026-12 upstream merge
+
+These arrived with the upstream merge. Each is implemented in the tree with
+unit tests, but none was runtime-tested after the merge and the post-merge
+suite is still being fixed. Every one is a Labs feature, off by default;
+[labs.md](labs.md) carries the card text and per-OS scope.
+
+```ts
+Dictation-shaped additions                        // Labs, off by default
+├── Faster live text (every OS) -> live words shown sooner and the pasted
+│   text taken from a shorter lookahead, at a little more GPU work
+├── Keep mic open after dictating (every OS) -> with Turn off the mic when
+│   not dictating on, the microphone stays open for a while after each
+│   dictation (labs.keep_microphone_open_seconds) so the next starts at once
+├── Stop phrase (every OS) -> saying the phrase at the end of a hands-free
+│   dictation finishes it; the phrase never reaches the pasted text
+├── Confirm long cancels (every OS) -> once a dictation has recorded 10 s,
+│   the first cancel-shortcut press asks beside the HUD; only a second press
+│   within 3 s discards
+├── Hold through other keys (macOS, Windows) -> a modifier-only shortcut no
+│   longer ends when another key or click joins after the first second;
+│   before it a chord still ends the dictation
+├── Middle mouse dictation (macOS) -> a half-second middle-button hold starts
+│   a hands-free dictation and a long press finishes it; clicks still reach
+│   the app, Escape cancels
+└── Voice isolation (macOS) -> dictation's microphone opens through Apple's
+    voice processing, so Control Center's Mic Mode can offer Voice Isolation
+    (falls back to normal capture; may lower other audio)
+
+Output wording steps, dictation only              // Labs, processing; labs.md
+├── Spoken formatting (every OS) -> "new line", "new paragraph", and
+│   open/close quote become line breaks and quotation marks
+├── Spoken symbols (every OS) -> "comma", "colon", "hashtag", "underscore"
+│   and similar words become the symbols, joined to their words
+├── Remove filler words (every OS) -> um, uh, and the like drop out of the
+│   transcript without an AI model (unlike Scribe's no_verbatim, a Hex-side step)
+├── Dictation style (every OS) -> Polished, Casual, Notes, or Verbatim,
+│   after corrections and the rewrite and before transformations
+└── Smart spacing (macOS), Signature, Clipboard phrase, YOLO mode, Rewrite
+    reads nearby text, Paste short dictations fast -> labs.md
+
+HUD additions (macOS)                             // indicator labs; labs.md
+├── Notch indicator -> the recording indicator grows out of the notch
+│   instead of sitting below the menu bar
+├── Liquid Glass HUD -> one smoked-glass shell on the HUD and Hex's other
+│   floating panels; a hover control locks and finishes a held dictation
+├── HUD height -> the Bottom position's gap above the Dock is configurable
+└── Indicator follows mouse -> the indicator follows the pointer, live text
+    beside it; Hidden still hides it
+```
 
 ### Skip Long Pauses (Labs, Linux and Windows)
 
@@ -810,7 +858,7 @@ setting rather than the route. Checks:
 `a_sink_the_sound_server_does_not_name_is_unknown`,
 `a_non_string_property_does_not_hide_the_others`, and
 `cpal_headphone_types_are_headphones` in audio/output_route.rs;
-`speakers_only_is_its_own_bit_and_off_by_default` in
+`every_feature_is_off_by_default_and_round_trips` in
 [labs.rs](../../src/labs.rs). Not yet observed on a real Mac or a real Linux
 or Windows desktop with headphones.
 
@@ -1991,9 +2039,7 @@ or an installed-app update, and nothing built from this fork.
   while Keep ready is idle is expected, not proof of recording.
 - **Streaming:** `dictate.streaming` has synthetic evidence only: engine tests
   with fake streams and recorded commands, and session and batch-request tests
-  against a fake server on loopback. No request was ever made to ElevenLabs, so
-  a live session, either path's latency, real microphones, room noise,
-  Bluetooth inputs, and a physical shortcut have not been observed
+  against a fake server on loopback. The realtime session itself was verified against ElevenLabs once before the merge (2026-11-11, including its latency), but never inside a capture: a live session fed by a real dictation, real microphones, room noise, Bluetooth inputs, and a physical shortcut remain unobserved, and nothing was re-verified after the 2026-12 merge
   ([transcription.md](transcription.md#not-verified)).
 - **Paste consumption:** current paste policy waits a fixed interval rather than
   acknowledging target consumption. Internal ordering does not establish

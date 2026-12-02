@@ -25,8 +25,8 @@ const RESOURCE_SCHEME: &str = "hex-meeting://";
 
 const INSTRUCTIONS: &str = "Locally recorded Hex meetings (calls captured on this Mac). \
 Speakers are `You` (this Mac's microphone) and `Them` (everyone else, system audio); individual \
-remote speakers are not separated. Transcripts come from local speech recognition and contain \
-misheard words, so search is stemmed and fuzzy by default. Typical flow: list_meetings or \
+remote speakers are not separated. Transcripts come from speech recognition and contain misheard \
+words, so search is stemmed and fuzzy by default. Typical flow: list_meetings or \
 search_transcripts to find a meeting and timestamp, then get_transcript around it, and \
 get_meeting_notes for a stored title and two-sentence summary, and get_chapters for the topics \
 a meeting moved through with their time spans, when it has any. Details, decisions, and action \

@@ -9,17 +9,15 @@ use std::time::Instant;
 
 use crate::app_settings::AppSettings;
 use crate::desktop::activity::{DesktopActivity, last_completed_at};
-use crate::desktop::events::EventReader;
+use crate::desktop::events::{EventReader, VoiceState};
 use crate::desktop::host::{
-    DesktopListenerSnapshot, DesktopShortcuts, DesktopTranscriptionSnapshot,
+    DesktopListenerSnapshot, DesktopShortcuts, DesktopTranscriptionSnapshot, ListenerStatus,
 };
 use crate::transcription::models::TranscriptionSelection;
 
 use super::{Published, RUNTIME_TICK, Request, Shared, UPDATER, lock, update_status};
 
-/// The listener's status while no ElevenLabs API key is set.
-const API_KEY_REQUIRED: &str = "API key required";
-
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_runtime(
     settings: AppSettings,
     initial_input_source: Option<String>,
@@ -28,6 +26,7 @@ pub(super) fn run_runtime(
     shutdown: &AtomicBool,
     recognition_start: Option<SyncSender<()>>,
     listener_failure: Arc<Mutex<Option<String>>>,
+    hud: crate::dictation::indicator::DictationIndicatorSender,
 ) {
     let mut event_reader = EventReader::open(shared.event_path().to_path_buf());
     let mut activity = DesktopActivity::default();
@@ -46,6 +45,7 @@ pub(super) fn run_runtime(
                 .then(|| crate::transcription::app_model_switching::startup_choice(&settings))
                 .flatten(),
         ),
+        hud: hud.clone(),
         settings,
         transcription_error: None,
         recognition_start,
@@ -55,6 +55,7 @@ pub(super) fn run_runtime(
         last_completed_at,
         started_at: shared.started_at,
     };
+    let mut settings_checked = Instant::now();
     loop {
         let mut next = match requests.recv_timeout(RUNTIME_TICK) {
             Ok(request) => Some(request),
@@ -68,13 +69,27 @@ pub(super) fn run_runtime(
         if shutdown.load(Ordering::Relaxed) {
             break;
         }
+        if settings_checked.elapsed() >= std::time::Duration::from_secs(2) {
+            settings_checked = Instant::now();
+            runtime.reload_settings();
+        }
         runtime.tick();
         runtime.refresh_activity();
         let published = Arc::new(runtime.publish());
         let changed = {
             let mut current = lock(&shared.published);
-            let changed = current.as_deref() != Some(&published);
+            let changed = current.as_deref() != Some(&published)
+                || current.as_ref().is_some_and(|old| {
+                    old.settings.source.revision != published.settings.source.revision
+                });
             if changed {
+                if current.as_ref().is_none_or(|old| {
+                    old.settings.history_retention != published.settings.history_retention
+                }) && let Some(history) = super::runtime().and_then(|runtime| runtime.history())
+                    && let Err(error) = history.set_retention(published.settings.history_retention)
+                {
+                    tracing::warn!(%error, "could not apply history retention");
+                }
                 *current = Some(published);
             }
             changed
@@ -116,6 +131,34 @@ fn save_selection(
     Ok(settings)
 }
 
+/// Saves the swap-in selection and the way back together, so a failure
+/// leaves both exactly as they were.
+#[cfg(not(test))]
+fn save_swap(
+    _current: &AppSettings,
+    plan: &crate::transcription::other_model::Plan,
+) -> Result<AppSettings, String> {
+    let settings = AppSettings::load().map_err(|error| format!("{error:#}"))?;
+    let mut candidate = settings.clone();
+    candidate.model_switch_other = Some(plan.other.clone());
+    candidate.transcription = plan.to.clone();
+    settings
+        .update(&candidate)
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// Unit tests never read or write this computer's settings.
+#[cfg(test)]
+fn save_swap(
+    current: &AppSettings,
+    plan: &crate::transcription::other_model::Plan,
+) -> Result<AppSettings, String> {
+    let mut settings = current.clone();
+    settings.model_switch_other = Some(plan.other.clone());
+    settings.transcription = plan.to.clone();
+    Ok(settings)
+}
+
 pub(super) struct Runtime {
     pub(super) settings: AppSettings,
     /// Why the last chosen selection could not be saved, until one is.
@@ -123,6 +166,8 @@ pub(super) struct Runtime {
     pub(super) keyboard_switcher: crate::transcription::keyboard_model_switching::Switcher,
     /// Labs › Switch model with app: the foreground application's mode choice.
     pub(super) app_switcher: crate::transcription::app_model_switching::Switcher,
+    /// The HUD, for a switch that failed where the person asked for it.
+    pub(super) hud: crate::dictation::indicator::DictationIndicatorSender,
     /// Starts the listener once setup is ready; `None` once started.
     pub(super) recognition_start: Option<SyncSender<()>>,
     /// Why the listener stopped, once it has.
@@ -143,12 +188,13 @@ impl Runtime {
         match request {
             Request::ChooseModel { model, language } => {
                 self.manual_choice();
-                self.apply_transcription(TranscriptionSelection { model, language });
+                let _ = self.apply_transcription(TranscriptionSelection { model, language });
             }
             Request::InputSourceChanged(source) => {
                 self.keyboard_switcher
                     .source_changed(source, Instant::now());
             }
+            Request::SwapModel => self.swap_model(),
             Request::ReloadSettings => self.reload_settings(),
             Request::Desktop(_)
             | Request::CaptureShortcutFor(_)
@@ -158,20 +204,19 @@ impl Runtime {
     }
 
     fn reload_settings(&mut self) {
-        match AppSettings::load() {
-            Ok(settings) => {
+        match self.settings.refreshed() {
+            Ok(Some(settings)) => {
                 self.keyboard_switcher
                     .configure(settings.keyboard_model_switching.clone(), Instant::now());
                 self.app_switcher
                     .configure(settings.labs.app_model_switching);
                 self.settings = settings;
             }
+            Ok(None) => {}
             Err(error) => tracing::warn!(%error, "could not reload settings"),
         }
     }
 
-    /// A choice made by hand cancels a keyboard or app switch still waiting
-    /// for its debounce, so it cannot later undo the choice.
     fn manual_choice(&mut self) {
         self.keyboard_switcher.manual_choice();
         self.app_switcher.manual_choice();
@@ -179,7 +224,7 @@ impl Runtime {
 
     /// Saves `selection`, which the listener uses from its next dictation.
     /// There is nothing to download or load.
-    fn apply_transcription(&mut self, selection: TranscriptionSelection) {
+    fn apply_transcription(&mut self, selection: TranscriptionSelection) -> Result<(), String> {
         let saved = crate::transcription::models::validate(&selection)
             .map_err(|error| format!("{error:#}"))
             .and_then(|_| save_selection(&self.settings, selection));
@@ -187,28 +232,92 @@ impl Runtime {
             Ok(settings) => {
                 self.settings = settings;
                 self.transcription_error = None;
+                Ok(())
             }
             Err(error) => {
                 tracing::warn!(%error, "could not select the transcription language");
-                self.transcription_error = Some(error);
+                self.transcription_error = Some(error.clone());
+                Err(error)
             }
         }
     }
 
-    /// Follows the switchers and starts a listener that waited for setup.
+    /// Labs › Model switch shortcut: swaps the selection with the saved
+    /// other one in one write, so a failure leaves both exactly as they
+    /// were. A press while a capture records is ignored. There is nothing
+    /// to download or load.
+    fn swap_model(&mut self) {
+        use crate::transcription::other_model;
+        if crate::transcription::engine::dictation_busy() {
+            tracing::info!("the model switch request was ignored while dictating");
+            return;
+        }
+        let plan = match other_model::planned(&self.settings) {
+            Ok(Some(plan)) => plan,
+            Ok(None) => return,
+            Err(error) => {
+                self.report_switch_error(&error);
+                return;
+            }
+        };
+        self.manual_choice();
+        match save_swap(&self.settings, &plan) {
+            Ok(settings) => {
+                self.settings = settings;
+                self.transcription_error = None;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not switch the transcription language");
+                self.transcription_error = Some(error.clone());
+                if self.settings.labs.failure_notices {
+                    self.hud.send(
+                        crate::dictation::indicator::DictationIndicatorEvent::Failed {
+                            message: Some(crate::desktop::i18n::tr_fill(
+                                "Couldn't switch the speech model: {}",
+                                &error,
+                            )),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// Shows a failed switch in Settings, and beside the HUD when Labs ›
+    /// Failure notices is on.
+    fn report_switch_error(&mut self, error: &crate::transcription::other_model::SwitchError) {
+        self.transcription_error = Some(error.message());
+        if self.settings.labs.failure_notices
+            && let Some((template, detail)) = error.notice()
+        {
+            self.hud.send(
+                crate::dictation::indicator::DictationIndicatorEvent::Failed {
+                    message: Some(crate::desktop::i18n::tr_fill(template, detail)),
+                },
+            );
+        }
+    }
+
+    /// Commits a prepared model and starts a listener that waited for setup.
     fn tick(&mut self) {
         self.tick_at(Instant::now());
     }
 
     /// Follows the keyboard layout switcher's due choice, if any.
     fn switch_with_keyboard(&mut self, now: Instant) {
-        if let Some(choice) = self.keyboard_switcher.take_due(now) {
+        if let Some(choice) = self.keyboard_switcher.take_due_when_idle(now) {
             let selection = TranscriptionSelection {
                 model: choice.model,
                 language: choice.language,
             };
-            if selection != self.settings.transcription {
-                self.apply_transcription(selection);
+            if selection == self.settings.transcription {
+                // The current selection already is the mapping's.
+                self.keyboard_switcher.commit();
+            } else {
+                match self.apply_transcription(selection) {
+                    Ok(()) => self.keyboard_switcher.commit(),
+                    Err(_) => self.keyboard_switcher.fail(now),
+                }
             }
         }
     }
@@ -216,7 +325,8 @@ impl Runtime {
     /// Feeds one foreground read to the app switcher. Hex's own window and a
     /// moment with no application in front carry no mode, so they leave the
     /// last match and any switch it scheduled alone. A dictation that records
-    /// or transcribes holds a due switch until it finishes.
+    /// or transcribes, or a meeting that records, holds a due switch until it
+    /// finishes.
     pub(super) fn follow_app(
         &mut self,
         observation: crate::transcription::app_model_switching::Observation<'_>,
@@ -227,12 +337,16 @@ impl Runtime {
         }
         self.app_switcher.observe(
             observation,
-            |application| {
-                crate::transcription::app_model_switching::mode_choice(&self.settings, application)
+            |application, bundle_name| {
+                crate::transcription::app_model_switching::mode_choice(
+                    &self.settings,
+                    application,
+                    bundle_name,
+                )
             },
             now,
         );
-        if crate::transcription::engine::dictation_busy() {
+        if crate::transcription::app_model_switching::automatic_switch_held() {
             return;
         }
         let Some(choice) = self
@@ -241,10 +355,13 @@ impl Runtime {
         else {
             return;
         };
-        self.apply_transcription(TranscriptionSelection {
+        match self.apply_transcription(TranscriptionSelection {
             model: choice.model,
             language: choice.language,
-        });
+        }) {
+            Ok(()) => self.app_switcher.commit(),
+            Err(_) => self.app_switcher.fail(now),
+        }
     }
 
     /// Reads the listener's newest events, bounded by `EventReader`'s
@@ -255,26 +372,28 @@ impl Runtime {
     }
 
     pub(super) fn tick_at(&mut self, now: Instant) {
+        if crate::transcription::other_model::take_request() {
+            self.swap_model();
+        }
         self.switch_with_keyboard(now);
         // Read the frontmost application only while the lab is on. Hex's own
         // window names no mode and is ignored.
-        let application = self
+        let (application, bundle_name) = self
             .settings
             .labs
             .app_model_switching
             .then(crate::dictation::context::frontmost_other_application)
-            .flatten();
+            .flatten()
+            .unzip();
         self.follow_app(
             crate::transcription::app_model_switching::Observation::frontmost(
                 application.as_deref(),
+                bundle_name.flatten().as_deref(),
             ),
             now,
         );
-        // Setup is the permissions and an ElevenLabs API key, which every
-        // transcription needs; the listener starts by itself once both are
-        // there.
         if self.recognition_start.is_some()
-            && crate::desktop::onboarding::status(&self.settings.transcription).ready()
+            && crate::desktop::onboarding::launch_ready(&self.settings.transcription)
             && let Some(start) = self.recognition_start.take()
         {
             let _ = start.try_send(());
@@ -289,15 +408,14 @@ impl Runtime {
                 running,
                 warming: false,
                 status: if failure.is_some() {
-                    "Stopped"
+                    ListenerStatus::Stopped
                 } else if running {
-                    "Enabled"
+                    ListenerStatus::Enabled
                 } else if !crate::transcription::models::is_ready() {
-                    API_KEY_REQUIRED
+                    ListenerStatus::ApiKeyRequired
                 } else {
-                    "Waiting for setup"
-                }
-                .into(),
+                    ListenerStatus::WaitingForSetup
+                },
                 warning: failure,
                 notice: None,
                 last_failure: self
@@ -313,6 +431,8 @@ impl Runtime {
             update_status: update_status(),
             update_notes: UPDATER.get().and_then(crate::updater::Updater::notes),
             settings: self.settings.clone(),
+            dictating: crate::labs::dictation_menu()
+                && matches!(self.activity.state, Some(VoiceState::Dictating)),
         }
     }
 }

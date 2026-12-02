@@ -51,6 +51,7 @@ hex
 ├── model
 │   ├── list                       the one model (scribe_v3), its language, and the API key's state
 │   ├── use scribe_v3 [--language L]  set the transcription language (an ISO 639 code, or auto)
+│   ├── switch                     swap the language with the saved other one, as the Labs shortcut does
 │   ├── status                     model, language, API key, and the API address; runs in this process
 │   ├── check                      ask ElevenLabs whether it accepts the key (same as `key check`)
 │   └── transcribe <wav> [--language L]  send a WAV file to ElevenLabs and print the text
@@ -143,24 +144,20 @@ shortcut is on (`disabled`), because its Ctrl+V would become Ctrl+Shift+V. It
 sends Ctrl+A and Ctrl+C, so it is not meant for terminals. While a capture
 records or finishes, it answers done but the listener drops the job.
 
-`transcribe <file>` (Labs › Transcribe files, off by default) prints a saved
-WAV recording's transcript to stdout with the selected dictation model, or
-the one `--model` names; `--language` picks a language the model supports.
-It is refused with `disabled` while the lab is off. The file is read here and
-capped at 64 MiB, and Hex's own WAV decoder checks it first, so a file that
-isn't WAV is refused with `unsupported` (convert it first, for example with
-ffmpeg) before anything else runs. With Hex running, the file goes to its
-local API's `POST /transcriptions` with that model named: a clip up to 30 s
-runs on Hex's dictation engine when it already holds that model, and a longer
-one makes Hex's transcription service load its own copy. With Hex stopped,
-Linux and Windows load the model in this process, as `hex model transcribe`
-does; macOS answers `not-running`. An empty transcript answers `no-speech`
-(exit 4). It never pastes, records History, or runs mode processing. With
+`transcribe <file>` prints a saved recording's transcript to stdout with the
+selected dictation model, or the one `--model` names; `--language` picks a
+language the model supports. The file is read here in pieces of at most 30 s
+(the shared pieces reader detects the container from its contents, so the
+common audio and video formats work), and every piece is sent to ElevenLabs;
+with no API key the command is refused before anything is uploaded. With Hex
+running, each piece goes to its local API's `POST /transcriptions` and queues
+behind any dictation; with Hex stopped, this process transcribes it directly,
+as `hex model transcribe` always does. An unreadable or damaged file is
+refused before anything else runs, an empty transcript answers `no-speech`
+(exit 4), and the joined text past 16 MiB is refused rather than held in
+memory. It never pastes, records History, or runs mode processing. With
 `--json` the reply is the same `transcript` status `dictation stop --print`
-uses. The lab
-is read from `settings.json` (`AppSettings::read`), as `hex labs` reads it,
-whether or not Hex is running; a running Hex saves its Labs toggle there at
-once.
+uses.
 
 `hex models` is an alias for `hex model`. There is one model, `scribe_v3`
 (ElevenLabs Scribe); any other id answers `unknown-model`. `model use` only sets
@@ -168,7 +165,7 @@ the language Scribe is told to expect, and `auto` lets it detect the language.
 Nothing is downloaded or installed, and every transcription sends audio to
 ElevenLabs. `model list`, `status`, `check`, and `transcribe` run in this
 process and need no running Hex; `model use` goes through the running Hex, and
-edits `settings.json` itself when none is running.
+edits `settings.json` itself when none is running. `model switch` needs a running Hex.
 
 `hex key` runs in this process on every OS. The running Hex reads the key for
 each request, so a key saved or cleared here applies to its next dictation

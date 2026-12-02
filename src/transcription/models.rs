@@ -171,6 +171,13 @@ pub fn is_ready() -> bool {
     crate::transcription::scribe::key::is_set()
 }
 
+/// Nothing is downloaded or installed: the one model is a cloud API. This
+/// only reports whether the selection itself is usable; whether a
+/// transcription can actually run is [`is_ready`] (an API key is set).
+pub fn is_installed(model: &ModelDefinition, language: &str) -> bool {
+    model.supports_language(language)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

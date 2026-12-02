@@ -11,7 +11,7 @@ use super::super::controls::{
 };
 use super::super::icons::{CHECKS, ERASER, HASH, KEY, LANGUAGES};
 use super::super::{Menu, Request, Ui};
-use super::{pick_row, pick_select, quiet_select, search};
+use super::{pick_row, pick_select, quiet_select};
 use crate::desktop::i18n::{tr, tr_fill};
 use crate::transcription::models::{self as transcription_models, TranscriptionModelId};
 use crate::transcription::scribe::{FinalText, NumbersFormat, key};
@@ -19,21 +19,20 @@ use crate::transcription::scribe::{FinalText, NumbersFormat, key};
 /// The field a new key is pasted into.
 const KEY_WIDTH: f32 = 180.0;
 
-/// The section's rows, kept while their titles or descriptions match
-/// `query`.
-pub(super) fn rows(ui: &Ui, p: Paint, layer: &mut Vec<El>, query: &str) -> Vec<CardRow> {
+/// The section's rows.
+pub(super) fn rows(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> {
     let settings = &ui.settings.scribe;
-    let mut rows = search::Rows::new(query);
+    let mut rows: Vec<CardRow> = Vec::new();
     let sent = tr("Audio you dictate is sent to ElevenLabs for transcription");
-    rows.extend_described(tr("ElevenLabs API key"), Some(sent), key_rows(ui, p, sent));
-    rows.push(tr("Language"), language_row(ui, p, layer));
+    rows.extend(key_rows(ui, p, sent));
+    rows.push(language_row(ui, p, layer).into());
+    // Chinese script conversion nests under Language.
+    rows.extend(super::chinese::rows(ui, p, layer));
     let (final_text, final_text_color) = match doubled_usage(ui) {
         Some(warning) => (warning, p.warning()),
         None => (final_text_note(settings.final_text).to_string(), p.muted()),
     };
-    rows.push_described(
-        tr("Final text"),
-        Some(&final_text),
+    rows.push(
         icon_described_row(
             p,
             "final-text",
@@ -58,12 +57,11 @@ pub(super) fn rows(ui: &Ui, p: Paint, layer: &mut Vec<El>, query: &str) -> Vec<C
                 },
                 layer,
             ),
-        ),
+        )
+        .into(),
     );
     let fillers = tr("Also drops false starts and sounds that aren't speech");
-    rows.push_described(
-        tr("Leave out filler words"),
-        Some(fillers),
+    rows.push(
         icon_toggle_row(
             p,
             "no-verbatim",
@@ -75,31 +73,29 @@ pub(super) fn rows(ui: &Ui, p: Paint, layer: &mut Vec<El>, query: &str) -> Vec<C
                 let on = !ui.settings.scribe.no_verbatim;
                 ui.update(|settings| settings.scribe.no_verbatim = on);
             },
-        ),
+        )
+        .into(),
     );
-    rows.push(
+    rows.push(pick_row(
+        ui,
+        p,
+        "numbers-format",
+        &HASH,
         tr("Numbers"),
-        pick_row(
-            ui,
-            p,
-            "numbers-format",
-            &HASH,
-            tr("Numbers"),
-            vec![tr("Auto"), tr("Digits"), tr("Words")],
-            NumbersFormat::ALL
-                .iter()
-                .position(|format| *format == settings.numbers_format)
-                .unwrap_or(0),
-            |ui, index| {
-                let format = NumbersFormat::ALL[index];
-                if ui.settings.scribe.numbers_format != format {
-                    ui.update(|settings| settings.scribe.numbers_format = format);
-                }
-            },
-            layer,
-        ),
-    );
-    rows.into_rows()
+        vec![tr("Auto"), tr("Digits"), tr("Words")],
+        NumbersFormat::ALL
+            .iter()
+            .position(|format| *format == settings.numbers_format)
+            .unwrap_or(0),
+        |ui, index| {
+            let format = NumbersFormat::ALL[index];
+            if ui.settings.scribe.numbers_format != format {
+                ui.update(|settings| settings.scribe.numbers_format = format);
+            }
+        },
+        layer,
+    ));
+    rows
 }
 
 /// The warning that replaces Final text's note while a lab that shows live
@@ -215,11 +211,13 @@ fn key_rows(ui: &Ui, p: Paint, sent: &str) -> Vec<CardRow> {
 }
 
 /// The language dictation is transcribed in: Auto, then the languages
-/// Settings names. A code saved from the command line that Settings doesn't
-/// name shows as the choice it is.
+/// Settings names, by name. A code saved from the command line that
+/// Settings doesn't name shows as the choice it is.
 fn language_row(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
     let saved = ui.settings.transcription.language.as_str();
-    let codes = transcription_models::definition(TranscriptionModelId::ScribeV3).language_choices();
+    let codes = crate::transcription::languages::menu_order(
+        &transcription_models::definition(TranscriptionModelId::ScribeV3).language_choices(),
+    );
     let mut labels: Vec<String> = codes
         .iter()
         .map(|code| transcription_models::language_name(code).to_owned())

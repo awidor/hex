@@ -118,6 +118,7 @@ impl<S: StreamFeed + ?Sized> StreamFeed for PauseCap<'_, S> {
 
 /// Collects what a [`PauseCap`] lets through, for a whole clip.
 #[derive(Default)]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 struct Kept(Vec<f32>);
 
 impl StreamFeed for Kept {
@@ -139,6 +140,7 @@ impl StreamFeed for Kept {
 /// dictation stream hears it, and the samples dropped. `None` keeps the
 /// clip whole: nothing was long enough to cut, or no frame rose above the
 /// noise floor yet audio would have been cut (#841).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(super) fn skip_long_pauses(clip: &[f32]) -> Option<(Vec<f32>, usize)> {
     let mut kept = Kept::default();
     let mut capped = PauseCap::new(&mut kept);
@@ -151,6 +153,7 @@ pub(super) fn skip_long_pauses(clip: &[f32]) -> Option<(Vec<f32>, usize)> {
 /// The clip a whole-clip dictation run transcribes: with Labs › Skip long
 /// pauses (`skip_pauses`), its long pauses cut; otherwise exactly `clip`.
 /// Job deadlines, History, and the silence gate keep the full clip.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(super) fn whole_clip(clip: Vec<f32>, skip_pauses: bool) -> Vec<f32> {
     if !skip_pauses {
         return clip;

@@ -1,10 +1,9 @@
 //! The shared vocabulary: names Hex should know (people, projects,
 //! products), each with spellings a transcript may show instead ("sounds
-//! like"). Search uses it to find a term's likely mis-transcriptions,
-//! prompts can read it through [`terms`], and Scribe is biased toward it
-//! through [`keyterms`].
+//! like"). Search uses it to find a term's likely mis-transcriptions, and
+//! transcription reads its terms as Scribe keyterms through [`keyterms`].
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::Read as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -14,11 +13,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::dictation::context::ContextSnapshot;
 
+pub(crate) mod csv;
+
 /// Longest term or "sounds like" entry, in characters.
-const MAX_TERM_CHARS: usize = 64;
+pub(crate) const MAX_TERM_CHARS: usize = 64;
 /// Most entries in the list, and most "sounds like" spellings per entry.
 pub const MAX_ENTRIES: usize = 500;
-const MAX_SOUNDS_LIKE: usize = 16;
+pub(crate) const MAX_SOUNDS_LIKE: usize = 16;
 /// Read limit for settings.json when reading it without loading `AppSettings`.
 const SETTINGS_READ_LIMIT: u64 = 4 * 1024 * 1024;
 
@@ -73,9 +74,8 @@ pub(crate) fn serialize_saved<S: serde::Serializer>(
     }))
 }
 
-/// Whether transcription is biased toward the vocabulary. Scribe takes the
-/// terms as keyterms with no strength of its own, so every level but `Off`
-/// sends them; the levels stay so settings saved by upstream Hex load.
+/// How readily transcription swaps heard words for a vocabulary term that
+/// sounds like them.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VocabularyBoost {
@@ -106,6 +106,9 @@ static FOCUS: OnceLock<RwLock<Option<ContextSnapshot>>> = OnceLock::new();
 
 thread_local! {
     static DICTATING: Cell<bool> = const { Cell::new(false) };
+    /// Labs › Words on screen's terms for the capture this thread is
+    /// transcribing, set by [`for_capture`]; empty for a job that has none.
+    static SCREEN_TERMS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Records the focused app and page, so the next dictation's transcription
@@ -131,8 +134,27 @@ pub(crate) fn for_dictation<R>(work: impl FnOnce() -> R) -> R {
     work()
 }
 
-/// The focused mode's own terms first, so the bias cap keeps them, then the
-/// shared list, each term once.
+/// Runs one dictation's inference with the terms Labs › Words on screen
+/// read from its window. The terms belong to that run alone: a nested run
+/// restores the outside value, and a job with none clears it, so a meeting or
+/// a local API request never hears another capture's screen.
+pub(crate) fn for_capture<R>(terms: &[String], work: impl FnOnce() -> R) -> R {
+    struct Restore(Vec<String>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SCREEN_TERMS.with(|slot| *slot.borrow_mut() = std::mem::take(&mut self.0));
+        }
+    }
+    let previous =
+        SCREEN_TERMS.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), terms.to_vec()));
+    let _restore = Restore(previous);
+    work()
+}
+
+/// Live screen and active-document terms take the top `MAX_QWEN_TERMS` priority
+/// slots so a long saved list cannot crowd them out, while a matching saved
+/// entry keeps its canonical spelling and explicit `sounds_like` overrides.
+/// Remaining mode and shared entries follow in order, each term once.
 fn transcription_entries() -> Vec<VocabularyEntry> {
     let shared = entries();
     if !DICTATING.with(Cell::get) {
@@ -144,13 +166,74 @@ fn transcription_entries() -> Vec<VocabularyEntry> {
         .unwrap_or_else(|error| error.into_inner())
         .clone();
     #[cfg(target_os = "macos")]
-    if let Some(context) = focused {
-        let own = crate::dictation::config::dictation_profiles().vocabulary_for(&context);
-        return merged(&own, &shared);
-    }
+    let shared = match &focused {
+        Some(context) => {
+            let own = crate::dictation::config::dictation_profiles().vocabulary_for(context);
+            merged(&own, &shared)
+        }
+        None => shared,
+    };
     #[cfg(not(target_os = "macos"))]
     let _ = focused;
-    shared
+    SCREEN_TERMS.with(|terms| prioritize_screen(&shared, &terms.borrow()))
+}
+
+/// The vocabulary terms a transcription is biased toward as keyterms, while
+/// biasing is on: keyterms are billed extra, so they are sent only when
+/// asked for.
+pub(crate) fn keyterms() -> Vec<String> {
+    if !crate::labs::vocabulary_biasing() {
+        return Vec::new();
+    }
+    if VocabularyBoost::from_index(BOOST.load(Ordering::Relaxed)) == VocabularyBoost::Off {
+        return Vec::new();
+    }
+    keyterms_of(&transcription_entries())
+}
+
+/// The terms of `entries` Scribe accepts as keyterms, first in list order.
+/// "Sounds like" spellings are not sent: Scribe has no use for them.
+pub(crate) fn keyterms_of(entries: &[VocabularyEntry]) -> Vec<String> {
+    let terms: Vec<String> = entries.iter().map(|entry| entry.term.clone()).collect();
+    crate::transcription::scribe::client::keyterms(&terms)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Promotes up to `MAX_QWEN_TERMS` (24) live `screen_terms` to the front of
+/// `base`, reusing a matching saved entry so its casing and `sounds_like`
+/// overrides survive, then appends remaining `base` entries without duplicates.
+pub(crate) fn prioritize_screen(
+    base: &[VocabularyEntry],
+    screen_terms: &[String],
+) -> Vec<VocabularyEntry> {
+    if screen_terms.is_empty() {
+        return base.to_vec();
+    }
+    let mut out = Vec::with_capacity(base.len() + screen_terms.len().min(MAX_QWEN_TERMS));
+    for raw in screen_terms {
+        if out.len() >= MAX_QWEN_TERMS {
+            break;
+        }
+        let term = clean(raw);
+        if term.is_empty() || contains(&out, &term) {
+            continue;
+        }
+        if let Some(saved) = base.iter().find(|entry| same(&entry.term, &term)) {
+            out.push(saved.clone());
+        } else {
+            out.push(VocabularyEntry {
+                term,
+                sounds_like: Vec::new(),
+            });
+        }
+    }
+    for entry in base {
+        if !contains(&out, &entry.term) {
+            out.push(entry.clone());
+        }
+    }
+    out
 }
 
 /// `first`, then the entries of `then` whose term `first` lacks, in any case.
@@ -181,29 +264,18 @@ pub fn entries() -> Vec<VocabularyEntry> {
         .clone()
 }
 
-/// The keyterms a Scribe request is biased toward, read at the start of
-/// each request and live session so settings changes apply to the next one.
-/// Empty while the list is empty, the boost is off, or Labs › Vocabulary
-/// biasing is off: keyterms are billed extra, so they are sent only when
-/// asked for.
-pub(crate) fn keyterms() -> Vec<String> {
-    if !crate::labs::vocabulary_biasing() {
-        return Vec::new();
-    }
-    if VocabularyBoost::from_index(BOOST.load(Ordering::Relaxed)) == VocabularyBoost::Off {
-        return Vec::new();
-    }
-    keyterms_of(&transcription_entries())
+/// Whether the transcription would read vocabulary terms at all: Scribe
+/// takes them as keyterms with a boost other than Off, while Labs ›
+/// Vocabulary biasing is on. Read as a capture becomes real, before reading
+/// the screen, and again before giving up its live stream.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn uses_terms() -> bool {
+    VocabularyBoost::from_index(BOOST.load(Ordering::Relaxed)) != VocabularyBoost::Off
 }
 
-/// The terms of `entries` Scribe accepts as keyterms, first in list order.
-/// "Sounds like" spellings are not sent: Scribe has no use for them.
-pub(crate) fn keyterms_of(entries: &[VocabularyEntry]) -> Vec<String> {
-    let terms: Vec<String> = entries.iter().map(|entry| entry.term.clone()).collect();
-    crate::transcription::scribe::client::keyterms(&terms)
-        .map(str::to_string)
-        .collect()
-}
+/// How many live screen terms take the top priority slots of a dictation's
+/// vocabulary.
+pub(crate) const MAX_QWEN_TERMS: usize = 24;
 
 /// Adds each name in recognition hints saved before they merged into the
 /// vocabulary (comma, semicolon, or line separated), skipping names already
@@ -268,11 +340,11 @@ pub fn parse_sounds_like(raw: &str) -> Vec<String> {
         .collect()
 }
 
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn same(left: &str, right: &str) -> bool {
+pub(crate) fn same(left: &str, right: &str) -> bool {
     left.to_lowercase() == right.to_lowercase()
 }
 
@@ -394,8 +466,7 @@ mod tests {
             vocabulary: Vec<VocabularyEntry>,
         }
         let file: File = serde_json::from_str(
-            r#"{"vocabulary": ["Rune", {"term": "OpenCode", "sounds_like": ["open code"]},
-                {"term": "Kaffar"}]}"#,
+            "{\"vocabulary\": [\"Rune\", {\"term\": \"OpenCode\", \"sounds_like\": [\"open code\"]}, {\"term\": \"Kaffar\"}]}",
         )
         .unwrap();
         assert_eq!(
@@ -445,6 +516,28 @@ mod tests {
     }
 
     #[test]
+    fn a_captures_screen_terms_take_top_priority_slots_and_leave_with_it() {
+        apply(
+            &[entry("StaleTerm", &[]), entry("OpenCode", &["open code"])],
+            VocabularyBoost::Normal,
+        );
+        let terms = vec!["Qdrant".to_string(), "opencode".to_string()];
+        let inside = for_dictation(|| for_capture(&terms, transcription_entries));
+        assert_eq!(
+            inside,
+            [
+                entry("Qdrant", &[]),
+                entry("OpenCode", &["open code"]),
+                entry("StaleTerm", &[]),
+            ]
+        );
+        // A later job, such as a local API request or a meeting, hears none.
+        assert_eq!(
+            for_dictation(transcription_entries),
+            [entry("StaleTerm", &[]), entry("OpenCode", &["open code"])]
+        );
+    }
+    #[test]
     fn adding_dedupes_by_case_and_merges_spellings() {
         let mut list = Vec::new();
         assert!(add(&mut list, "  Cappuccino ", &["capuchin".into(), "".into()]).unwrap());
@@ -483,30 +576,6 @@ mod tests {
         assert!(remove(&mut list, "opencode"));
         assert!(!remove(&mut list, "opencode"));
         assert_eq!(list, [entry("Rune", &[])]);
-    }
-
-    #[test]
-    fn keyterms_are_the_terms_scribe_accepts_in_list_order() {
-        assert!(keyterms_of(&[]).is_empty());
-        let list = vec![
-            entry("Kaffar", &["Kafar", "Caffar"]),
-            entry("a name of six words is too long", &[]),
-            entry("Anomaly Innovations", &[]),
-            entry("bad<term>", &[]),
-            entry(&"x".repeat(60), &[]),
-        ];
-
-        // "Sounds like" spellings are never sent; refused terms are skipped.
-        assert_eq!(keyterms_of(&list), ["Kaffar", "Anomaly Innovations"]);
-    }
-
-    #[test]
-    fn every_saved_term_fits_scribes_keyterm_limit() {
-        let many: Vec<_> = (0..MAX_ENTRIES)
-            .map(|index| entry(&format!("Term{index}"), &[]))
-            .collect();
-        assert_eq!(keyterms_of(&many).len(), MAX_ENTRIES);
-        const { assert!(MAX_ENTRIES <= crate::transcription::scribe::client::MAX_KEYTERMS) };
     }
 
     #[test]

@@ -21,12 +21,13 @@ pub(crate) enum Request {
         target: ShortcutTarget,
         shortcut: DesktopShortcut,
     },
-    /// The language to transcribe in (the model is always Scribe), from the
-    /// window or `hex model use`.
     ChooseModel {
         model: TranscriptionModelId,
         language: String,
     },
+    /// Labs › Model switch shortcut, or `hex model switch`: swaps the
+    /// transcription selection with the saved other one.
+    SwapModel,
     /// Snapshot from the main-thread TIS observer, not a shortcut event.
     InputSourceChanged(Option<String>),
     /// The window saved `settings.json`; adopt it.
@@ -41,12 +42,15 @@ pub(crate) enum ShortcutTarget {
     PasteLast,
     #[cfg(hex_capture)]
     Capture,
-    /// Labs › Annotate 15 s replay shortcut.
+    /// Labs › Annotate last 15 seconds shortcut.
     #[cfg(hex_capture)]
     CaptureReplay,
     RawDictation,
     /// Labs › Second dictation shortcut.
     SecondDictation,
+    /// Labs › Model switch shortcut: swaps the dictation model with the
+    /// saved other one.
+    ModelSwitch,
     /// Labs › More dictation shortcuts (macOS): row `index`.
     ExtraDictation(usize),
     /// Toggle mode's cancel shortcut.

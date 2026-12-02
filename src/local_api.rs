@@ -11,8 +11,10 @@ use std::time::{Duration, Instant};
 use color_eyre::eyre::{Result, WrapErr, bail};
 use serde::Serialize;
 
+use crate::app_settings::AppSettings;
 use crate::desktop::events::{EventLog, VoiceEvent, now_ms};
 
+mod developer;
 mod dictation;
 mod discovery;
 mod http;
@@ -23,12 +25,16 @@ mod streams;
 pub(crate) mod timestamps;
 mod transcriptions;
 
+#[cfg(target_os = "macos")]
+pub use developer::accessibility_probe;
 #[cfg(debug_assertions)]
 #[cfg_attr(not(target_os = "macos"), allow(unused_imports))]
 pub use discovery::call_developer;
 use discovery::*;
+pub(crate) use discovery::{Discovered, Endpoint, discover, error_code, error_message};
+#[cfg(not(target_os = "macos"))]
+pub use discovery::{ExitWatch, watch_running};
 pub use discovery::{call_control, running_pid};
-pub(crate) use discovery::{error_code, error_message, post_wav};
 use http::*;
 pub use key::KeyGate;
 pub use processing::Processing;
@@ -88,6 +94,25 @@ struct AuthObservationLimiter {
     last: Mutex<Option<Instant>>,
 }
 
+impl AuthObservationLimiter {
+    fn observe(&self, events: &EventLog, method: &str, path: &str) {
+        let now = Instant::now();
+        let mut last = self.last.lock().unwrap_or_else(|error| error.into_inner());
+        if last.is_some_and(|last| now.duration_since(last) < AUTH_OBSERVATION_INTERVAL) {
+            return;
+        }
+        *last = Some(now);
+        drop(last);
+        if let Err(error) = events.emit(&VoiceEvent::ApiAuthFailed {
+            timestamp_ms: now_ms(),
+            method: method.into(),
+            path: path.into(),
+        }) {
+            tracing::error!(%error, "could not record local API authentication failure");
+        }
+    }
+}
+
 struct HttpContext {
     token: Arc<str>,
     health: HealthProvider,
@@ -100,6 +125,9 @@ struct HttpContext {
     dictations: dictation::Dictations,
     streams: Arc<crate::transcription::stream::Streams>,
     stream_engine: crate::transcription::stream::EngineSource,
+    /// Whether this process can run `/streams`: only the running app holds a
+    /// dictation engine to stream on.
+    serves_streams: bool,
     meeting_events: meeting_events::Source,
     processing: processing::Processing,
     timestamps: timestamps::Timestamps,
@@ -156,6 +184,9 @@ pub struct LocalApiOptions {
     /// Whether an ElevenLabs API key is set; this process's own key unless
     /// a test says otherwise.
     pub(crate) key: KeyGate,
+    /// A `hex service` process, which has no dictation engine: `/streams`
+    /// answers `503 engine-unavailable` and capabilities say so.
+    pub(crate) without_streams: bool,
 }
 
 impl LocalApi {
@@ -206,7 +237,10 @@ impl LocalApi {
             None,
             Arc::new(current_health),
             events,
-            LocalApiOptions::default(),
+            LocalApiOptions {
+                without_streams: true,
+                ..Default::default()
+            },
             None,
         )
     }
@@ -238,7 +272,7 @@ impl LocalApi {
         meeting_events: meeting_events::Source,
     ) -> Result<Self> {
         if let Some(path) = &discovery_path {
-            prepare_discovery_path(path)?;
+            prepare_discovery_path(path, instance.is_some())?;
         }
         let (transcription_service, transcription) =
             crate::transcription::service::TranscriptionService::start()?;
@@ -270,6 +304,13 @@ impl LocalApi {
         let stop_observed = Arc::new(AtomicBool::new(false));
         let worker_stop_observed = stop_observed.clone();
         let unexpected_shutdown = worker_shutdown.clone();
+        // A `hex service` has no dictation engine to stream on.
+        let stream_engine: crate::transcription::stream::EngineSource = match options.stream_engine
+        {
+            _ if options.without_streams => Arc::new(|| Err("engine-unavailable")),
+            Some(source) => source,
+            None => Arc::new(crate::transcription::stream::shared_engine),
+        };
         let http_context = HttpContext {
             token: token.into(),
             health,
@@ -281,9 +322,8 @@ impl LocalApi {
             control: options.control,
             dictations: dictation::Dictations::new(options.dictation_control),
             streams: Arc::default(),
-            stream_engine: options
-                .stream_engine
-                .unwrap_or_else(|| Arc::new(crate::transcription::stream::shared_engine)),
+            stream_engine,
+            serves_streams: !options.without_streams,
             meeting_events,
             processing: options.processing,
             timestamps: options.timestamps,
@@ -380,6 +420,10 @@ pub fn run_service(
     };
     let events = EventLog::create(&service_event_path)?;
     let local_api = if embedded {
+        // This service runs no launch that publishes settings, so read them
+        // here: transcription biases on the saved vocabulary rather than an
+        // empty one.
+        AppSettings::apply_for_embedded_service();
         let api = LocalApi::start_embedded(events)?;
         thread::Builder::new()
             .name("embedded-host-lease".into())
@@ -413,7 +457,13 @@ pub fn run_service(
         drop(stdout);
         api
     } else {
-        LocalApi::start(events, LocalApiOptions::default())?
+        LocalApi::start(
+            events,
+            LocalApiOptions {
+                without_streams: true,
+                ..Default::default()
+            },
+        )?
     };
     while !shutdown.load(Ordering::Relaxed) {
         thread::sleep(Duration::from_millis(100));
@@ -608,17 +658,8 @@ fn http_worker(pending: Arc<Mutex<Receiver<TcpStream>>>, context: Arc<HttpContex
                     tracing::debug!(%error, "transcription client disconnected");
                 }
             }
-            RequestAction::DeveloperControl {
-                content_length,
-                body_prefix,
-            } => {
-                let response = developer_control(
-                    &mut stream,
-                    content_length,
-                    body_prefix,
-                    context.developer_control.as_ref(),
-                    &context.shutdown,
-                );
+            RequestAction::Developer(action) => {
+                let response = developer::handle(&mut stream, action, &context);
                 if let Err(error) = write_response(&mut stream, response) {
                     tracing::debug!(%error, "developer control client disconnected");
                 }
@@ -662,6 +703,108 @@ fn http_worker(pending: Arc<Mutex<Receiver<TcpStream>>>, context: Arc<HttpContex
     }
 }
 
+fn json_post_action(
+    request: HttpRequest,
+    available: bool,
+    unavailable_code: &'static str,
+    max_bytes: usize,
+    too_large_code: &'static str,
+    build: impl FnOnce(usize, Vec<u8>) -> RequestAction,
+) -> RequestAction {
+    if !available {
+        return RequestAction::Respond(HttpResponse::code(404, unavailable_code));
+    }
+    if !request.has_content_type("application/json") {
+        return RequestAction::Respond(HttpResponse::code(415, "unsupported-content-type"));
+    }
+    let Some(content_length) = request.content_length else {
+        return RequestAction::Respond(HttpResponse::code(411, "length-required"));
+    };
+    if content_length > max_bytes {
+        return RequestAction::Respond(HttpResponse::code(413, too_large_code));
+    }
+    build(content_length, request.body_prefix)
+}
+
+fn dictation_path(path: &str) -> Option<(u64, &str)> {
+    let mut parts = path.strip_prefix("/dictations/")?.split('/');
+    let id = parts.next()?.parse().ok()?;
+    let action = parts.next()?;
+    (parts.next().is_none()).then_some((id, action))
+}
+
+/// Hands one `hex` control request to the app and waits for its reply.
+/// Refusals travel as a 200 `ControlReply::Error`; an HTTP error means the
+/// request never reached the app.
+fn control(
+    stream: &mut TcpStream,
+    content_length: usize,
+    mut body: Vec<u8>,
+    controls: Option<&SyncSender<crate::control::ControlCall>>,
+    shutdown: &AtomicBool,
+) -> HttpResponse {
+    use crate::control::{ControlCall, ControlReply, ControlRequest, ControlResponse};
+
+    if let Err(error) = read_body_bounded(
+        stream,
+        content_length,
+        &mut body,
+        shutdown,
+        MAX_CONTROL_BYTES,
+        DEVELOPER_CONTROL_TIMEOUT,
+    ) {
+        return body_read_response(error);
+    }
+    let request = match serde_json::from_slice::<ControlRequest>(&body) {
+        Ok(request) => request,
+        // A newer `hex` may name a command this app doesn't know.
+        Err(_) => match serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|value| value.get("version")?.as_u64())
+        {
+            Some(version) if version != u64::from(crate::control::CONTROL_VERSION) => {
+                let error = crate::control::version_mismatch(version);
+                return HttpResponse::json(200, &ControlResponse::from(ControlReply::from(error)));
+            }
+            _ => return HttpResponse::code(400, "invalid-control-command"),
+        },
+    };
+    if let Err(error) = crate::control::check_version(&request) {
+        return HttpResponse::json(200, &ControlResponse::from(ControlReply::from(error)));
+    }
+    let Some(controls) = controls else {
+        return HttpResponse::code(404, "control-unavailable");
+    };
+    let deadline = request.command.deadline();
+    let (reply, response) = mpsc::sync_channel(1);
+    match controls.try_send(ControlCall { request, reply }) {
+        Ok(()) => {}
+        Err(TrySendError::Full(_)) => return HttpResponse::code(503, "control-busy"),
+        Err(TrySendError::Disconnected(_)) => {
+            return HttpResponse::code(503, "control-unavailable");
+        }
+    }
+    match response.recv_timeout(deadline) {
+        Ok(reply) => HttpResponse::json(200, &reply),
+        Err(RecvTimeoutError::Timeout) => HttpResponse::code(504, "control-timeout"),
+        Err(RecvTimeoutError::Disconnected) => HttpResponse::code(503, "control-unavailable"),
+    }
+}
+
+fn dictation_start_action(request: HttpRequest, available: bool) -> RequestAction {
+    json_post_action(
+        request,
+        available,
+        "service-capture-unavailable",
+        MAX_DICTATION_SOURCE_BYTES + 32,
+        "source-too-large",
+        |content_length, body_prefix| RequestAction::DictationStart {
+            content_length,
+            body_prefix,
+        },
+    )
+}
+
 fn handle_request(request: HttpRequest, context: &HttpContext) -> RequestAction {
     let path = request.path.split('?').next().unwrap_or("/");
     if request.authorization.as_deref() != Some(&format!("Bearer {}", context.token)) {
@@ -673,8 +816,8 @@ fn handle_request(request: HttpRequest, context: &HttpContext) -> RequestAction 
     if request.method == "POST" && path == "/transcriptions" {
         return transcription_action(request, context);
     }
-    if request.method == "POST" && path == "/dev/control" {
-        return developer_control_action(request, context.developer_control.is_some());
+    if request.method == "POST" && developer::routes(path) {
+        return developer::action(request, context);
     }
     if request.method == "POST" && path == "/control" {
         return json_post_action(
@@ -734,7 +877,7 @@ fn handle_request(request: HttpRequest, context: &HttpContext) -> RequestAction 
                 partial_transcripts: false,
                 service_capture: context.dictations.available(),
                 dictation_partials: context.dictations.partials_available(),
-                streams: true,
+                streams: context.serves_streams,
                 api_key_set: context.key.is_set(),
                 output_processing: context.processing.available(),
                 developer_control: context.developer_control.is_some(),
@@ -804,166 +947,6 @@ fn transcription_action(request: HttpRequest, context: &HttpContext) -> RequestA
     }
 }
 
-fn developer_control_action(request: HttpRequest, available: bool) -> RequestAction {
-    json_post_action(
-        request,
-        available,
-        "developer-control-unavailable",
-        MAX_DEVELOPER_CONTROL_BYTES,
-        "developer-control-too-large",
-        |content_length, body_prefix| RequestAction::DeveloperControl {
-            content_length,
-            body_prefix,
-        },
-    )
-}
-
-fn dictation_start_action(request: HttpRequest, available: bool) -> RequestAction {
-    json_post_action(
-        request,
-        available,
-        "service-capture-unavailable",
-        MAX_DICTATION_SOURCE_BYTES + 32,
-        "source-too-large",
-        |content_length, body_prefix| RequestAction::DictationStart {
-            content_length,
-            body_prefix,
-        },
-    )
-}
-
-fn json_post_action(
-    request: HttpRequest,
-    available: bool,
-    unavailable_code: &'static str,
-    max_bytes: usize,
-    too_large_code: &'static str,
-    build: impl FnOnce(usize, Vec<u8>) -> RequestAction,
-) -> RequestAction {
-    if !available {
-        return RequestAction::Respond(HttpResponse::code(404, unavailable_code));
-    }
-    if !request.has_content_type("application/json") {
-        return RequestAction::Respond(HttpResponse::code(415, "unsupported-content-type"));
-    }
-    let Some(content_length) = request.content_length else {
-        return RequestAction::Respond(HttpResponse::code(411, "length-required"));
-    };
-    if content_length > max_bytes {
-        return RequestAction::Respond(HttpResponse::code(413, too_large_code));
-    }
-    build(content_length, request.body_prefix)
-}
-
-fn dictation_path(path: &str) -> Option<(u64, &str)> {
-    let mut parts = path.strip_prefix("/dictations/")?.split('/');
-    let id = parts.next()?.parse().ok()?;
-    let action = parts.next()?;
-    (parts.next().is_none()).then_some((id, action))
-}
-
-fn developer_control(
-    stream: &mut TcpStream,
-    content_length: usize,
-    mut body: Vec<u8>,
-    controls: Option<&SyncSender<crate::control::developer_control::DeveloperCall>>,
-    shutdown: &AtomicBool,
-) -> HttpResponse {
-    if let Err(error) = read_body_bounded(
-        stream,
-        content_length,
-        &mut body,
-        shutdown,
-        MAX_DEVELOPER_CONTROL_BYTES,
-        DEVELOPER_CONTROL_TIMEOUT,
-    ) {
-        return body_read_response(error);
-    }
-    let Ok(command) = serde_json::from_slice(&body) else {
-        return HttpResponse::code(400, "invalid-developer-command");
-    };
-    let Some(controls) = controls else {
-        return HttpResponse::code(404, "developer-control-unavailable");
-    };
-    let (reply, response) = mpsc::sync_channel(1);
-    match controls.try_send(crate::control::developer_control::DeveloperCall { command, reply }) {
-        Ok(()) => {}
-        Err(TrySendError::Full(_)) => {
-            return HttpResponse::code(503, "developer-control-busy");
-        }
-        Err(TrySendError::Disconnected(_)) => {
-            return HttpResponse::code(503, "developer-control-unavailable");
-        }
-    }
-    match response.recv_timeout(DEVELOPER_CONTROL_TIMEOUT) {
-        Ok(reply) => HttpResponse::json(200, &reply),
-        Err(RecvTimeoutError::Timeout) => HttpResponse::code(504, "developer-ui-timeout"),
-        Err(RecvTimeoutError::Disconnected) => {
-            HttpResponse::code(503, "developer-control-unavailable")
-        }
-    }
-}
-
-/// Hands one `hex` control request to the app and waits for its reply.
-/// Refusals travel as a 200 `ControlReply::Error`; an HTTP error means the
-/// request never reached the app.
-fn control(
-    stream: &mut TcpStream,
-    content_length: usize,
-    mut body: Vec<u8>,
-    controls: Option<&SyncSender<crate::control::ControlCall>>,
-    shutdown: &AtomicBool,
-) -> HttpResponse {
-    use crate::control::{ControlCall, ControlReply, ControlRequest, ControlResponse};
-
-    if let Err(error) = read_body_bounded(
-        stream,
-        content_length,
-        &mut body,
-        shutdown,
-        MAX_CONTROL_BYTES,
-        DEVELOPER_CONTROL_TIMEOUT,
-    ) {
-        return body_read_response(error);
-    }
-    let request = match serde_json::from_slice::<ControlRequest>(&body) {
-        Ok(request) => request,
-        // A newer `hex` may name a command this app doesn't know.
-        Err(_) => match serde_json::from_slice::<serde_json::Value>(&body)
-            .ok()
-            .and_then(|value| value.get("version")?.as_u64())
-        {
-            Some(version) if version != u64::from(crate::control::CONTROL_VERSION) => {
-                let error = crate::control::version_mismatch(version);
-                return HttpResponse::json(200, &ControlResponse::from(ControlReply::from(error)));
-            }
-            _ => return HttpResponse::code(400, "invalid-control-command"),
-        },
-    };
-    if let Err(error) = crate::control::check_version(&request) {
-        return HttpResponse::json(200, &ControlResponse::from(ControlReply::from(error)));
-    }
-    let Some(controls) = controls else {
-        return HttpResponse::code(404, "control-unavailable");
-    };
-    let deadline = request.command.deadline();
-    let (reply, response) = mpsc::sync_channel(1);
-    match controls.try_send(ControlCall { request, reply }) {
-        Ok(()) => {}
-        Err(TrySendError::Full(_)) => return HttpResponse::code(503, "control-busy"),
-        Err(TrySendError::Disconnected(_)) => {
-            return HttpResponse::code(503, "control-unavailable");
-        }
-    }
-    match response.recv_timeout(deadline) {
-        Ok(reply) => HttpResponse::json(200, &reply),
-        Err(RecvTimeoutError::Timeout) => HttpResponse::code(504, "control-timeout"),
-        Err(RecvTimeoutError::Disconnected) => HttpResponse::code(503, "control-unavailable"),
-    }
-}
-
-/// The selection a request's query asks for: Scribe, in `language` (Auto
-/// when left out). `model` is optional; when given it must be `scribe_v3`.
 fn transcription_selection(
     path: &str,
 ) -> std::result::Result<crate::transcription::models::TranscriptionSelection, HttpResponse> {
@@ -1039,25 +1022,6 @@ fn client_aborted(stream: &TcpStream) -> bool {
     }
 }
 
-impl AuthObservationLimiter {
-    fn observe(&self, events: &EventLog, method: &str, path: &str) {
-        let now = Instant::now();
-        let mut last = self.last.lock().unwrap_or_else(|error| error.into_inner());
-        if last.is_some_and(|last| now.duration_since(last) < AUTH_OBSERVATION_INTERVAL) {
-            return;
-        }
-        *last = Some(now);
-        drop(last);
-        if let Err(error) = events.emit(&VoiceEvent::ApiAuthFailed {
-            timestamp_ms: now_ms(),
-            method: method.into(),
-            path: path.into(),
-        }) {
-            tracing::error!(%error, "could not record local API authentication failure");
-        }
-    }
-}
-
 enum RequestAction {
     Respond(HttpResponse),
     Transcribe {
@@ -1070,10 +1034,7 @@ enum RequestAction {
         /// `timestamps=segment|word` was asked for, and the lab allows it.
         timestamps: crate::transcription::transcript::TimestampLevel,
     },
-    DeveloperControl {
-        content_length: usize,
-        body_prefix: Vec<u8>,
-    },
+    Developer(developer::Action),
     Control {
         content_length: usize,
         body_prefix: Vec<u8>,
@@ -1243,7 +1204,7 @@ mod tests {
 
     #[test]
     fn control_requests_are_authenticated_versioned_and_typed() {
-        use crate::control::{ControlCommand, ControlReply, ControlResponse};
+        use crate::control::{CONTROL_VERSION, ControlCommand, ControlReply, ControlResponse};
 
         let directory = temp_directory();
         let events = EventLog::create(&directory.join("events.ndjson")).unwrap();
@@ -1274,7 +1235,9 @@ mod tests {
             post_to(
                 port,
                 &client_token,
-                r#"{"version":5,"command":"meeting-record","title":"Standup"}"#,
+                &format!(
+                    r#"{{"version":{CONTROL_VERSION},"command":"meeting-record","title":"Standup"}}"#
+                ),
             )
         });
         let call = controls.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -1296,9 +1259,15 @@ mod tests {
             ControlReply::done("Started recording")
         );
 
-        let unauthorized = post("hex_wrong", r#"{"version":5,"command":"status"}"#);
+        let unauthorized = post(
+            "hex_wrong",
+            &format!(r#"{{"version":{CONTROL_VERSION},"command":"status"}}"#),
+        );
         assert!(unauthorized.starts_with("HTTP/1.1 401"));
-        let unknown = post(&token, r#"{"version":5,"command":"explode"}"#);
+        let unknown = post(
+            &token,
+            &format!(r#"{{"version":{CONTROL_VERSION},"command":"explode"}}"#),
+        );
         assert!(unknown.starts_with("HTTP/1.1 400"));
         // Another protocol version is answered without reaching the app.
         for body in [
@@ -1552,63 +1521,6 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
     }
 
-    fn refusal(response: HttpResponse) -> (u16, serde_json::Value) {
-        (
-            response.status,
-            serde_json::from_slice(&response.body).unwrap(),
-        )
-    }
-
-    #[test]
-    fn the_model_parameter_is_optional_and_only_scribe() {
-        use crate::transcription::models::{AUTO_LANGUAGE, TranscriptionModelId};
-        for (path, language) in [
-            ("/transcriptions", AUTO_LANGUAGE),
-            ("/transcriptions?timestamps=word", AUTO_LANGUAGE),
-            ("/transcriptions?model=scribe_v3", AUTO_LANGUAGE),
-            ("/transcriptions?language=auto", AUTO_LANGUAGE),
-            ("/transcriptions?language=de", "de"),
-            ("/transcriptions?model=scribe_v3&language=yue", "yue"),
-        ] {
-            let selection = transcription_selection(path)
-                .unwrap_or_else(|response| panic!("{path}: {:?}", refusal(response)));
-            assert_eq!(selection.model, TranscriptionModelId::ScribeV3, "{path}");
-            assert_eq!(selection.language, language, "{path}");
-        }
-        // A model Hex once ran on this computer is unknown, and the answer
-        // names the one that works.
-        for model in ["parakeet_v3", "whisper_large_v3_turbo", "apple_speech", ""] {
-            let path = format!("/transcriptions?model={model}&language=en");
-            let (status, body) = refusal(transcription_selection(&path).unwrap_err());
-            assert_eq!(status, 400, "{model:?}");
-            assert_eq!(body["code"], "unknown-model", "{model:?}");
-            assert!(
-                body["message"].as_str().unwrap().contains("`scribe_v3`"),
-                "{body}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_language_is_auto_or_a_code_scribe_can_be_told() {
-        for language in ["english", "EN", "en-US", ""] {
-            let path = format!("/transcriptions?model=scribe_v3&language={language}");
-            let (status, body) = refusal(transcription_selection(&path).unwrap_err());
-            assert_eq!(status, 400, "{language:?}");
-            assert_eq!(body["code"], "unsupported-language", "{language:?}");
-            assert!(body["message"].as_str().unwrap().contains("auto"), "{body}");
-        }
-        for repeated in [
-            "/transcriptions?model=scribe_v3&model=scribe_v3",
-            "/transcriptions?model=nope&model=scribe_v3",
-            "/transcriptions?language=en&language=de",
-        ] {
-            let (status, body) = refusal(transcription_selection(repeated).unwrap_err());
-            assert_eq!(status, 400, "{repeated}");
-            assert_eq!(body, serde_json::json!({ "code": "invalid-request" }));
-        }
-    }
-
     #[test]
     fn embedded_hosts_have_independent_authenticated_endpoints() {
         let directory = temp_directory();
@@ -1783,8 +1695,6 @@ mod tests {
         drop(second_client);
     }
 
-    /// A context for route decisions, with or without an API key, and the
-    /// service its transcription handle belongs to.
     fn context(
         directory: &Path,
         key: KeyGate,
@@ -1807,6 +1717,7 @@ mod tests {
             dictations: dictation::Dictations::new(None),
             streams: Arc::default(),
             stream_engine: Arc::new(crate::transcription::stream::shared_engine),
+            serves_streams: true,
             meeting_events: meeting_events::Source::default(),
             processing: Processing::default(),
             timestamps: Timestamps::default(),
@@ -1828,25 +1739,61 @@ mod tests {
         }
     }
 
-    #[test]
-    fn transcription_route_requires_wav_and_a_safe_declared_length() {
-        let directory = temp_directory();
-        let (_service, context) = context(&directory, KeyGate::gated(|| true));
-        let action = transcription_action(upload("/transcriptions", "audio/webm", 10), &context);
-        let RequestAction::Respond(response) = action else {
-            panic!("unsupported audio must be rejected before upload");
-        };
-        assert_eq!(response.status, 415);
+    fn refusal(response: HttpResponse) -> (u16, serde_json::Value) {
+        (
+            response.status,
+            serde_json::from_slice(&response.body).unwrap(),
+        )
+    }
 
-        let action = transcription_action(
-            upload("/transcriptions", "audio/wav", MAX_AUDIO_BYTES + 1),
-            &context,
-        );
-        let RequestAction::Respond(response) = action else {
-            panic!("unsafe body size must be rejected before upload");
-        };
-        assert_eq!(response.status, 413);
-        fs::remove_dir_all(directory).unwrap();
+    #[test]
+    fn the_model_parameter_is_optional_and_only_scribe() {
+        use crate::transcription::models::{AUTO_LANGUAGE, TranscriptionModelId};
+        for (path, language) in [
+            ("/transcriptions", AUTO_LANGUAGE),
+            ("/transcriptions?timestamps=word", AUTO_LANGUAGE),
+            ("/transcriptions?model=scribe_v3", AUTO_LANGUAGE),
+            ("/transcriptions?language=auto", AUTO_LANGUAGE),
+            ("/transcriptions?language=de", "de"),
+            ("/transcriptions?model=scribe_v3&language=yue", "yue"),
+        ] {
+            let selection = transcription_selection(path)
+                .unwrap_or_else(|response| panic!("{path}: {:?}", refusal(response)));
+            assert_eq!(selection.model, TranscriptionModelId::ScribeV3, "{path}");
+            assert_eq!(selection.language, language, "{path}");
+        }
+        // A model Hex once ran on this computer is unknown, and the answer
+        // names the one that works.
+        for model in ["parakeet_v3", "whisper_large_v3_turbo", "apple_speech", ""] {
+            let path = format!("/transcriptions?model={model}&language=en");
+            let (status, body) = refusal(transcription_selection(&path).unwrap_err());
+            assert_eq!(status, 400, "{model:?}");
+            assert_eq!(body["code"], "unknown-model", "{model:?}");
+            assert!(
+                body["message"].as_str().unwrap().contains("`scribe_v3`"),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_language_is_auto_or_a_code_scribe_can_be_told() {
+        for language in ["english", "EN", "en-US", ""] {
+            let path = format!("/transcriptions?model=scribe_v3&language={language}");
+            let (status, body) = refusal(transcription_selection(&path).unwrap_err());
+            assert_eq!(status, 400, "{language:?}");
+            assert_eq!(body["code"], "unsupported-language", "{language:?}");
+            assert!(body["message"].as_str().unwrap().contains("auto"), "{body}");
+        }
+        for repeated in [
+            "/transcriptions?model=scribe_v3&model=scribe_v3",
+            "/transcriptions?model=nope&model=scribe_v3",
+            "/transcriptions?language=en&language=de",
+        ] {
+            let (status, body) = refusal(transcription_selection(repeated).unwrap_err());
+            assert_eq!(status, 400, "{repeated}");
+            assert_eq!(body, serde_json::json!({ "code": "invalid-request" }));
+        }
     }
 
     #[test]
@@ -1903,6 +1850,27 @@ mod tests {
             assert_eq!(selection.language, language, "{path}");
             assert_eq!(content_length, 1024);
         }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn transcription_route_requires_wav_and_a_safe_declared_length() {
+        let directory = temp_directory();
+        let (_service, context) = context(&directory, KeyGate::gated(|| true));
+        let action = transcription_action(upload("/transcriptions", "audio/webm", 10), &context);
+        let RequestAction::Respond(response) = action else {
+            panic!("unsupported audio must be rejected before upload");
+        };
+        assert_eq!(response.status, 415);
+
+        let action = transcription_action(
+            upload("/transcriptions", "audio/wav", MAX_AUDIO_BYTES + 1),
+            &context,
+        );
+        let RequestAction::Respond(response) = action else {
+            panic!("unsafe body size must be rejected before upload");
+        };
+        assert_eq!(response.status, 413);
         fs::remove_dir_all(directory).unwrap();
     }
 

@@ -134,8 +134,6 @@ impl Step {
 /// One thing setup needs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SetupItem {
-    /// The ElevenLabs API key.
-    ApiKey,
     Microphone,
     Accessibility,
 }
@@ -201,6 +199,9 @@ pub enum Input {
     Reopen,
     /// "Restart Hex" once every permission is on and one waits for it.
     Restart,
+    /// A relaunch requested by the tour could not start, so Restart or Reopen
+    /// stays available.
+    RelaunchFailed,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -224,22 +225,14 @@ pub enum Effect {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Row {
-    pub item: SetupItem,
-    pub status: ItemStatus,
-    /// The first row still to do; its button carries the screen's accent.
-    pub next: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct View {
     pub step: Step,
-    pub rows: Vec<Row>,
+    pub microphone: ItemStatus,
+    pub accessibility: ItemStatus,
+    pub key: ItemStatus,
     /// Setup can be left: every permission is on, and the API key is set or
     /// was skipped.
     pub ready: bool,
-    /// Dictation can run: the permissions are on and an API key is set.
-    pub dictation_ready: bool,
     pub practice: Practice,
     /// The listener needs a restart Hex will not do by itself again.
     pub reopen: bool,
@@ -248,13 +241,24 @@ pub struct View {
     pub restart: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum RelaunchState {
+    #[default]
+    Idle,
+    /// The listener needs a restart Hex will not do by itself again, or a
+    /// listener-failure relaunch could not start.
+    ReopenNeeded,
+    /// A relaunch is in flight; `restore_reopen` records whether failure
+    /// restores `ReopenNeeded` (listener failure / Reopen) or `Idle` (Setup
+    /// Restart).
+    InFlight { restore_reopen: bool },
+}
+
 #[derive(Clone, Debug)]
 pub struct Flow {
     step: Step,
     status: SetupStatus,
     permissions: bool,
-    /// Windows: the microphone switch was seen off, so its row shows.
-    microphone_row: bool,
     practice_step: bool,
     /// Microphone, then Accessibility.
     asked: [bool; 2],
@@ -266,8 +270,16 @@ pub struct Flow {
     /// The person went on without an API key.
     key_skipped: bool,
     advance_due: bool,
-    reopen: bool,
-    relaunching: bool,
+    relaunch: RelaunchState,
+    /// macOS 27.3 split Accessibility from System & App Protection Override,
+    /// where posting key events (pasting) lives. The post-event preflight can
+    /// stay false after a grant until Hex restarts, so a stale row offers a
+    /// restart there rather than a TCC reset that would drop the grant.
+    post_event_split: bool,
+    /// The one restart for that grant was already used (a marker survives the
+    /// relaunch). A row that stays untrusted after it takes the reset flow,
+    /// so one bad grant cannot restart forever.
+    post_event_restart_done: bool,
 }
 
 impl Flow {
@@ -278,7 +290,6 @@ impl Flow {
             step: Step::Welcome,
             status,
             permissions,
-            microphone_row: status.microphone != PermissionState::Ready,
             practice_step: practice,
             asked: [false; 2],
             accessibility_stale: false,
@@ -286,8 +297,9 @@ impl Flow {
             practice: Practice::Waiting,
             key_skipped: false,
             advance_due: false,
-            reopen: false,
-            relaunching: false,
+            relaunch: RelaunchState::Idle,
+            post_event_split: false,
+            post_event_restart_done: false,
         };
         // `status` is read fresh at launch, so a tour resumed after macOS's
         // Quit & Reopen passes a setup whose grants are now real, and one
@@ -310,6 +322,18 @@ impl Flow {
         self.accessibility_stale = stale && self.asked[1] && grantable(self.status.accessibility);
     }
 
+    /// Whether macOS 27.3 split Accessibility from System & App Protection
+    /// Override, so a grant there reads as untrusted until Hex restarts.
+    pub fn set_post_event_split(&mut self, split: bool) {
+        self.post_event_split = split;
+    }
+
+    /// Whether Restart Hex was already used for that grant: then a row that
+    /// still reads untrusted takes the reset flow instead of restarting again.
+    pub fn set_post_event_restart_done(&mut self, done: bool) {
+        self.post_event_restart_done = done;
+    }
+
     pub fn on(&mut self, input: Input) -> Effect {
         match input {
             Input::Continue => self.primary(),
@@ -325,38 +349,70 @@ impl Flow {
                 Effect::None
             }
             Input::ListenerFailed { relaunch_allowed } => {
-                if relaunch_allowed {
-                    self.relaunch()
+                if relaunch_allowed && self.relaunch == RelaunchState::Idle {
+                    self.start_relaunch()
+                } else if !matches!(self.relaunch, RelaunchState::InFlight { .. }) {
+                    self.relaunch = RelaunchState::ReopenNeeded;
+                    Effect::None
                 } else {
-                    self.reopen = true;
                     Effect::None
                 }
             }
-            Input::Reopen if self.reopen => self.relaunch(),
+            Input::Reopen if self.relaunch == RelaunchState::ReopenNeeded => self.start_relaunch(),
             Input::Reopen => Effect::None,
             Input::Restart if self.step == Step::Setup && self.restart_needed() => {
-                self.relaunching = true;
+                self.relaunch = RelaunchState::InFlight {
+                    restore_reopen: false,
+                };
                 Effect::Relaunch
             }
             Input::Restart => Effect::None,
+            Input::RelaunchFailed => {
+                if let RelaunchState::InFlight { restore_reopen } = self.relaunch {
+                    self.relaunch = if restore_reopen {
+                        RelaunchState::ReopenNeeded
+                    } else {
+                        RelaunchState::Idle
+                    };
+                }
+                Effect::None
+            }
         }
     }
 
     pub fn view(&self) -> View {
         View {
             step: self.step,
-            rows: self.rows(),
+            microphone: self.microphone_status(),
+            accessibility: self.accessibility_status(),
+            key: self.key_status(),
             ready: self.setup_ready(),
-            dictation_ready: self.status.ready(),
             practice: self.practice,
-            reopen: self.reopen,
+            reopen: self.relaunch == RelaunchState::ReopenNeeded,
             restart: self.restart_needed(),
         }
     }
 
+    /// A macOS 27.3 grant the post-event preflight cannot see yet: the
+    /// preflight keeps its launch-time answer, so only a fresh launch can read
+    /// it. A TCC reset here would drop the grant the person just made, so the
+    /// tour offers Restart Hex once; after that restart a row still untrusted
+    /// takes the reset flow (see `record_post_event_restart`).
+    fn stale_after_grant(&self) -> bool {
+        self.post_event_split
+            && !self.post_event_restart_done
+            && self.accessibility_stale
+            && self.status.microphone == PermissionState::Ready
+            && grantable(self.status.accessibility)
+            && !matches!(self.relaunch, RelaunchState::InFlight { .. })
+    }
+
     fn restart_needed(&self) -> bool {
+        if self.stale_after_grant() {
+            return true;
+        }
         let states = [self.status.microphone, self.status.accessibility];
-        !self.relaunching
+        !matches!(self.relaunch, RelaunchState::InFlight { .. })
             && states.contains(&PermissionState::NeedsRestart)
             && states.iter().all(|state| {
                 matches!(
@@ -406,8 +462,16 @@ impl Flow {
 
     fn update(&mut self, status: SetupStatus) -> Effect {
         let was_ready = self.setup_ready();
-        self.microphone_row |= status.microphone != PermissionState::Ready;
         self.status = status;
+        // A grant answers what was asked, as the host's own record of asks
+        // does: a permission switched off again is asked for afresh.
+        if status.microphone == PermissionState::Ready {
+            self.asked[0] = false;
+            self.microphone_guide = false;
+        }
+        if status.accessibility == PermissionState::Ready {
+            self.asked[1] = false;
+        }
         if !grantable(self.status.accessibility) {
             self.accessibility_stale = false;
         }
@@ -420,53 +484,29 @@ impl Flow {
         Effect::None
     }
 
-    fn rows(&self) -> Vec<Row> {
-        let mut rows = Vec::with_capacity(3);
-        rows.push(Row {
-            item: SetupItem::ApiKey,
-            status: self.key_status(),
-            next: false,
-        });
-        if self.permissions || self.microphone_row {
-            rows.push(Row {
-                item: SetupItem::Microphone,
-                status: match self.status.microphone {
-                    PermissionState::Ready => ItemStatus::Ready,
-                    PermissionState::NeedsSettings if self.microphone_guide => ItemStatus::Waiting,
-                    PermissionState::NeedsSettings => ItemStatus::Denied,
-                    PermissionState::NeedsRequest if self.asked[0] => ItemStatus::Waiting,
-                    PermissionState::NeedsRequest => ItemStatus::Todo,
-                    PermissionState::NeedsRestart => ItemStatus::Restart,
-                },
-                next: false,
-            });
+    fn microphone_status(&self) -> ItemStatus {
+        match self.status.microphone {
+            PermissionState::Ready => ItemStatus::Ready,
+            PermissionState::NeedsSettings if self.microphone_guide => ItemStatus::Waiting,
+            PermissionState::NeedsSettings => ItemStatus::Denied,
+            PermissionState::NeedsRequest if self.asked[0] => ItemStatus::Waiting,
+            PermissionState::NeedsRequest => ItemStatus::Todo,
+            PermissionState::NeedsRestart => ItemStatus::Restart,
         }
-        if self.permissions {
-            rows.push(Row {
-                item: SetupItem::Accessibility,
-                status: match self.status.accessibility {
-                    PermissionState::Ready => ItemStatus::Ready,
-                    PermissionState::NeedsRestart => ItemStatus::Restart,
-                    _ if self.asked[1] && self.accessibility_stale => ItemStatus::Stale,
-                    _ if self.asked[1] => ItemStatus::Waiting,
-                    _ => ItemStatus::Todo,
-                },
-                next: false,
-            });
+    }
+
+    fn accessibility_status(&self) -> ItemStatus {
+        if !self.permissions {
+            return ItemStatus::Ready;
         }
-        if let Some(row) = rows.iter_mut().find(|row| {
-            !matches!(
-                row.status,
-                ItemStatus::Ready
-                    | ItemStatus::Skipped
-                    | ItemStatus::Waiting
-                    | ItemStatus::Stale
-                    | ItemStatus::Restart
-            )
-        }) {
-            row.next = true;
+        match self.status.accessibility {
+            PermissionState::Ready => ItemStatus::Ready,
+            PermissionState::NeedsRestart => ItemStatus::Restart,
+            _ if self.stale_after_grant() => ItemStatus::Restart,
+            _ if self.asked[1] && self.accessibility_stale => ItemStatus::Stale,
+            _ if self.asked[1] => ItemStatus::Waiting,
+            _ => ItemStatus::Todo,
         }
-        rows
     }
 
     fn passes(&self, step: Step) -> bool {
@@ -489,6 +529,8 @@ impl Flow {
         if self.step == Step::Done {
             return Effect::Finish;
         }
+        self.advance_due = false;
+        self.microphone_guide = false;
         self.step = self.forward_from(Step::TOUR[self.step.position() + 1]);
         Effect::None
     }
@@ -504,8 +546,6 @@ impl Flow {
     fn grant(&mut self, item: SetupItem) -> Effect {
         match item {
             _ if self.step != Step::Setup => Effect::None,
-            // The window asks for the key itself; nothing here grants it.
-            SetupItem::ApiKey => Effect::None,
             SetupItem::Microphone => {
                 self.asked[0] = true;
                 match self.status.microphone {
@@ -519,9 +559,15 @@ impl Flow {
             }
             SetupItem::Accessibility if grantable(self.status.accessibility) => {
                 self.asked[1] = true;
-                if std::mem::take(&mut self.accessibility_stale) {
+                if std::mem::take(&mut self.accessibility_stale)
+                    && !(self.post_event_split && !self.post_event_restart_done)
+                {
                     Effect::ResetPermission(PermissionKind::Accessibility)
                 } else {
+                    // macOS 27.3's preflight can't see a fresh grant until Hex
+                    // restarts, so its first stale row offers Restart Hex
+                    // instead of dropping the grant. Once that restart is
+                    // spent, the reset flow comes back.
                     Effect::ShowGuide(PermissionKind::Accessibility)
                 }
             }
@@ -529,14 +575,15 @@ impl Flow {
         }
     }
 
-    /// Once per tour, and only after dictation is ready: before that, the
-    /// listener has not been asked to start.
-    fn relaunch(&mut self) -> Effect {
-        if self.relaunching || !self.status.ready() {
+    /// Starts a listener-failure or Reopen relaunch once dictation is ready:
+    /// before that, the listener has not been asked to start.
+    fn start_relaunch(&mut self) -> Effect {
+        if matches!(self.relaunch, RelaunchState::InFlight { .. }) || !self.status.ready() {
             return Effect::None;
         }
-        self.relaunching = true;
-        self.reopen = false;
+        self.relaunch = RelaunchState::InFlight {
+            restore_reopen: true,
+        };
         Effect::Relaunch
     }
 }
@@ -629,31 +676,40 @@ pub struct SettingsFocus {
     pub hex_active: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum PermissionAsk {
+    #[default]
+    Idle,
+    /// Asked at `at`; System Settings has not taken focus yet.
+    Asked { at: std::time::Instant },
+    /// System Settings was seen active (or open while Hex was inactive);
+    /// `returned_at` tracks the return grace window once focus leaves Settings.
+    SeenSettings {
+        returned_at: Option<std::time::Instant>,
+    },
+    /// Remained untrusted past the grace window.
+    Stale,
+}
+
 /// Tracks one asked permission across System Settings focus changes so Hex
 /// offers `"Still grey? Fix it"` only after the person went to System Settings,
 /// came back (or closed it), and Hex is still untrusted.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StalePermissionTracker {
-    asked_at: Option<std::time::Instant>,
-    saw_settings: bool,
-    returned_at: Option<std::time::Instant>,
-    stale: bool,
+    state: PermissionAsk,
 }
 
 impl StalePermissionTracker {
     pub fn note_asked(&mut self, now: std::time::Instant) {
-        self.asked_at = Some(now);
-        self.saw_settings = false;
-        self.returned_at = None;
-        self.stale = false;
+        self.state = PermissionAsk::Asked { at: now };
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        self.state = PermissionAsk::Idle;
     }
 
     pub const fn is_waiting(&self) -> bool {
-        self.asked_at.is_some()
+        !matches!(self.state, PermissionAsk::Idle)
     }
 
     pub fn poll(&mut self, now: std::time::Instant, untrusted: bool, focus: SettingsFocus) -> bool {
@@ -661,33 +717,87 @@ impl StalePermissionTracker {
             self.clear();
             return false;
         }
-        let Some(asked_at) = self.asked_at else {
-            return false;
-        };
-        if self.stale {
-            return true;
-        }
         // While System Settings' window is open and Hex is inactive (including
         // during Touch ID / password sheets or dragging from Finder), the
         // person has not returned to Hex yet.
         let away_in_settings =
             focus.settings_open && (focus.settings_frontmost || !focus.hex_active);
-        if away_in_settings {
-            self.saw_settings = true;
-            self.returned_at = None;
+        match self.state {
+            PermissionAsk::Idle => false,
+            PermissionAsk::Stale => true,
+            PermissionAsk::Asked { at } => {
+                if away_in_settings {
+                    self.state = PermissionAsk::SeenSettings { returned_at: None };
+                    false
+                } else if focus.hex_active
+                    && now.saturating_duration_since(at) >= STALE_SIDE_BY_SIDE_DELAY
+                {
+                    self.state = PermissionAsk::Stale;
+                    true
+                } else {
+                    false
+                }
+            }
+            PermissionAsk::SeenSettings { returned_at } => {
+                if away_in_settings {
+                    self.state = PermissionAsk::SeenSettings { returned_at: None };
+                    false
+                } else {
+                    let returned_at = returned_at.unwrap_or(now);
+                    if now.saturating_duration_since(returned_at) >= STALE_RETURN_DELAY {
+                        self.state = PermissionAsk::Stale;
+                        true
+                    } else {
+                        self.state = PermissionAsk::SeenSettings {
+                            returned_at: Some(returned_at),
+                        };
+                        false
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// How long after a grant System Settings may take to come back to the
+/// front (an authentication sheet closing) before Hex stops waiting to
+/// return.
+pub const RETURN_FROM_SETTINGS_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Brings Hex back after the person grants an asked permission in System
+/// Settings, so the tour is in front again. Hex returns only while System
+/// Settings is still the frontmost app: someone who moved on to another app
+/// keeps it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReturnFromSettings {
+    granted_at: Option<std::time::Instant>,
+}
+
+impl ReturnFromSettings {
+    pub fn note_granted(&mut self, now: std::time::Instant) {
+        self.granted_at = Some(now);
+    }
+
+    pub const fn is_pending(&self) -> bool {
+        self.granted_at.is_some()
+    }
+
+    /// Whether to bring Hex forward now.
+    pub fn poll(&mut self, now: std::time::Instant, focus: SettingsFocus) -> bool {
+        let Some(granted_at) = self.granted_at else {
+            return false;
+        };
+        if focus.hex_active
+            || now.saturating_duration_since(granted_at) > RETURN_FROM_SETTINGS_WINDOW
+        {
+            self.granted_at = None;
             return false;
         }
-        if self.saw_settings {
-            let returned_at = *self.returned_at.get_or_insert(now);
-            if now.saturating_duration_since(returned_at) >= STALE_RETURN_DELAY {
-                self.stale = true;
-            }
-        } else if focus.hex_active
-            && now.saturating_duration_since(asked_at) >= STALE_SIDE_BY_SIDE_DELAY
-        {
-            self.stale = true;
+        if focus.settings_frontmost {
+            self.granted_at = None;
+            return true;
         }
-        self.stale
+        false
     }
 }
 
@@ -776,8 +886,67 @@ fn relaunched_at_consumed(marker: &Path) -> Option<u64> {
     fs::read_to_string(marker).ok()?.trim().parse().ok()
 }
 
+/// The marker for a Restart Hex already spent on macOS 27.3's missing
+/// keystroke grant. The post-event preflight re-reads only on launch, so one
+/// restart is offered per pending grant; after it, a row that stays untrusted
+/// falls back to the TCC reset flow. Cleared once Accessibility reads Ready.
+const POST_EVENT_RESTART: &str = "onboarding-accessibility-restart";
+
+/// Records that Restart Hex was used while macOS 27.3's keystroke grant was
+/// missing, so the next stale Accessibility row offers the reset flow instead
+/// of another restart. Nothing is recorded below 27.3 or off macOS.
+pub fn record_post_event_restart() {
+    #[cfg(target_os = "macos")]
+    {
+        if !crate::desktop::permission_guide::split_accessibility()
+            || crate::desktop::permission_guide::post_event_access()
+        {
+            return;
+        }
+        let result = crate::app_paths::support_dir()
+            .and_then(|directory| record_post_event_restart_at(&directory));
+        if let Err(error) = result {
+            tracing::warn!(%error, "could not record the macOS 27.3 permission restart");
+        }
+    }
+}
+
+/// Whether the one restart for macOS 27.3's keystroke grant was already used.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn post_event_restart_recorded() -> bool {
+    crate::app_paths::support_dir()
+        .is_ok_and(|directory| post_event_restart_recorded_at(&directory))
+}
+
+/// Clears the one-restart marker once Accessibility reads Ready, so a later
+/// revocation and grant can restart once again.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn clear_post_event_restart() {
+    let Ok(directory) = crate::app_paths::support_dir() else {
+        return;
+    };
+    match fs::remove_file(directory.join(POST_EVENT_RESTART)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            tracing::warn!(%error, "could not clear the macOS 27.3 permission restart");
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn record_post_event_restart_at(directory: &Path) -> color_eyre::Result<()> {
+    fs::create_dir_all(directory)?;
+    write_owner_only_marker(&directory.join(POST_EVENT_RESTART), false)?;
+    crate::durable::sync_directory(directory)?;
+    Ok(())
+}
+
+pub(crate) fn post_event_restart_recorded_at(directory: &Path) -> bool {
+    directory.join(POST_EVENT_RESTART).is_file()
+}
+
 /// Remembers the tour's step, so a tour quit part-way (macOS's own "Quit &
-/// Reopen" after a grant, or ⌘Q) resumes there.
+/// Reopen" after a grant, or ⌘Q) resumes there. The step is the one record
+/// of an unfinished tour: [`record_completion`] replaces it.
 pub fn record_step(step: Step) {
     let result =
         crate::app_paths::support_dir().and_then(|directory| record_step_at(&directory, step));
@@ -830,7 +999,10 @@ pub(crate) fn completion_recorded_at(directory: &Path) -> bool {
     if directory.join("onboarding-complete").is_file() {
         return true;
     }
-    if directory.join("onboarding-pending").is_file() || !directory.join("settings.json").is_file()
+    // A saved step is a tour quit part-way, never settings from before it.
+    if directory.join("onboarding-pending").is_file()
+        || directory.join("onboarding-step").is_file()
+        || !directory.join("settings.json").is_file()
     {
         return false;
     }
@@ -873,7 +1045,7 @@ pub(crate) fn recheck_after_identity_change_at(
     let reopen = !setup_ready;
     if reopen {
         record_pending_at(directory)?;
-        for marker in ["onboarding-complete", "onboarding-step"] {
+        for marker in ["onboarding-complete", "onboarding-step", POST_EVENT_RESTART] {
             match fs::remove_file(directory.join(marker)) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     return Err(error.into());
@@ -900,6 +1072,7 @@ pub(crate) fn reset_at(directory: &Path) -> color_eyre::Result<()> {
         "onboarding-complete",
         "onboarding-step",
         "onboarding-relaunch",
+        POST_EVENT_RESTART,
     ] {
         match fs::remove_file(directory.join(marker)) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -925,6 +1098,10 @@ pub(crate) fn record_completion_at(directory: &Path) -> color_eyre::Result<()> {
     let temporary = directory.join(".onboarding-complete.tmp");
     write_owner_only_marker(&temporary, true)?;
     fs::rename(temporary, destination)?;
+    match fs::remove_file(directory.join("onboarding-step")) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
     crate::durable::sync_directory(directory)?;
     Ok(())
 }
@@ -941,12 +1118,22 @@ fn write_owner_only_marker(path: &Path, truncate: bool) -> color_eyre::Result<()
     Ok(())
 }
 
-/// What setup still needs for `selection`: this OS's permissions, and an
-/// API key to transcribe with.
 pub fn status(selection: &TranscriptionSelection) -> SetupStatus {
-    let transcription_model = crate::transcription::models::validate(selection).is_ok()
-        && crate::transcription::models::is_ready();
-    status_with_transcription_model(transcription_model)
+    status_with_transcription_model(model_ready(selection))
+}
+
+/// Whether a transcription can be asked for with the saved `selection`: it
+/// is usable as it is, and an ElevenLabs API key is set. Onboarding's
+/// completion and every listener's Enable decide with this one check
+/// (`models::is_ready`).
+pub fn model_ready(selection: &TranscriptionSelection) -> bool {
+    crate::transcription::models::validate_saved(selection).is_ok()
+        && crate::transcription::models::is_ready()
+}
+
+/// Whether a macOS launch can proceed: every permission and an API key.
+pub fn launch_ready(selection: &TranscriptionSelection) -> bool {
+    status(selection).ready()
 }
 
 #[cfg(target_os = "macos")]
@@ -954,8 +1141,14 @@ pub fn status_with_transcription_model(transcription_model: bool) -> SetupStatus
     SetupStatus {
         microphone: microphone_state(),
         // Accessibility also grants the listen-event access Hex's shortcut
-        // taps need, so Input Monitoring is never asked for.
-        accessibility: accessibility_state(CGPreflightPostEventAccess(), AXIsProcessTrusted()),
+        // taps need, so Input Monitoring is never asked for. macOS 27.3
+        // moved posting key events (the paste) to System & App Protection
+        // Override, where AX trust alone proves nothing.
+        accessibility: accessibility_state(
+            crate::desktop::permission_guide::post_event_access(),
+            AXIsProcessTrusted(),
+            crate::desktop::permission_guide::split_accessibility(),
+        ),
         transcription_model,
     }
 }
@@ -1100,7 +1293,7 @@ pub fn open_env_arguments(
 }
 
 #[cfg(target_os = "macos")]
-fn microphone_state() -> PermissionState {
+pub(crate) fn microphone_state() -> PermissionState {
     // A WAV fixture stands in for the microphone, which is never opened.
     if crate::audio::uses_fixture() {
         return PermissionState::Ready;
@@ -1110,29 +1303,53 @@ fn microphone_state() -> PermissionState {
     };
     let status: isize =
         unsafe { msg_send![class, authorizationStatusForMediaType: &*AVMediaTypeAudio] };
-    microphone_authorization_state(status)
+    if status == 3 {
+        return PermissionState::Ready;
+    }
+    microphone_authorization_state(status, unsafe { hex_microphone_preflight() })
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn hex_microphone_preflight() -> i32;
 }
 
 /// Accessibility reaches a running Hex: `AXIsProcessTrusted` follows the
 /// switch, and the listener's event taps, created only once setup is ready,
 /// are allowed (macOS offers no "Quit & Reopen" for it, as it does for Input
-/// Monitoring). Only `CGPreflightPostEventAccess` keeps its launch-time answer,
+/// Monitoring). Only the post-event preflight keeps its launch-time answer,
 /// so it must not hold setup at a restart. If macOS still refuses the taps,
 /// the listener-failure relaunch takes over.
+///
+/// macOS 27.3 split the old grant: the Accessibility list now holds assistive
+/// technologies, and posting key events (pasting) needs System & App
+/// Protection Override. There AX trust no longer proves Hex can paste, so only
+/// the post-event preflight counts. That preflight can stay false after a
+/// grant until Hex restarts, so the tour offers a restart instead of a TCC
+/// reset there (see `Flow::stale_after_grant`).
 #[cfg(any(target_os = "macos", test))]
-const fn accessibility_state(post_event_preflight: bool, trusted: bool) -> PermissionState {
-    if post_event_preflight || trusted {
+const fn accessibility_state(
+    post_event_preflight: bool,
+    trusted: bool,
+    split: bool,
+) -> PermissionState {
+    if post_event_preflight || (trusted && !split) {
         PermissionState::Ready
     } else {
         PermissionState::NeedsSettings
     }
 }
 
+/// The microphone from AVFoundation's `status` and TCC's own `preflight`
+/// (0 granted, 1 refused, 2 not asked, -1 unavailable). AVFoundation keeps
+/// the answer it read first until Hex itself asks, so a grant or refusal
+/// that came another way shows only in the preflight.
 #[cfg(any(target_os = "macos", test))]
-const fn microphone_authorization_state(status: isize) -> PermissionState {
-    match status {
-        0 => PermissionState::NeedsRequest,
-        3 => PermissionState::Ready,
+const fn microphone_authorization_state(status: isize, preflight: i32) -> PermissionState {
+    match (status, preflight) {
+        (3, _) | (_, 0) => PermissionState::Ready,
+        (0, 1) => PermissionState::NeedsSettings,
+        (0, _) => PermissionState::NeedsRequest,
         _ => PermissionState::NeedsSettings,
     }
 }
@@ -1141,12 +1358,6 @@ const fn microphone_authorization_state(status: isize) -> PermissionState {
 #[link(name = "AVFoundation", kind = "framework")]
 unsafe extern "C" {
     static AVMediaTypeAudio: *const NSString;
-}
-
-#[cfg(target_os = "macos")]
-#[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {
-    safe fn CGPreflightPostEventAccess() -> bool;
 }
 
 #[cfg(target_os = "macos")]
@@ -1214,14 +1425,30 @@ mod tests {
     #[test]
     fn denied_microphone_permission_requires_system_settings() {
         assert_eq!(
-            microphone_authorization_state(0),
+            microphone_authorization_state(0, 2),
             PermissionState::NeedsRequest
         );
         assert_eq!(
-            microphone_authorization_state(2),
+            microphone_authorization_state(0, -1),
+            PermissionState::NeedsRequest
+        );
+        assert_eq!(
+            microphone_authorization_state(2, 1),
             PermissionState::NeedsSettings
         );
-        assert_eq!(microphone_authorization_state(3), PermissionState::Ready);
+        assert_eq!(microphone_authorization_state(3, 2), PermissionState::Ready);
+    }
+
+    #[test]
+    fn a_microphone_answer_avfoundation_has_not_seen_reads_from_tcc() {
+        // macOS prompted for CoreAudio, or the switch moved in System
+        // Settings, while AVFoundation still holds its first answer.
+        assert_eq!(microphone_authorization_state(0, 0), PermissionState::Ready);
+        assert_eq!(microphone_authorization_state(2, 0), PermissionState::Ready);
+        assert_eq!(
+            microphone_authorization_state(0, 1),
+            PermissionState::NeedsSettings
+        );
     }
 
     #[test]
@@ -1310,6 +1537,31 @@ mod tests {
         assert_eq!(
             fs::read(directory.join("models/model.gguf")).unwrap(),
             b"weights"
+        );
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_tour_quit_part_way_stays_unfinished_until_it_finishes() {
+        let directory =
+            std::env::temp_dir().join(format!("hex-onboarding-unfinished-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        // Settings the tour saved, with no pending marker (Linux and Windows).
+        fs::write(directory.join("settings.json"), b"{}").unwrap();
+        record_step_at(&directory, Step::TryIt).unwrap();
+
+        assert!(!completion_recorded_at(&directory));
+        assert!(!directory.join("onboarding-complete").exists());
+        assert_eq!(saved_step_at(&directory), Some(Step::TryIt));
+
+        record_completion_at(&directory).unwrap();
+        assert!(completion_recorded_at(&directory));
+        assert_eq!(
+            saved_step_at(&directory),
+            None,
+            "completion replaces the step"
         );
 
         fs::remove_dir_all(directory).unwrap();
@@ -1427,15 +1679,6 @@ mod tests {
         }
     }
 
-    fn statuses(flow: &Flow) -> Vec<(SetupItem, ItemStatus, bool)> {
-        flow.view()
-            .rows
-            .into_iter()
-            .map(|row| (row.item, row.status, row.next))
-            .collect()
-    }
-
-    /// Every permission on, no API key yet.
     fn permissions_only() -> SetupStatus {
         SetupStatus {
             transcription_model: false,
@@ -1459,7 +1702,11 @@ mod tests {
         assert_eq!(flow.on(Input::Continue), Effect::None, "setup is not ready");
         assert_eq!(flow.step(), Step::Setup);
         flow.on(Input::Status(ready_status()));
-        assert!(flow.view().ready);
+        let view = flow.view();
+        assert_eq!(
+            (view.microphone, view.accessibility, view.key),
+            (ItemStatus::Ready, ItemStatus::Ready, ItemStatus::Ready)
+        );
         flow.on(Input::Continue);
         assert_eq!(flow.step(), Step::TryIt);
         assert_eq!(flow.on(Input::Continue), Effect::None, "practice first");
@@ -1475,13 +1722,10 @@ mod tests {
     #[test]
     fn setup_waits_for_the_api_key_as_well_as_the_permissions() {
         let mut flow = Flow::new(Step::Setup, fresh_status(), true, true);
+        let view = flow.view();
         assert_eq!(
-            statuses(&flow),
-            [
-                (SetupItem::ApiKey, ItemStatus::Todo, true),
-                (SetupItem::Microphone, ItemStatus::Todo, false),
-                (SetupItem::Accessibility, ItemStatus::Todo, false),
-            ]
+            (view.key, view.microphone, view.accessibility),
+            (ItemStatus::Todo, ItemStatus::Todo, ItemStatus::Todo)
         );
         flow.on(Input::Status(permissions_only()));
         assert!(!flow.view().ready, "no key yet");
@@ -1493,7 +1737,6 @@ mod tests {
             "the key was the last thing missing"
         );
         assert!(flow.view().ready);
-        assert!(flow.view().dictation_ready);
     }
 
     #[test]
@@ -1501,12 +1744,8 @@ mod tests {
         let mut flow = Flow::new(Step::Setup, permissions_only(), true, true);
         assert_eq!(flow.step(), Step::Setup);
         assert_eq!(flow.on(Input::SkipKey), Effect::AdvanceSoon);
-        assert_eq!(
-            statuses(&flow)[0],
-            (SetupItem::ApiKey, ItemStatus::Skipped, false)
-        );
+        assert_eq!(flow.view().key, ItemStatus::Skipped);
         assert!(flow.view().ready, "setup no longer waits for a key");
-        assert!(!flow.view().dictation_ready, "but nothing can be dictated");
         assert_eq!(flow.on(Input::SkipKey), Effect::None, "once");
         flow.on(Input::Continue);
         assert_eq!(flow.step(), Step::Done, "there is nothing to practise with");
@@ -1515,7 +1754,7 @@ mod tests {
         let mut flow = Flow::new(Step::Setup, permissions_only(), true, true);
         flow.on(Input::SkipKey);
         flow.on(Input::Status(ready_status()));
-        assert_eq!(statuses(&flow)[0].1, ItemStatus::Ready);
+        assert_eq!(flow.view().key, ItemStatus::Ready);
         flow.on(Input::Continue);
         assert_eq!(flow.step(), Step::TryIt);
 
@@ -1523,37 +1762,56 @@ mod tests {
         let mut flow = Flow::new(Step::Setup, fresh_status(), true, true);
         assert_eq!(flow.on(Input::SkipKey), Effect::None);
         assert!(!flow.view().ready);
-        assert!(flow.view().rows[1].next, "the microphone is next");
     }
 
     #[test]
-    fn rows_flip_live_and_the_next_row_carries_the_accent() {
-        let mut flow = Flow::new(Step::Setup, key_only(), true, true);
+    fn a_permission_switched_off_after_its_grant_is_asked_for_afresh() {
+        let mut flow = Flow::new(Step::Setup, fresh_status(), true, true);
+        let denied = SetupStatus {
+            microphone: PermissionState::NeedsSettings,
+            ..fresh_status()
+        };
+        flow.on(Input::Status(denied));
+        flow.on(Input::Grant(SetupItem::Microphone));
+        flow.on(Input::Grant(SetupItem::Accessibility));
+        let view = flow.view();
+        assert_eq!(
+            (view.microphone, view.accessibility),
+            (ItemStatus::Waiting, ItemStatus::Waiting)
+        );
+        let granted = SetupStatus {
+            transcription_model: false,
+            ..ready_status()
+        };
+        flow.on(Input::Status(granted));
+        flow.on(Input::Status(denied));
+        let view = flow.view();
+        assert_eq!(
+            (view.microphone, view.accessibility),
+            (ItemStatus::Denied, ItemStatus::Todo),
+            "not still waiting on the earlier ask"
+        );
+    }
+
+    #[test]
+    fn permission_statuses_flip_live() {
+        let mut flow = Flow::new(Step::Setup, fresh_status(), true, true);
         assert_eq!(
             flow.on(Input::Grant(SetupItem::Microphone)),
             Effect::RequestMicrophone
         );
-        assert_eq!(flow.view().rows[1].status, ItemStatus::Waiting);
-        assert!(
-            flow.view().rows[2].next,
-            "a waiting row hands on the accent"
-        );
-        let mut status = key_only();
+        assert_eq!(flow.view().microphone, ItemStatus::Waiting);
+        assert_eq!(flow.view().accessibility, ItemStatus::Todo);
+        let mut status = fresh_status();
         status.microphone = PermissionState::Ready;
         flow.on(Input::Status(status));
-        assert_eq!(flow.view().rows[1].status, ItemStatus::Ready);
-        assert!(flow.view().rows[2].next);
+        assert_eq!(flow.view().microphone, ItemStatus::Ready);
+        assert_eq!(flow.view().accessibility, ItemStatus::Todo);
         assert_eq!(
             flow.on(Input::Grant(SetupItem::Accessibility)),
             Effect::ShowGuide(PermissionKind::Accessibility)
         );
-        assert_eq!(flow.view().rows[2].status, ItemStatus::Waiting);
-        assert!(!flow.view().rows[2].next, "a waiting row has no accent");
-        assert_eq!(
-            flow.on(Input::Grant(SetupItem::ApiKey)),
-            Effect::None,
-            "the window asks for the key itself"
-        );
+        assert_eq!(flow.view().accessibility, ItemStatus::Waiting);
     }
 
     #[test]
@@ -1579,20 +1837,21 @@ mod tests {
         let mut status = fresh_status();
         status.microphone = PermissionState::NeedsSettings;
         let mut flow = Flow::new(Step::Setup, status, true, true);
-        assert_eq!(flow.view().rows[1].status, ItemStatus::Denied);
+        assert_eq!(flow.view().microphone, ItemStatus::Denied);
         assert_eq!(
             flow.on(Input::Grant(SetupItem::Microphone)),
             Effect::ShowGuide(PermissionKind::Microphone)
         );
-        assert_eq!(flow.view().rows[1].status, ItemStatus::Waiting);
+        assert_eq!(flow.view().microphone, ItemStatus::Waiting);
     }
 
     #[test]
     fn platforms_without_permissions_ask_only_for_the_key() {
         let mut flow = Flow::new(Step::Welcome, permissions_only(), false, false);
+        let view = flow.view();
         assert_eq!(
-            statuses(&flow),
-            [(SetupItem::ApiKey, ItemStatus::Todo, true)]
+            (view.key, view.microphone, view.accessibility),
+            (ItemStatus::Todo, ItemStatus::Ready, ItemStatus::Ready)
         );
         flow.on(Input::Continue);
         assert_eq!(flow.step(), Step::Setup);
@@ -1601,7 +1860,7 @@ mod tests {
     }
 
     #[test]
-    fn a_switched_off_windows_microphone_adds_its_row_until_setup_ends() {
+    fn a_switched_off_windows_microphone_gates_setup_until_enabled() {
         let off = SetupStatus {
             microphone: PermissionState::NeedsSettings,
             ..ready_status()
@@ -1609,28 +1868,21 @@ mod tests {
         let mut flow = Flow::new(Step::Welcome, off, false, false);
         flow.on(Input::Continue);
         assert_eq!(flow.step(), Step::Setup);
+        let view = flow.view();
         assert_eq!(
-            statuses(&flow),
-            [
-                (SetupItem::ApiKey, ItemStatus::Ready, false),
-                (SetupItem::Microphone, ItemStatus::Denied, true),
-            ],
-            "no Accessibility row"
+            (view.microphone, view.accessibility, view.key),
+            (ItemStatus::Denied, ItemStatus::Ready, ItemStatus::Ready)
         );
         assert_eq!(
             flow.on(Input::Grant(SetupItem::Microphone)),
             Effect::ShowGuide(PermissionKind::Microphone)
         );
         assert_eq!(flow.on(Input::Status(ready_status())), Effect::AdvanceSoon);
+        assert_eq!(flow.view().microphone, ItemStatus::Ready);
+        let ready = Flow::new(Step::Welcome, ready_status(), false, false).view();
         assert_eq!(
-            statuses(&flow)[1],
-            (SetupItem::Microphone, ItemStatus::Ready, false),
-            "the row stays to show its check"
-        );
-        assert_eq!(
-            statuses(&Flow::new(Step::Welcome, ready_status(), false, false)),
-            [(SetupItem::ApiKey, ItemStatus::Ready, false)],
-            "a switch already on adds nothing"
+            (ready.microphone, ready.accessibility, ready.key),
+            (ItemStatus::Ready, ItemStatus::Ready, ItemStatus::Ready)
         );
     }
 
@@ -1805,15 +2057,21 @@ mod tests {
 
     #[test]
     fn an_accessibility_grant_applies_without_a_restart() {
-        assert_eq!(accessibility_state(true, true), PermissionState::Ready);
-        assert_eq!(accessibility_state(true, false), PermissionState::Ready);
         assert_eq!(
-            accessibility_state(false, true),
+            accessibility_state(true, true, false),
+            PermissionState::Ready
+        );
+        assert_eq!(
+            accessibility_state(true, false, false),
+            PermissionState::Ready
+        );
+        assert_eq!(
+            accessibility_state(false, true, false),
             PermissionState::Ready,
             "the launch-time preflight is stale; trust is live"
         );
         assert_eq!(
-            accessibility_state(false, false),
+            accessibility_state(false, false, false),
             PermissionState::NeedsSettings
         );
 
@@ -1828,13 +2086,100 @@ mod tests {
         );
         assert_eq!(
             flow.on(Input::Status(SetupStatus {
-                accessibility: accessibility_state(false, true),
+                accessibility: accessibility_state(false, true, false),
                 ..ready_status()
-            })),
+            },)),
             Effect::AdvanceSoon
         );
         assert!(!flow.view().restart);
-        assert!(flow.view().ready);
+        assert!(flow.setup_ready());
+    }
+
+    #[test]
+    fn macos_27_3_needs_the_post_event_preflight_not_ax_trust() {
+        assert_eq!(
+            accessibility_state(false, true, true),
+            PermissionState::NeedsSettings,
+            "27.3: AX trust no longer proves Hex may post ⌘V"
+        );
+        assert_eq!(
+            accessibility_state(true, false, true),
+            PermissionState::Ready,
+            "the post-event preflight alone is the grant"
+        );
+        assert_eq!(
+            accessibility_state(false, false, true),
+            PermissionState::NeedsSettings
+        );
+    }
+
+    #[test]
+    fn a_stale_split_grant_offers_a_restart_only_once() {
+        let mut flow = Flow::new(Step::Setup, fresh_status(), true, true);
+        flow.set_post_event_split(true);
+        flow.on(Input::Status(SetupStatus {
+            accessibility: PermissionState::NeedsSettings,
+            ..ready_status()
+        }));
+        assert_eq!(
+            flow.on(Input::Grant(SetupItem::Accessibility)),
+            Effect::ShowGuide(PermissionKind::Accessibility)
+        );
+        // Back from System Settings, still untrusted: on 27.3 the preflight
+        // keeps its launch-time answer, so only a restart can read the grant.
+        flow.set_accessibility_stale(true);
+        assert_eq!(flow.view().accessibility, ItemStatus::Restart);
+        assert!(flow.view().restart, "Restart Hex is the way forward");
+        assert_eq!(
+            flow.on(Input::Grant(SetupItem::Accessibility)),
+            Effect::ShowGuide(PermissionKind::Accessibility),
+            "no TCC reset that would drop the grant"
+        );
+        flow.set_accessibility_stale(true);
+        assert_eq!(flow.on(Input::Restart), Effect::Relaunch);
+        assert!(!flow.view().restart, "one restart per pending grant");
+
+        // The restart happened (its marker survives it). A row that still
+        // reads untrusted now takes the existing reset flow, so the tour
+        // cannot restart forever and its Fix it path stays reachable.
+        let mut after = Flow::new(Step::Setup, fresh_status(), true, true);
+        after.set_post_event_split(true);
+        after.set_post_event_restart_done(true);
+        after.on(Input::Status(SetupStatus {
+            accessibility: PermissionState::NeedsSettings,
+            ..ready_status()
+        }));
+        assert_eq!(
+            after.on(Input::Grant(SetupItem::Accessibility)),
+            Effect::ShowGuide(PermissionKind::Accessibility)
+        );
+        after.set_accessibility_stale(true);
+        assert_eq!(after.view().accessibility, ItemStatus::Stale);
+        assert!(!after.view().restart, "no second restart");
+        assert_eq!(
+            after.on(Input::Grant(SetupItem::Accessibility)),
+            Effect::ResetPermission(PermissionKind::Accessibility)
+        );
+
+        // The reset clears the one-restart marker (the host clears it when the
+        // reset-and-prompt runs), so the next grant may restart once again.
+        after.set_post_event_restart_done(false);
+        after.set_accessibility_stale(true);
+        assert_eq!(after.view().accessibility, ItemStatus::Restart);
+        assert!(after.view().restart, "a new cycle offers Restart Hex again");
+    }
+
+    #[test]
+    fn the_one_restart_marker_clears_with_a_setup_reset() {
+        let directory =
+            std::env::temp_dir().join(format!("hex-post-event-restart-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        assert!(!post_event_restart_recorded_at(&directory));
+        record_post_event_restart_at(&directory).unwrap();
+        assert!(post_event_restart_recorded_at(&directory));
+        reset_at(&directory).unwrap();
+        assert!(!post_event_restart_recorded_at(&directory));
+        let _ = fs::remove_dir_all(&directory);
     }
 
     #[test]
@@ -1844,10 +2189,7 @@ mod tests {
             accessibility: PermissionState::NeedsRestart,
             ..fresh_status()
         }));
-        assert_eq!(
-            statuses(&flow)[2],
-            (SetupItem::Accessibility, ItemStatus::Restart, false)
-        );
+        assert_eq!(flow.view().accessibility, ItemStatus::Restart);
         assert!(!flow.view().restart, "the microphone is still off");
         assert_eq!(flow.on(Input::Restart), Effect::None);
         assert_eq!(
@@ -1862,7 +2204,7 @@ mod tests {
             ..ready_status()
         }));
         assert!(flow.view().restart);
-        assert!(!flow.view().ready);
+        assert!(!flow.setup_ready());
         assert_eq!(flow.on(Input::Continue), Effect::None);
         assert_eq!(flow.on(Input::Restart), Effect::Relaunch);
         assert!(!flow.view().restart, "one restart per tour");
@@ -2008,6 +2350,51 @@ mod tests {
     }
 
     #[test]
+    fn hex_returns_after_a_grant_only_while_system_settings_is_in_front() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let in_settings = SettingsFocus {
+            settings_open: true,
+            settings_frontmost: true,
+            hex_active: false,
+        };
+        let sheet_closing = SettingsFocus {
+            settings_open: true,
+            settings_frontmost: false,
+            hex_active: false,
+        };
+        let back_in_hex = SettingsFocus {
+            settings_open: true,
+            settings_frontmost: false,
+            hex_active: true,
+        };
+        let mut returning = ReturnFromSettings::default();
+        assert!(!returning.poll(t0, in_settings));
+
+        // Granted with System Settings in front: Hex comes back once.
+        returning.note_granted(t0);
+        assert!(returning.poll(t0, in_settings));
+        assert!(!returning.is_pending());
+        assert!(!returning.poll(t0 + Duration::from_millis(500), in_settings));
+
+        // An authentication sheet still closing: wait for Settings.
+        returning.note_granted(t0);
+        assert!(!returning.poll(t0, sheet_closing));
+        assert!(returning.poll(t0 + Duration::from_secs(1), in_settings));
+
+        // Another app in front (or the sheet never clearing): Hex stays put.
+        returning.note_granted(t0);
+        assert!(!returning.poll(t0 + Duration::from_secs(1), sheet_closing));
+        assert!(!returning.poll(t0 + Duration::from_secs(4), in_settings));
+        assert!(!returning.is_pending());
+
+        // Already back in Hex: nothing to do.
+        returning.note_granted(t0);
+        assert!(!returning.poll(t0, back_in_hex));
+        assert!(!returning.is_pending());
+    }
+
+    #[test]
     fn stale_accessibility_row_resets_permission_and_returns_to_waiting() {
         let mut flow = Flow::new(Step::Setup, fresh_status(), true, true);
         let untrusted = SetupStatus {
@@ -2020,23 +2407,108 @@ mod tests {
             flow.on(Input::Grant(SetupItem::Accessibility)),
             Effect::ShowGuide(PermissionKind::Accessibility)
         );
-        assert_eq!(
-            statuses(&flow)[2],
-            (SetupItem::Accessibility, ItemStatus::Waiting, false)
-        );
+        assert_eq!(flow.view().accessibility, ItemStatus::Waiting);
 
         flow.set_accessibility_stale(true);
-        assert_eq!(
-            statuses(&flow)[2],
-            (SetupItem::Accessibility, ItemStatus::Stale, false)
-        );
+        assert_eq!(flow.view().accessibility, ItemStatus::Stale);
         assert_eq!(
             flow.on(Input::Grant(SetupItem::Accessibility)),
             Effect::ResetPermission(PermissionKind::Accessibility)
         );
-        assert_eq!(
-            statuses(&flow)[2],
-            (SetupItem::Accessibility, ItemStatus::Waiting, false)
+        assert_eq!(flow.view().accessibility, ItemStatus::Waiting);
+    }
+
+    #[test]
+    fn failed_relaunch_restores_restart_and_reopen_affordances() {
+        // Setup Restart: a failed relaunch clears the in-flight state so
+        // Restart Hex stays available and can be retried.
+        let mut setup = Flow::new(Step::Setup, fresh_status(), true, true);
+        setup.on(Input::Status(SetupStatus {
+            accessibility: PermissionState::NeedsRestart,
+            transcription_model: false,
+            ..ready_status()
+        }));
+        assert!(setup.view().restart);
+        assert_eq!(setup.on(Input::Restart), Effect::Relaunch);
+        assert!(
+            !setup.view().restart,
+            "in-flight relaunch suppresses double-click"
         );
+        assert_eq!(setup.on(Input::RelaunchFailed), Effect::None);
+        assert!(setup.view().restart, "failed relaunch restores Restart Hex");
+        assert!(!setup.view().reopen);
+        assert_eq!(setup.on(Input::Restart), Effect::Relaunch);
+
+        // Automatic listener-failure relaunch: failing falls back to Reopen
+        // rather than silently hiding recovery or looping on automatic retries.
+        let mut listener = Flow::new(Step::TryIt, ready_status(), true, true);
+        assert_eq!(
+            listener.on(Input::ListenerFailed {
+                relaunch_allowed: true
+            }),
+            Effect::Relaunch
+        );
+        assert!(!listener.view().reopen);
+        assert_eq!(listener.on(Input::RelaunchFailed), Effect::None);
+        assert!(listener.view().reopen);
+        assert_eq!(
+            listener.on(Input::ListenerFailed {
+                relaunch_allowed: true
+            }),
+            Effect::None,
+            "failed automatic relaunch does not loop"
+        );
+        assert_eq!(listener.on(Input::Reopen), Effect::Relaunch);
+        assert!(!listener.view().reopen);
+        assert_eq!(listener.on(Input::RelaunchFailed), Effect::None);
+        assert!(listener.view().reopen, "failed Reopen keeps the button");
+    }
+
+    #[test]
+    fn stale_tracker_resets_return_grace_when_returning_to_settings_and_stays_stale() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut tracker = StalePermissionTracker::default();
+        let in_settings = SettingsFocus {
+            settings_open: true,
+            settings_frontmost: true,
+            hex_active: false,
+        };
+        let back_in_hex = SettingsFocus {
+            settings_open: true,
+            settings_frontmost: false,
+            hex_active: true,
+        };
+        let another_app = SettingsFocus {
+            settings_open: false,
+            settings_frontmost: false,
+            hex_active: false,
+        };
+
+        // Another app in front before Settings was ever seen never triggers the
+        // side-by-side fallback.
+        tracker.note_asked(t0);
+        assert!(!tracker.poll(t0 + Duration::from_secs(20), true, another_app));
+
+        // Returning to Hex briefly, then going back to System Settings before
+        // STALE_RETURN_DELAY resets the return grace clock.
+        assert!(!tracker.poll(t0 + Duration::from_secs(21), true, in_settings));
+        assert!(!tracker.poll(t0 + Duration::from_secs(22), true, back_in_hex));
+        assert!(!tracker.poll(t0 + Duration::from_millis(23_500), true, in_settings));
+        assert!(!tracker.poll(t0 + Duration::from_secs(24), true, back_in_hex));
+        assert!(
+            !tracker.poll(t0 + Duration::from_millis(25_900), true, back_in_hex),
+            "grace clock restarted on the second return"
+        );
+        assert!(tracker.poll(t0 + Duration::from_secs(26), true, back_in_hex));
+
+        // Once stale, switching back to Settings keeps stale until trusted or re-asked.
+        assert!(tracker.poll(t0 + Duration::from_secs(27), true, in_settings));
+        assert!(tracker.is_waiting());
+        tracker.note_asked(t0 + Duration::from_secs(28));
+        assert!(!tracker.poll(t0 + Duration::from_secs(29), true, back_in_hex));
+        tracker.clear();
+        assert!(!tracker.is_waiting());
+        assert!(!tracker.poll(t0 + Duration::from_secs(40), true, back_in_hex));
     }
 }

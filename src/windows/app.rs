@@ -24,6 +24,7 @@ use crate::desktop::activity::{DesktopActivity, last_completed_at};
 use crate::desktop::events::EventReader;
 use crate::desktop::host::{
     DesktopAction, DesktopListenerSnapshot, DesktopShortcuts, DesktopTranscriptionSnapshot,
+    ListenerStatus,
 };
 use crate::desktop::i18n::tr_fill;
 use crate::history::History;
@@ -31,9 +32,6 @@ use crate::transcription::models::TranscriptionSelection;
 use crate::windows::rune::{Published, Request};
 
 type ListenerResult = std::result::Result<(), String>;
-
-/// The listener's status while no ElevenLabs API key is set.
-const API_KEY_REQUIRED: &str = "API key required";
 
 struct RunningListener {
     stop: Arc<AtomicBool>,
@@ -52,8 +50,8 @@ impl RunningListener {
     }
 }
 
-/// The Windows runtime: owns the listener, the transcription language,
-/// OpenCode catalog, personal transformations, and self-updater.
+/// The Windows runtime: owns the listener, the OpenCode catalog,
+/// personal transformations, and self-updater.
 pub(crate) struct WindowsDesktopHost {
     event_path: PathBuf,
     event_reader: EventReader,
@@ -68,11 +66,11 @@ pub(crate) struct WindowsDesktopHost {
     listen_when_ready: bool,
     /// Enable on launch waits for first-run setup.
     listen_after_setup: bool,
-    status: String,
+    status: ListenerStatus,
     error: Option<String>,
     settings: AppSettings,
     history: Option<History>,
-    last_dictation: Arc<Mutex<Option<String>>>,
+    last_dictation: Arc<Mutex<Option<crate::dictation::paste_last::LastDictation>>>,
     indicator: crate::rune_hud::HudSender,
     mode_runtime: Arc<RwLock<crate::dictation::modes::ModeRuntime>>,
     transformations: Arc<crate::personal_commands::TransformationClient>,
@@ -163,6 +161,11 @@ impl AppInstance {
                 AllowSetForegroundWindow(ASFW_ANY);
                 SetEvent(event);
             }
+        } else {
+            // A hidden launch (`hex start`, `hex restart`, a login launch)
+            // only yields, so nothing else records that it came and went:
+            // say why here, or a lost relaunch leaves no trace at all.
+            tracing::info!("Hex is already running; this hidden launch exits");
         }
         // SAFETY: `event` is a valid handle owned by this function.
         unsafe { CloseHandle(event) };
@@ -201,12 +204,20 @@ impl WindowsDesktopHost {
         processing: crate::dictation::modes::ProcessingState,
     ) -> Self {
         crate::desktop::i18n::apply(settings.ui_language.as_deref());
+        // The Sounds sheet also plays with the listener stopped and volume Off.
+        // Preloading decodes the sounds without opening a device.
+        crate::feedback::set_enabled(settings.sound_effects);
+        crate::feedback::set_volume(settings.sound_effect_volume);
+        crate::feedback::set_sound_set(settings.sound_theme);
+        if let Err(error) = crate::feedback::preload() {
+            tracing::warn!(%error, "Windows recording feedback is unavailable");
+        }
         let mut event_reader = EventReader::open(&event_path);
         let mut activity = DesktopActivity::default();
         activity.refresh(&mut event_reader);
         let last_completed_at = last_completed_at(event_reader.events().iter());
         let started_at = crate::desktop::events::now_ms();
-        // Known before the first poll, so launching keeps the saved language
+        // Known before the first poll, so launching keeps the saved model
         // instead of applying the current layout's mapping.
         let keyboard_switcher = crate::transcription::keyboard_model_switching::Switcher::new(
             settings.keyboard_model_switching.clone(),
@@ -216,7 +227,7 @@ impl WindowsDesktopHost {
                 .then(crate::keyboard_input_sources::current)
                 .flatten(),
         );
-        // Known before the first poll, so launching keeps the saved language
+        // Known before the first poll, so launching keeps the saved model
         // instead of applying the frontmost app's mode choice.
         let app_switcher = crate::transcription::app_model_switching::Switcher::new(
             settings.labs.app_model_switching,
@@ -237,7 +248,7 @@ impl WindowsDesktopHost {
             awaiting_session_start: false,
             listen_when_ready: false,
             listen_after_setup: false,
-            status: "Disabled".into(),
+            status: ListenerStatus::Disabled,
             error: settings_error,
             settings,
             history,
@@ -256,15 +267,27 @@ impl WindowsDesktopHost {
             dictations,
         };
         host.refresh_personal_commands_host();
-        // The microphone stays cold until first-run setup finishes.
+        // The microphone stays cold until first-run setup is ready.
         if host.settings.enable_on_launch {
-            if crate::desktop::onboarding::completion_recorded() {
+            if host.setup_done() {
                 host.start();
             } else {
                 host.listen_after_setup = true;
             }
         }
         host
+    }
+
+    /// The host's retained-history store; one store per process.
+    pub(crate) fn history(&self) -> Option<History> {
+        self.history.clone()
+    }
+
+    /// Setup is ready, so the tour's practice can dictate, or the tour
+    /// finished without a model.
+    fn setup_done(&self) -> bool {
+        crate::desktop::onboarding::status(&self.settings.transcription).ready()
+            || crate::desktop::onboarding::completion_recorded()
     }
 
     /// Handles one window or tray request; returns `true` when Hex should quit.
@@ -279,13 +302,10 @@ impl WindowsDesktopHost {
                 }
                 self.remember_listening(self.listen_when_ready);
             }
-            // A failure shows in the window (`transcription_error`).
             Request::ChooseModel { model, language } => {
                 let _ = self.choose_model(TranscriptionSelection { model, language });
             }
-            Request::ApplyModel { selection, reply } => {
-                let _ = reply.send(self.choose_model(selection));
-            }
+            Request::SwapModel => self.swap_model(),
             Request::PasteLast => {
                 if let Some(listener) = &self.listener {
                     self.foreground.activate();
@@ -299,15 +319,20 @@ impl WindowsDesktopHost {
                 }
             }
             Request::Quit => return true,
-            Request::ReloadSettings => match AppSettings::load() {
-                Ok(settings) => self.apply_settings(&settings),
-                Err(error) => tracing::warn!(%error, "could not reload settings"),
-            },
+            Request::ReloadSettings => self.reload_settings(),
             Request::CaptureShortcutFor(_)
             | Request::CancelShortcut
             | Request::SetShortcut { .. } => {}
         }
         false
+    }
+
+    fn reload_settings(&mut self) {
+        match self.settings.refreshed() {
+            Ok(Some(settings)) => self.apply_settings(&settings),
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, "could not reload settings"),
+        }
     }
 
     fn dispatch(&mut self, action: DesktopAction) -> bool {
@@ -336,6 +361,56 @@ impl WindowsDesktopHost {
         false
     }
 
+    /// Labs › Model switch shortcut: swaps the selection with the saved
+    /// other one in one write, so a failure leaves both exactly as they
+    /// were. There is nothing to download or load.
+    fn swap_model(&mut self) {
+        if crate::transcription::engine::dictation_busy() {
+            tracing::info!("the model switch request was ignored while dictating");
+            return;
+        }
+        let plan = match crate::transcription::other_model::planned(&self.settings) {
+            Ok(Some(plan)) => plan,
+            Ok(None) => return,
+            Err(error) => {
+                self.report_switch_error(&error);
+                return;
+            }
+        };
+        self.manual_choice();
+        // The swap-in selection and the way back are saved together.
+        let mut candidate = self.settings.clone();
+        candidate.model_switch_other = Some(plan.other);
+        match candidate.save_transcription(plan.to) {
+            Ok(()) => {
+                self.transcription_error = None;
+                self.apply_settings(&candidate);
+            }
+            Err(error) => {
+                let error = format!("{error:#}");
+                self.transcription_error = Some(error.clone());
+                if self.settings.labs.failure_notices {
+                    self.indicator.send(crate::rune_hud::HudEvent::Failed {
+                        message: Some(tr_fill("Couldn't switch the speech model: {}", &error)),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Shows a failed switch in Settings, and beside the HUD when Labs ›
+    /// Failure notices is on.
+    fn report_switch_error(&mut self, error: &crate::transcription::other_model::SwitchError) {
+        self.transcription_error = Some(error.message());
+        if self.settings.labs.failure_notices
+            && let Some((template, detail)) = error.notice()
+        {
+            self.indicator.send(crate::rune_hud::HudEvent::Failed {
+                message: Some(tr_fill(template, detail)),
+            });
+        }
+    }
+
     fn choose_model(
         &mut self,
         selection: TranscriptionSelection,
@@ -351,18 +426,12 @@ impl WindowsDesktopHost {
         &mut self,
         selection: TranscriptionSelection,
     ) -> std::result::Result<(), String> {
-        let saved = crate::transcription::models::validate(&selection)
+        let mut candidate = self.settings.clone();
+        match candidate
+            .save_transcription(selection)
             .map_err(|error| format!("{error:#}"))
-            .and_then(|_| {
-                let mut candidate = self.settings.clone();
-                candidate.transcription = selection;
-                candidate.save().map_err(|error| {
-                    format!("Could not save transcription selection: {error:#}")
-                })?;
-                Ok(candidate)
-            });
-        match saved {
-            Ok(candidate) => {
+        {
+            Ok(()) => {
                 self.transcription_error = None;
                 self.apply_settings(&candidate);
                 Ok(())
@@ -389,7 +458,7 @@ impl WindowsDesktopHost {
         self.app_switcher.manual_choice();
     }
 
-    /// Follows the foreground layout while switching is on, and applies a
+    /// Follows the focused window's layout while switching is on, and applies a
     /// mapping's language once it is due.
     fn switch_with_keyboard(&mut self) {
         let enabled = self.settings.keyboard_model_switching.enabled;
@@ -401,28 +470,38 @@ impl WindowsDesktopHost {
             .as_mut()
             .and_then(|watcher| watcher.poll())
         {
+            tracing::info!(
+                source = source.as_deref().unwrap_or("none"),
+                "keyboard input source changed"
+            );
             self.keyboard_switcher
                 .source_changed(source, Instant::now());
         }
-        let Some(choice) = self.keyboard_switcher.take_due(Instant::now()) else {
+        let Some(choice) = self.keyboard_switcher.take_due_when_idle(Instant::now()) else {
             return;
         };
-        let selection = TranscriptionSelection {
+        let selection = crate::transcription::models::TranscriptionSelection {
             model: choice.model,
             language: choice.language,
         };
         if selection != self.settings.transcription {
-            // A failure shows in the window (`transcription_error`).
-            let _ = self.apply_transcription(selection);
+            match self.apply_transcription(selection) {
+                Ok(()) => self.keyboard_switcher.commit(),
+                Err(_) => self.keyboard_switcher.fail(Instant::now()),
+            }
+        } else {
+            // The current selection already is the mapping's.
+            self.keyboard_switcher.commit();
         }
     }
 
     /// Follows the foreground app while switching is on, and applies a
-    /// mode's speech choice once it is due. Hex's own window and a moment
-    /// with no window in front name no mode, so they leave the last match
-    /// and any switch it scheduled alone. The host cannot see a listener
-    /// recording, so a due switch is held only while the shared engine's
-    /// dictation streams or finishes run.
+    /// mode's speech choice once it is due.
+    /// Hex's own window and a moment with no window in front name no mode,
+    /// so they leave the last match and any switch it scheduled alone. The
+    /// host cannot see a listener recording, so a due switch is held only
+    /// while the shared engine's dictation streams or finishes run, or while
+    /// a meeting records.
     fn switch_with_app(&mut self) {
         if !self.settings.labs.app_model_switching {
             return;
@@ -432,13 +511,18 @@ impl WindowsDesktopHost {
         self.app_switcher.observe(
             crate::transcription::app_model_switching::Observation::frontmost(
                 application.as_deref(),
+                None,
             ),
-            |application| {
-                crate::transcription::app_model_switching::mode_choice(&self.settings, application)
+            |application, _| {
+                crate::transcription::app_model_switching::mode_choice(
+                    &self.settings,
+                    application,
+                    None,
+                )
             },
             now,
         );
-        if crate::transcription::engine::dictation_busy() {
+        if crate::transcription::app_model_switching::automatic_switch_held() {
             return;
         }
         let Some(choice) = self
@@ -447,11 +531,13 @@ impl WindowsDesktopHost {
         else {
             return;
         };
-        // A failure shows in the window (`transcription_error`).
-        let _ = self.apply_transcription(TranscriptionSelection {
+        match self.apply_transcription(crate::transcription::models::TranscriptionSelection {
             model: choice.model,
             language: choice.language,
-        });
+        }) {
+            Ok(()) => self.app_switcher.commit(),
+            Err(_) => self.app_switcher.fail(Instant::now()),
+        }
     }
 
     pub(crate) fn start(&mut self) {
@@ -462,16 +548,16 @@ impl WindowsDesktopHost {
         // Every transcription needs the key; until one is set the window and
         // the tray say so, and `refresh` starts listening once it is.
         if !crate::transcription::models::is_ready() {
-            self.status = API_KEY_REQUIRED.into();
+            self.status = ListenerStatus::ApiKeyRequired;
             return;
         }
+        let selection = self.settings.transcription.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
         let (result_sender, result_receiver) = mpsc::channel();
         let (updates, update_receiver) = mpsc::channel();
         let (commands, command_receiver) = mpsc::channel();
         let event_path = self.event_path.clone();
-        let selection = self.settings.transcription.clone();
         let config = crate::windows::dictation::WindowsDictationConfig {
             commands: Some(command_receiver),
             dictations: self.dictations.clone(),
@@ -508,11 +594,11 @@ impl WindowsDesktopHost {
                 });
                 self.session_before_start = self.activity.session_started_at;
                 self.awaiting_session_start = true;
-                self.status = "Enabling…".into();
+                self.status = ListenerStatus::Enabling;
                 self.error = None;
             }
             Err(error) => {
-                self.status = "Couldn't enable".into();
+                self.status = ListenerStatus::CouldNotEnable;
                 self.error = Some(tr_fill("Could not start listener: {}", &error.to_string()));
             }
         }
@@ -526,25 +612,27 @@ impl WindowsDesktopHost {
         }
         let mut candidate = self.settings.clone();
         candidate.enable_on_launch = enabled;
-        match save_listening(&candidate) {
-            Ok(()) => self.apply_settings(&candidate),
+        match save_listening(&self.settings, &candidate) {
+            Ok(saved) => self.apply_settings(&saved),
             Err(error) => tracing::warn!(%error, "could not save Enable on launch"),
         }
     }
 
     pub(crate) fn stop(&mut self) {
         self.listen_when_ready = false;
-        self.signal_stop("Disabling…");
+        if self.listener.is_some() {
+            self.signal_stop(ListenerStatus::Disabling);
+        }
     }
 
     fn is_running(&self) -> bool {
         self.listener.is_some()
     }
 
-    fn signal_stop(&mut self, status: &str) {
+    fn signal_stop(&mut self, status: ListenerStatus) {
         if let Some(listener) = &self.listener {
             listener.stop.store(true, Ordering::Relaxed);
-            self.status = status.into();
+            self.status = status;
         }
     }
 
@@ -584,22 +672,24 @@ impl WindowsDesktopHost {
         if modes_changed {
             self.refresh_personal_commands_host();
         }
+        let transcription_changed = previous.transcription != current.transcription;
         // A running listener applies them in place, so listening never stops
         // for a settings change.
         if let Some(listener) = &self.listener {
             let _ = listener.updates.send(Box::new(current.clone()));
-        } else if previous.transcription != current.transcription && self.listen_when_ready {
+        } else if transcription_changed && self.listen_when_ready {
             // A listener that could not start tries again with the new choice.
             self.start();
         }
     }
 
-    /// Hosts the personal transformations workspace while any mode uses a
-    /// transformation or the workspace exists.
+    /// Hosts the personal transformations workspace under the shared policy.
     fn refresh_personal_commands_host(&mut self) {
-        let enabled =
-            crate::app_settings::transformations_used(&self.settings.dictation_processing)
-                || crate::personal_commands::workspace_configured();
+        let enabled = crate::personal_commands::host_needed(
+            crate::personal_commands::custom_transformations_selected(
+                &self.settings.dictation_processing,
+            ),
+        );
         match (enabled, self.personal_commands.is_some()) {
             (true, false) => {
                 self.personal_commands =
@@ -628,23 +718,29 @@ impl WindowsDesktopHost {
     }
 
     pub(crate) fn refresh(&mut self) {
+        if crate::transcription::other_model::take_request() {
+            self.swap_model();
+        }
         self.switch_with_keyboard();
         self.switch_with_app();
         // Listening was asked for before an API key was set.
         if self.listen_when_ready
-            && self.status == API_KEY_REQUIRED
+            && self.status == ListenerStatus::ApiKeyRequired
             && !self.is_running()
             && crate::transcription::models::is_ready()
         {
             self.start();
         }
-        if self.listen_after_setup && crate::desktop::onboarding::completion_recorded() {
+        if self.listen_after_setup && self.setup_done() {
             self.listen_after_setup = false;
             self.start();
         }
         // Settings may set up the workspace at any time.
         if self.personal_commands_checked_at.elapsed() >= Duration::from_secs(2) {
             self.personal_commands_checked_at = Instant::now();
+            if !cfg!(test) {
+                self.reload_settings();
+            }
             self.refresh_personal_commands_host();
         }
         let mut start_listener = false;
@@ -663,11 +759,11 @@ impl WindowsDesktopHost {
                 }
                 match result {
                     Ok(()) => {
-                        self.status = "Disabled".into();
+                        self.status = ListenerStatus::Disabled;
                         start_listener = self.listen_when_ready;
                     }
                     Err(error) => {
-                        self.status = "Couldn't enable".into();
+                        self.status = ListenerStatus::CouldNotEnable;
                         self.error = Some(error);
                     }
                 }
@@ -689,12 +785,13 @@ impl WindowsDesktopHost {
             && !self.awaiting_session_start
             && let Some(status) = self.activity.state_label()
         {
-            self.status = status.into();
+            self.status = status;
         }
     }
 
     /// Where `hex` dictation commands go: the running listener, once its
-    /// session started (a listener still starting would replay them late).
+    /// session started (a listener still starting would replay
+    /// them late).
     pub(crate) fn listener_commands(
         &self,
     ) -> Option<mpsc::Sender<crate::windows::dictation::ListenerCommand>> {
@@ -710,7 +807,7 @@ impl WindowsDesktopHost {
             listener: DesktopListenerSnapshot {
                 running: self.is_running(),
                 warming: self.is_running() && self.awaiting_session_start,
-                status: self.status.clone(),
+                status: self.status,
                 warning: self.indicator.failure(),
                 last_failure: self
                     .activity
@@ -767,7 +864,9 @@ pub(crate) fn foreground_other_process_stem() -> Option<String> {
 }
 
 /// The newest foreground window another process owns, polled with the
-/// runtime's refresh.
+/// runtime's refresh. The desktop, taskbars, and the taskbar's overflow
+/// flyout are skipped: a paste there is lost, so bringing one forward is
+/// never what Paste Last wants.
 #[derive(Default)]
 struct ForeignWindow(Option<isize>);
 
@@ -785,7 +884,9 @@ impl ForeignWindow {
             }
             let mut process_id = 0;
             GetWindowThreadProcessId(window, &mut process_id);
-            if process_id != GetCurrentProcessId() {
+            if process_id != GetCurrentProcessId()
+                && !crate::windows::paste::is_shell_window(window)
+            {
                 self.0 = Some(window as isize);
             }
         }
@@ -806,14 +907,14 @@ impl ForeignWindow {
 }
 
 #[cfg(not(test))]
-fn save_listening(settings: &AppSettings) -> Result<()> {
-    settings.save()
+fn save_listening(base: &AppSettings, settings: &AppSettings) -> Result<AppSettings> {
+    base.update(settings)
 }
 
 /// Tests never write the person's `settings.json`.
 #[cfg(test)]
-fn save_listening(_: &AppSettings) -> Result<()> {
-    Ok(())
+fn save_listening(_: &AppSettings, settings: &AppSettings) -> Result<AppSettings> {
+    Ok(settings.clone())
 }
 
 #[cfg(test)]

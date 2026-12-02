@@ -3,6 +3,7 @@ use std::io::{ErrorKind, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -16,29 +17,32 @@ use x11rb::protocol::xproto::{ConnectionExt, KeyButMask};
 use x11rb::protocol::xtest;
 use x11rb::rust_connection::RustConnection;
 
+use crate::continuation::Continuation;
 use crate::linux::clipboard::{Selection, Snapshot};
+use crate::linux::input::activity;
 use crate::linux::input::{
     KEY_PRESS, KEY_RELEASE, Keymap, ShortcutKeys, XK_CONTROL_L, XK_SHIFT_L, connect_x11,
 };
 use crate::linux::remote_desktop::RemoteDesktop;
 use crate::linux::session::LinuxSession;
+use crate::paste::clipboard_restore::{CLIPBOARD_RESTORE_DELAY, ClipboardRestore, RestoreDecision};
+use crate::paste::settle::PasteSettleGate;
 
 const XK_A: u32 = 0x61;
 const XK_C: u32 = 0x63;
 const XK_V: u32 = 0x76;
+const XK_RETURN: u32 = 0xff0d;
 const HELPER_TIMEOUT: Duration = Duration::from_secs(3);
-const PASTE_SETTLE: Duration = Duration::from_millis(100);
 const PORTAL_FOCUS_SETTLE: Duration = Duration::from_millis(250);
 /// How long an existing portal session waits after setting the clipboard
 /// before its paste shortcut, so the target has the new selection (#578).
 const PORTAL_CLIPBOARD_SETTLE: Duration = Duration::from_millis(150);
 /// How long a RemoteDesktop session stays open after a paste. GNOME shows its
 /// remote-control indicator while one is open (#718), and a restored grant
-/// reopens it at the next paste without a dialog.
+/// reopens it at the next paste without a dialog. KDE keeps its session for
+/// the paster's lifetime instead, since it notifies on every session start
+/// (#2508).
 const PORTAL_IDLE: Duration = Duration::from_secs(15);
-/// How long after the paste shortcut the previous clipboard comes back, as
-/// on macOS. Nothing acknowledges that the target read the paste.
-const RESTORE_DELAY: Duration = Duration::from_millis(500);
 /// How long an X11 paste waits for modifiers no Hex shortcut holds.
 const MODIFIER_WAIT_LIMIT: Duration = Duration::from_secs(2);
 
@@ -51,43 +55,24 @@ pub(crate) struct LinuxPaster {
     keys: ShortcutKeys,
     selection: Selection,
     restore: Arc<Mutex<Restore>>,
+    /// The dictation the next one may join.
+    continuation: Continuation,
+    /// When the last paste shortcut went: the next clipboard change or
+    /// shortcut waits out what is left of its window, so the target can
+    /// still request the selection.
+    settle: PasteSettleGate,
+}
+
+impl Drop for LinuxPaster {
+    /// On X11 this paster serves the selection: a target still reading the
+    /// last paste gets its window before the owner goes away.
+    fn drop(&mut self) {
+        self.settle.wait();
+    }
 }
 
 /// The clipboard a paste replaced, waiting to come back.
-#[derive(Default)]
-struct Restore {
-    /// Advances with every clipboard write, so only the latest paste restores.
-    generation: u64,
-    original: Option<Snapshot>,
-    /// What the latest paste put on the clipboard, until it restores.
-    inserted: Option<(Mime, Vec<u8>)>,
-}
-
-impl Restore {
-    /// Starts a job that shares the clipboard: cancels the pending restore,
-    /// and hands back the clipboard that paste replaced when the clipboard
-    /// still holds that paste (`pending_holds`), as a second paste would keep
-    /// it. The job owns the original from here; a changed clipboard is read
-    /// afresh instead.
-    fn begin(&mut self, pending_holds: bool) -> Option<Snapshot> {
-        self.generation = self.generation.wrapping_add(1);
-        self.inserted = None;
-        if pending_holds {
-            self.original.take()
-        } else {
-            self.original = None;
-            None
-        }
-    }
-
-    /// A failed paste leaves the clipboard as it is. An ordinary paste keeps
-    /// its transcript there for Ctrl+V, and a typed-text job restores the
-    /// original it saved itself.
-    fn failed(&mut self) {
-        self.inserted = None;
-        self.original = None;
-    }
-}
+type Restore = ClipboardRestore<Snapshot, (Mime, Vec<u8>)>;
 
 enum Backend {
     X11(Box<X11Paster>),
@@ -109,8 +94,8 @@ enum WaylandKeys {
 
 /// The RemoteDesktop session: opened at a paste and, when its grant
 /// restores without a dialog, closed [`PORTAL_IDLE`] after the last one.
-/// A grant that cannot restore keeps its session for the paster's lifetime,
-/// so pastes never ask again.
+/// A grant that cannot restore, and KDE, keep its session for the paster's
+/// lifetime, so pastes never ask again.
 struct PortalSession {
     session: Option<Box<RemoteDesktop>>,
     last_paste: Instant,
@@ -147,6 +132,8 @@ pub(crate) enum Chord {
     SelectAll,
     Copy,
     Paste,
+    /// Return alone, after a paste (Labs › YOLO mode).
+    Return,
 }
 
 impl WaylandKeys {
@@ -202,7 +189,7 @@ impl WaylandKeys {
                     } else {
                         Duration::ZERO
                     };
-                    if started.restorable() {
+                    if started.restorable() && crate::linux::session::closes_idle_remote_desktop() {
                         let idle = Arc::downgrade(shared);
                         thread::spawn(move || close_when_idle(idle));
                     }
@@ -225,9 +212,22 @@ impl WaylandKeys {
 
 /// Whether this session pastes through the desktop's RemoteDesktop portal,
 /// whose dialog asks once before the first paste: Wayland without `wtype`'s
-/// virtual keyboard (GNOME, KDE).
+/// virtual keyboard (GNOME, KDE). Not where only `wtype` could paste: there is
+/// no portal dialog to ask through, so Settings names `wtype` instead (#3092).
 pub(crate) fn pastes_through_portal() -> bool {
-    LinuxSession::detect().is_wayland() && !wtype_pastes()
+    LinuxSession::detect().is_wayland() && !wtype_pastes() && !only_wtype_pastes()
+}
+
+/// Whether `wtype` is this desktop's only way to paste: the compositor offers
+/// the virtual keyboard but there is no RemoteDesktop portal (wlroots
+/// compositors with only the wlr and GTK portal backends). Probed once;
+/// neither changes within a session.
+fn only_wtype_pastes() -> bool {
+    static ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONLY.get_or_init(|| {
+        offers_virtual_keyboard()
+            && !crate::linux::portal::offers(crate::linux::remote_desktop::INTERFACE)
+    })
 }
 
 fn wtype_pastes() -> bool {
@@ -291,13 +291,18 @@ const WL_COPY: &str = "wl-copy";
 const WL_COPY_MISSING: &str =
     "wl-copy is not installed. Install the wl-clipboard package, then try again.";
 
+/// What a Wayland session warns with when only `wtype` could paste and it is
+/// missing: Hex copies each transcript and the person presses Ctrl+V.
+const WTYPE_MISSING: &str = "wtype is not installed, so Hex copies your words and you press Ctrl+V. Install the wtype package to paste automatically.";
+
 /// What Settings and `hex status` warn with while this Wayland session can't
-/// copy or paste at all.
+/// copy or paste at all, or can't paste on its own.
 pub(crate) fn missing_wayland_helper() -> Option<&'static str> {
     if !LinuxSession::detect().is_wayland() {
         return None;
     }
-    missing_wl_copy(std::env::var_os("PATH").as_deref())
+    let path = std::env::var_os("PATH");
+    missing_wl_copy(path.as_deref()).or_else(|| missing_wtype(path.as_deref(), only_wtype_pastes))
 }
 
 /// The notice Settings and `hex status` show while one runs.
@@ -312,6 +317,12 @@ pub(crate) fn listener_warning(running: bool) -> Option<String> {
 /// change the process environment.
 fn missing_wl_copy(path: Option<&OsStr>) -> Option<&'static str> {
     (!on_path_in(path, WL_COPY)).then_some(WL_COPY_MISSING)
+}
+
+/// `Some` when `path` has no executable `wtype` and `only_wtype` says nothing
+/// else could paste; asks `only_wtype` only while `wtype` is missing.
+fn missing_wtype(path: Option<&OsStr>, only_wtype: impl FnOnce() -> bool) -> Option<&'static str> {
+    (!on_path_in(path, "wtype") && only_wtype()).then_some(WTYPE_MISSING)
 }
 
 /// Fails before spawning a helper that isn't there, naming what to install.
@@ -338,6 +349,48 @@ fn copied_only(
     )
 }
 
+/// `path` as a `text/uri-list` entry: one absolute `file://` URI, CRLF
+/// terminated, with everything but unreserved characters and `/`
+/// percent-encoded.
+fn file_uri(path: &Path) -> Result<String> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| eyre!("not a UTF-8 path: {}", path.display()))?;
+    if !path.is_absolute() {
+        return Err(eyre!("not an absolute path: {}", path.display()));
+    }
+    let mut uri = String::from("file://");
+    for &byte in text.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/') {
+            uri.push(byte as char);
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri.push_str("\r\n");
+    Ok(uri)
+}
+
+/// The process's one paster for copies that outlive the call, such as a file
+/// on the clipboard: on X11 it serves the clipboard for as long as it lives,
+/// so what it copied stays pasteable. Built on first use from the saved
+/// terminal-paste preference.
+pub(crate) fn with_paster(use_it: impl FnOnce(&mut LinuxPaster) -> Result<()>) -> Result<()> {
+    static PASTER: Mutex<Option<LinuxPaster>> = Mutex::new(None);
+    let mut paster = PASTER.lock().unwrap_or_else(|error| error.into_inner());
+    if paster.is_none() {
+        let shift = crate::app_settings::AppSettings::load()
+            .map(|settings| settings.paste_with_shift)
+            .unwrap_or(false);
+        *paster = Some(LinuxPaster::new(
+            Arc::default(),
+            Arc::new(AtomicBool::new(shift)),
+            Default::default(),
+        )?);
+    }
+    use_it(paster.as_mut().expect("made above"))
+}
+
 impl LinuxPaster {
     pub(crate) fn new(
         stop: Arc<AtomicBool>,
@@ -362,17 +415,18 @@ impl LinuxPaster {
             keys,
             selection,
             restore: Arc::default(),
+            continuation: Continuation::default(),
+            settle: PasteSettleGate::default(),
         })
     }
 
     /// Puts `text` on the clipboard without pasting it. On X11 the clipboard
     /// is served for as long as this paster lives.
     pub(crate) fn copy(&mut self, text: &str) -> Result<()> {
+        self.settle.wait();
+        self.continuation.clear();
         let mut restore = self.restore.lock().unwrap_or_else(PoisonError::into_inner);
-        *restore = Restore {
-            generation: restore.generation.wrapping_add(1),
-            ..Restore::default()
-        };
+        restore.keep();
         match &mut self.backend {
             Backend::X11(paster) => {
                 let atoms = &paster.clipboard.getter.atoms;
@@ -391,6 +445,36 @@ impl LinuxPaster {
         }
     }
 
+    /// Puts `path` on the clipboard as a `text/uri-list` file, so a chat app
+    /// or agent attaches the file itself (Labs › Copy a capture as one file).
+    pub(crate) fn copy_file_uri(&mut self, path: &Path) -> Result<()> {
+        let uri = file_uri(path)?;
+        self.settle.wait();
+        let mut restore = self.restore.lock().unwrap_or_else(PoisonError::into_inner);
+        restore.keep();
+        match &mut self.backend {
+            Backend::X11(paster) => {
+                let target = paster
+                    .clipboard
+                    .getter
+                    .get_atom("text/uri-list")
+                    .wrap_err("could not name the X11 text/uri-list target")?;
+                let atoms = &paster.clipboard.getter.atoms;
+                paster
+                    .clipboard
+                    .store(atoms.clipboard, target, uri.as_bytes())
+                    .wrap_err("could not own the X11 clipboard")
+            }
+            Backend::Wayland(_) => {
+                require_wl_copy()?;
+                let mut copy = Command::new(WL_COPY);
+                copy.args(["--type", "text/uri-list"]);
+                run_helper(copy, uri.as_bytes(), &self.stop, HELPER_TIMEOUT)
+                    .wrap_err("could not own the Wayland clipboard; install wl-clipboard")
+            }
+        }
+    }
+
     /// Selects the focused field's text (Ctrl+A).
     pub(crate) fn select_all(&mut self) -> Result<()> {
         self.send_chord(Chord::SelectAll)
@@ -404,6 +488,7 @@ impl LinuxPaster {
     /// Empties the clipboard, so a copy that the focused app ignores cannot
     /// leave older text looking like a fresh selection.
     pub(crate) fn clear_clipboard(&self) -> Result<()> {
+        self.settle.wait();
         let selection = self.selection.current();
         // GNOME offers neither data-control protocol, so only wl-copy can
         // clear its clipboard; restoring an empty selection would fail.
@@ -424,16 +509,15 @@ impl LinuxPaster {
     /// there is one, or snapshots the clipboard now. `None` when Hex cannot
     /// read it; the job still runs, and its result stays on the clipboard.
     pub(crate) fn begin_clipboard_job(&mut self) -> Result<Option<Snapshot>> {
+        self.settle.wait();
         let selection = self.selection.current();
         let mut state = self.restore.lock().unwrap_or_else(PoisonError::into_inner);
         // The lock keeps a scheduled restore from putting its original back
         // between this cancel and the snapshot. Only a clipboard that still
         // holds the earlier paste keeps that paste's original.
-        let pending_holds = state
-            .inserted
-            .as_ref()
-            .is_some_and(|(mime, bytes)| selection.holds(mime.wayland(), bytes));
-        if let Some(original) = state.begin(pending_holds) {
+        if let Some(original) =
+            state.take_pending(|(mime, bytes)| selection.holds(mime.wayland(), bytes))
+        {
             return Ok(Some(original));
         }
         match selection.snapshot() {
@@ -446,6 +530,12 @@ impl LinuxPaster {
                 Ok(None)
             }
         }
+    }
+
+    /// The session's clipboard, for a reader that outlives this borrow
+    /// (Labs › Clipboard phrase).
+    pub(crate) fn clipboard(&self) -> Selection {
+        self.selection
     }
 
     /// The clipboard's plain text, bounded and within the read deadline.
@@ -461,16 +551,30 @@ impl LinuxPaster {
 
     /// Puts a [`Self::begin_clipboard_job`] snapshot back.
     pub(crate) fn restore(&self, snapshot: Snapshot) -> Result<()> {
+        self.settle.wait();
         self.selection.current().restore(snapshot)
     }
 
-    /// Sends Ctrl+A, Ctrl+C, or Ctrl+V through this session's key path.
+    /// Labs › YOLO mode: presses Return after a paste, once the
+    /// paste has had [`crate::dictation::yolo_mode::SETTLE`] to land.
+    pub(crate) fn press_return(&mut self) -> Result<()> {
+        // Return sends the message, so the next dictation starts a new one.
+        self.continuation.clear();
+        thread::sleep(crate::dictation::yolo_mode::SETTLE);
+        self.send_chord(Chord::Return)
+    }
+
+    /// Sends Ctrl+A, Ctrl+C, Ctrl+V, or Return through this session's key
+    /// path.
     fn send_chord(&mut self, chord: Chord) -> Result<()> {
+        // Ctrl+A or Ctrl+C right after a paste could reach the target before
+        // it read the paste.
+        self.settle.wait();
         match &mut self.backend {
             Backend::X11(paster) => paster.chord(chord, &self.stop, &self.keys),
             Backend::Wayland(wayland) => {
                 self.keys.settle(&self.stop)?;
-                wayland.send(&self.stop, chord, false)
+                activity::sending(|| wayland.send(&self.stop, chord, false))
             }
         }
     }
@@ -479,7 +583,37 @@ impl LinuxPaster {
         if text.trim().is_empty() {
             return Err(eyre!("refusing to paste an empty transcript"));
         }
-        self.paste_as(Mime::Text, text.as_bytes(), None, shift)
+        // Read as the paste commits, so the toggle applies at once. A kept
+        // paste snapshots nothing and restores nothing, and an earlier
+        // paste's pending restore stands down.
+        let keep = crate::labs::keep_on_clipboard();
+        self.paste_as(Mime::Text, text.as_bytes(), None, shift, keep)
+    }
+
+    /// Pastes a dictation, joined onto the one before it when the person
+    /// did nothing in between, as macOS and Windows join them. Only where
+    /// [`activity`] reports their input; elsewhere it pastes as is. A
+    /// `standalone` paste neither joins the previous one nor leaves a
+    /// continuation for the next (Labs › Signature).
+    pub(crate) fn paste_dictation(
+        &mut self,
+        text: &str,
+        shift: bool,
+        standalone: bool,
+    ) -> Result<()> {
+        let Some(revision) = activity::revision() else {
+            return self.paste(text, shift);
+        };
+        let joinable = !standalone;
+        let text = self
+            .continuation
+            .join(revision, joinable, text)
+            .unwrap_or_else(|| text.to_string());
+        self.paste(&text, shift)?;
+        // Only a paste that reached the app is continued by the next one, and
+        // a standalone paste ends the continuation instead.
+        self.continuation.record(revision, joinable, text);
+        Ok(())
     }
 
     /// Pastes over a typed-text selection, then puts `original` back: the
@@ -488,63 +622,69 @@ impl LinuxPaster {
         if text.trim().is_empty() {
             return Err(eyre!("refusing to paste an empty transformation"));
         }
-        self.paste_as(Mime::Text, text.as_bytes(), Some(original), false)
+        self.paste_as(Mime::Text, text.as_bytes(), Some(original), false, false)
     }
 
     /// Pastes a PNG (a capture's contact sheet) where the focus is, as the
     /// Mac's capture Paste does before its summary.
     pub(crate) fn paste_png(&mut self, png: &[u8]) -> Result<()> {
-        self.paste_as(Mime::Png, png, None, false)
+        self.paste_as(Mime::Png, png, None, false, false)
     }
 
     /// Pastes through the clipboard, then puts the previous clipboard back
     /// unless something newer replaced the paste first. `original` is the
     /// clipboard a typed-text job saved before it copied the selection.
     /// `shift` asks for Ctrl+Shift+V whatever the saved Terminal paste
-    /// setting says.
+    /// setting says. `keep` leaves the paste on the clipboard instead of
+    /// restoring it (Labs › Keep dictation on clipboard).
     fn paste_as(
         &mut self,
         mime: Mime,
         bytes: &[u8],
         original: Option<Snapshot>,
         shift: bool,
+        keep: bool,
     ) -> Result<()> {
+        // Whatever this inserts, a dictation after it no longer follows the
+        // last one; a dictation's own paste records itself afterwards.
+        self.continuation.clear();
         let restore = self.restore.clone();
+        // The previous paste keeps the selection until its window ends.
+        self.settle.wait();
         let selection = self.selection.current();
         let mut state = restore.lock().unwrap_or_else(PoisonError::into_inner);
-        state.generation = state.generation.wrapping_add(1);
-        // A paste before the previous one restored keeps that one's original.
-        let previous_pending = state
-            .inserted
-            .take()
-            .is_some_and(|(mime, bytes)| selection.holds(mime.wayland(), &bytes));
-        if let Some(original) = original {
-            state.original = Some(original);
-        } else if !previous_pending {
-            state.original = match selection.snapshot() {
-                Ok(snapshot) => Some(snapshot),
-                Err(error) => {
-                    tracing::info!(
-                        error = format!("{error:#}"),
-                        "not restoring the clipboard after this paste"
-                    );
-                    None
-                }
-            };
+        if keep {
+            state.keep();
+        } else {
+            state.prepare(
+                original,
+                |(mime, bytes)| selection.holds(mime.wayland(), bytes),
+                || match selection.snapshot() {
+                    Ok(snapshot) => Some(snapshot),
+                    Err(error) => {
+                        tracing::info!(
+                            error = format!("{error:#}"),
+                            "not restoring the clipboard after this paste"
+                        );
+                        None
+                    }
+                },
+            );
         }
         let result = self.send_paste(mime, bytes, shift);
-        if result.is_ok() {
-            state.inserted = Some((mime, bytes.to_vec()));
-            schedule_restore(restore.clone(), state.generation, selection);
-        } else {
+        // The target requests the selection after the shortcut, so the next
+        // transcript waits before replacing it. A bounded settling policy,
+        // not an ACK; a lone paste returns at once.
+        self.settle.posted(Instant::now());
+        if result.is_err() {
             // A paste that only reached the clipboard leaves the transcript
             // there for Ctrl+V; a typed-text job restores its own original.
-            state.failed();
+            state.clear_pending();
+        } else if !keep {
+            let generation = state.commit((mime, bytes.to_vec()));
+            schedule_restore(restore.clone(), generation, selection);
         }
         drop(state);
-        // Give the target time to request the selection before the next queued
-        // transcript replaces it. This is a bounded settling policy, not an ACK.
-        thread::sleep(PASTE_SETTLE);
         result
     }
 
@@ -563,8 +703,7 @@ impl LinuxPaster {
                 // wl-copy's parent exits only after the selection is installed.
                 // Never read a pipe inherited by its clipboard-serving daemon.
                 self.keys.settle(&self.stop)?;
-                wayland
-                    .send(&self.stop, Chord::Paste, paste_with_shift)
+                activity::sending(|| wayland.send(&self.stop, Chord::Paste, paste_with_shift))
                     .map_err(|error| copied_only(error, paste_with_shift))?;
             }
         }
@@ -576,24 +715,23 @@ impl LinuxPaster {
 /// read the paste, if no later paste, copy, or other client replaced it.
 fn schedule_restore(restore: Arc<Mutex<Restore>>, generation: u64, selection: Selection) {
     thread::spawn(move || {
-        thread::sleep(RESTORE_DELAY);
+        thread::sleep(CLIPBOARD_RESTORE_DELAY);
         let mut state = restore.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.generation != generation {
-            return;
-        }
-        let (Some((mime, bytes)), Some(original)) = (state.inserted.take(), state.original.take())
-        else {
-            return;
-        };
-        if !selection.holds(mime.wayland(), &bytes) {
-            tracing::debug!("the clipboard changed after the paste; leaving it");
-            return;
-        }
-        if let Err(error) = selection.restore(original) {
-            tracing::warn!(
-                error = format!("{error:#}"),
-                "could not restore the clipboard after a paste"
-            );
+        match state.decide_restore(generation, |(mime, bytes)| {
+            selection.holds(mime.wayland(), bytes)
+        }) {
+            RestoreDecision::Restore(original) => {
+                if let Err(error) = selection.restore(original) {
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "could not restore the clipboard after a paste"
+                    );
+                }
+            }
+            RestoreDecision::ChangedExternally => {
+                tracing::debug!("the clipboard changed after the paste; leaving it");
+            }
+            RestoreDecision::Superseded | RestoreDecision::NothingToRestore => {}
         }
     });
 }
@@ -641,13 +779,18 @@ impl X11Paster {
         })
     }
 
-    /// Sends Ctrl+A, Ctrl+C, or Ctrl+V without touching the clipboard.
+    /// Sends Ctrl+A, Ctrl+C, Ctrl+V, or Return without touching the
+    /// clipboard.
     fn chord(&mut self, chord: Chord, stop: &AtomicBool, keys: &ShortcutKeys) -> Result<()> {
         self.wait_for_modifier_release(stop, keys)?;
         let key = match chord {
             Chord::SelectAll => self.keymap.keycode(XK_A)?,
             Chord::Copy => self.keymap.keycode(XK_C)?,
             Chord::Paste => self.v,
+            Chord::Return => {
+                let key = self.keymap.keycode(XK_RETURN)?;
+                return self.send_keys(&[(KEY_PRESS, key), (KEY_RELEASE, key)]);
+            }
         };
         self.send_keys(&[
             (KEY_PRESS, self.control),
@@ -761,6 +904,7 @@ impl X11Paster {
 const EVDEV_KEY_A: usize = 30;
 const EVDEV_KEY_C: usize = 46;
 const EVDEV_KEY_V: usize = 47;
+const EVDEV_KEY_ENTER: usize = 28;
 
 fn chord_keys(chord: Chord, with_shift: bool) -> Vec<String> {
     let (key, evdev, shift) = match chord {
@@ -768,7 +912,9 @@ fn chord_keys(chord: Chord, with_shift: bool) -> Vec<String> {
         Chord::Copy => ("c", EVDEV_KEY_C, false),
         // Only a paste reads the terminal-paste preference.
         Chord::Paste => ("v", EVDEV_KEY_V, with_shift),
+        Chord::Return => ("Return", EVDEV_KEY_ENTER, false),
     };
+    let control = chord != Chord::Return;
     // wtype numbers its keymap in order of first use from evdev code 1, so a
     // bare `-k v` sends evdev 1 (Escape in the standard keymap). Hyprland
     // reads virtual-keyboard keys through its configured layout to match
@@ -779,7 +925,9 @@ fn chord_keys(chord: Chord, with_shift: bool) -> Vec<String> {
     let mut keys: Vec<String> = (0..evdev - 1)
         .flat_map(|index| ["-p".to_owned(), format!("U{:04X}", 0x2460 + index)])
         .collect();
-    keys.extend(["-M".to_owned(), "ctrl".to_owned()]);
+    if control {
+        keys.extend(["-M".to_owned(), "ctrl".to_owned()]);
+    }
     if shift {
         keys.extend(["-M".to_owned(), "shift".to_owned()]);
     }
@@ -787,7 +935,9 @@ fn chord_keys(chord: Chord, with_shift: bool) -> Vec<String> {
     if shift {
         keys.extend(["-m".to_owned(), "shift".to_owned()]);
     }
-    keys.extend(["-m".to_owned(), "ctrl".to_owned()]);
+    if control {
+        keys.extend(["-m".to_owned(), "ctrl".to_owned()]);
+    }
     // GTK 3's reverse keymap lookup skips the final keycode. Keep the key
     // before a neutral VoidSymbol release so its shortcut remains discoverable
     // (#28).
@@ -906,6 +1056,19 @@ mod tests {
         command
     }
 
+    #[test]
+    fn a_file_is_one_percent_encoded_uri_list_line() {
+        assert_eq!(
+            file_uri(Path::new("/home/me/Scrawl 1/12.scrawl.slim.zip")).unwrap(),
+            "file:///home/me/Scrawl%201/12.scrawl.slim.zip\r\n"
+        );
+        assert_eq!(
+            file_uri(Path::new("/tmp/%s#?")).unwrap(),
+            "file:///tmp/%25s%23%3F\r\n"
+        );
+        assert!(file_uri(Path::new("relative/file")).is_err());
+    }
+
     /// A typed-text job may start while a dictation paste still waits to
     /// restore: it must cancel that restore and keep its original, not
     /// snapshot the transcript the paste left behind.
@@ -915,36 +1078,37 @@ mod tests {
             "text/plain;charset=utf-8".into(),
             b"before the dictation".to_vec(),
         )]);
-        let mut restore = Restore {
-            generation: 7,
-            original: Some(original.clone()),
-            inserted: Some((Mime::Text, b"the dictation".to_vec())),
-        };
-        assert_eq!(restore.begin(true), Some(original));
-        assert_eq!(restore.generation, 8, "the pending restore is cancelled");
-        assert!(restore.inserted.is_none());
-        assert!(restore.original.is_none());
-        assert_eq!(restore.begin(true), None);
+        let mut restore = Restore::default();
+        restore.prepare(Some(original.clone()), |_| false, || None);
+        let pending = restore.commit((Mime::Text, b"the dictation".to_vec()));
+        assert_eq!(restore.take_pending(|_| true), Some(original));
+        assert_eq!(
+            restore.decide_restore(pending, |_| true),
+            RestoreDecision::Superseded,
+            "the pending restore is cancelled"
+        );
+        assert_eq!(restore.take_pending(|_| true), None);
     }
 
     /// A dictation paste that only reached the clipboard leaves its
     /// transcript there for Ctrl+V: nothing is put back over it.
     #[test]
     fn a_failed_dictation_paste_leaves_the_transcript_on_the_clipboard() {
-        let mut restore = Restore {
-            generation: 2,
-            original: Some(Snapshot::Wayland(vec![(
+        let mut restore = Restore::default();
+        let generation = restore.prepare(
+            Some(Snapshot::Wayland(vec![(
                 "text/plain;charset=utf-8".into(),
                 b"before the dictation".to_vec(),
             )])),
-            inserted: Some((Mime::Text, b"the dictation".to_vec())),
-        };
-        restore.failed();
-        assert!(
-            restore.original.is_none(),
+            |_| false,
+            || None,
+        );
+        restore.clear_pending();
+        assert_eq!(
+            restore.decide_restore(generation, |_| true),
+            RestoreDecision::NothingToRestore,
             "nothing is restored over the transcript"
         );
-        assert!(restore.inserted.is_none());
     }
 
     /// If something newer replaced the transcript, a new job snapshots that
@@ -955,14 +1119,34 @@ mod tests {
             "text/plain;charset=utf-8".into(),
             b"before the dictation".to_vec(),
         )]);
-        let mut restore = Restore {
-            generation: 3,
-            original: Some(stale),
-            inserted: Some((Mime::Text, b"the dictation".to_vec())),
-        };
-        assert_eq!(restore.begin(false), None);
-        assert_eq!(restore.generation, 4);
-        assert!(restore.original.is_none());
+        let mut restore = Restore::default();
+        restore.prepare(Some(stale), |_| false, || None);
+        let pending = restore.commit((Mime::Text, b"the dictation".to_vec()));
+        assert_eq!(restore.take_pending(|_| false), None);
+        assert_eq!(
+            restore.decide_restore(pending, |_| true),
+            RestoreDecision::Superseded
+        );
+    }
+
+    /// Labs › Keep dictation on clipboard: a kept paste cancels the restore
+    /// an earlier paste left pending and keeps nothing to put back, so a
+    /// later restoring paste cannot bring an older clipboard back.
+    #[test]
+    fn a_kept_paste_stands_down_the_pending_restore() {
+        let stale = Snapshot::Wayland(vec![(
+            "text/plain;charset=utf-8".into(),
+            b"before the dictation".to_vec(),
+        )]);
+        let mut restore = Restore::default();
+        restore.prepare(Some(stale), |_| false, || None);
+        let pending = restore.commit((Mime::Text, b"the dictation".to_vec()));
+        restore.keep();
+        assert_eq!(
+            restore.decide_restore(pending, |_| true),
+            RestoreDecision::Superseded,
+            "the pending restore is cancelled"
+        );
     }
 
     #[test]
@@ -983,6 +1167,27 @@ mod tests {
         assert_eq!(
             missing_wl_copy(Some(directory.as_os_str())),
             Some(WL_COPY_MISSING)
+        );
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn a_missing_wtype_is_named_only_where_nothing_else_pastes() {
+        let nowhere = Some(OsStr::new("/hex-test-no-such-directory"));
+        assert_eq!(missing_wtype(nowhere, || true), Some(WTYPE_MISSING));
+        // A RemoteDesktop portal or no virtual keyboard: the portal pastes.
+        assert_eq!(missing_wtype(nowhere, || false), None);
+
+        let directory = std::env::temp_dir().join(format!("hex-wtype-path-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let helper = directory.join("wtype");
+        std::fs::write(&helper, b"").unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            missing_wtype(Some(directory.as_os_str()), || unreachable!(
+                "wtype is installed"
+            )),
+            None
         );
         let _ = std::fs::remove_dir_all(directory);
     }
@@ -1046,6 +1251,18 @@ mod tests {
                     ["-M", "ctrl", "-k", key, "-m", "ctrl", "-p", "VoidSymbol"]
                 );
             }
+        }
+    }
+
+    /// Labs › YOLO mode: Return alone, on `KEY_ENTER`, with no
+    /// Ctrl and whatever the paste preference.
+    #[test]
+    fn return_sends_no_modifier() {
+        for with_shift in [false, true] {
+            assert_eq!(
+                chord_keys(Chord::Return, with_shift)[(EVDEV_KEY_ENTER - 1) * 2..],
+                ["-k", "Return", "-p", "VoidSymbol"]
+            );
         }
     }
 
@@ -1248,10 +1465,32 @@ mod tests {
         wait_for("GTK to receive the second transcript", &mut || {
             std::fs::read_to_string(&path).unwrap_or_default() == twice
         });
-        thread::sleep(RESTORE_DELAY * 2);
+        thread::sleep(CLIPBOARD_RESTORE_DELAY * 2);
         assert!(
             !wl_paste(&["--list-types"]).status.success(),
             "the transcript stayed on a clipboard that was empty"
         );
+
+        // Labs › Keep dictation on clipboard: the dictation stays, and the
+        // clipboard it replaced never comes back.
+        Selection::Wayland
+            .restore(Snapshot::Wayland(original.clone()))
+            .unwrap();
+        crate::labs::apply(&crate::app_settings::LabsSettings {
+            keep_on_clipboard: true,
+            ..crate::app_settings::LabsSettings::default()
+        });
+        paster.paste(expected, false).unwrap();
+        let thrice = expected.repeat(3);
+        wait_for("GTK to receive the kept transcript", &mut || {
+            std::fs::read_to_string(&path).unwrap_or_default() == thrice
+        });
+        thread::sleep(CLIPBOARD_RESTORE_DELAY * 2);
+        let kept = wl_paste(&["--no-newline", "--type", "text/plain;charset=utf-8"]);
+        assert!(
+            kept.status.success() && kept.stdout == expected.as_bytes(),
+            "a kept paste left the transcript on the clipboard"
+        );
+        crate::labs::apply(&crate::app_settings::LabsSettings::default());
     }
 }

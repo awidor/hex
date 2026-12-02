@@ -18,7 +18,7 @@ const NOTE_FROM_BOTTOM: f32 = 40.0;
 /// most. From the practice on, where macOS first shows the mic in use, why
 /// it stays on.
 pub(super) fn note(p: Paint, s: &Onboard) -> Option<El> {
-    match s.step {
+    match s.step() {
         Step::Key | Step::Microphone => Some(foot(
             "first-note",
             marked(

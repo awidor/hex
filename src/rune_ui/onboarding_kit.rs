@@ -5,8 +5,7 @@
 //! - [`gpu_stage`] & [`hud_stage`]: flat Rune UI + Hex's real `Dot scope`
 //!   phosphor dot-matrix HUD (`IndicatorModel` + `rune_hud::Painter` on
 //!   `rune_hud.wgsl`).
-//! - [`hex_meter`]: the thin single-hexagon mark (`t573` Hairline) and the
-//!   logo `"Hex is ready"` builds.
+//! - [`hex_meter`]: the thin single-hexagon progress ring (`t573` Hairline).
 //! - [`cards`]: example macOS notifications to answer, drawn on theme tokens.
 //! - [`field_text`]: a reply laid out by hand, for a caret mid-line and
 //!   the slots words fly into.
@@ -18,7 +17,7 @@
 //! - [`sfx`]: four auditionable typing sound candidates (`Taptic tick`,
 //!   `Muted felt`, `Soft warm`, `Silent typing`), shortcut keycap clicks,
 //!   motion cues, and Hex's `#292` `feedback` tones.
-//! - [`mic_line`]: the microphone's level and selector capsule.
+//! - [`mic`] & [`mic_line`]: microphone level bars and selector capsule.
 //! - [`landing`]: shared typography, zero-bounce transitions, and `"Hex is ready"`.
 
 mod cards;
@@ -52,6 +51,5 @@ mod triumph;
 mod typing;
 mod versus;
 
-pub(crate) use game::add as game;
 pub(super) use stories::Onboard;
-pub(crate) use stories::{add as stories, set_live_window};
+pub(crate) use stories::set_live_window;

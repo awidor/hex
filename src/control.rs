@@ -12,6 +12,9 @@ pub(crate) mod dashboard;
 pub(crate) mod developer_control;
 #[cfg(not(target_os = "macos"))]
 pub(crate) mod host;
+/// `hex meetings record|stop` and `hex status`'s meeting state, as the
+/// state the app mirrors answers them.
+pub(crate) mod meetings;
 pub mod settings;
 pub(crate) mod transcript_cli;
 
@@ -24,7 +27,7 @@ use crate::dictation::vocabulary::{self, VocabularyEntry};
 
 /// The wire version of [`ControlRequest`] and [`ControlResponse`]. A change
 /// that breaks either shape increments it.
-pub const CONTROL_VERSION: u32 = 5;
+pub const CONTROL_VERSION: u32 = 7;
 
 /// What a capture command does. Commands are idempotent: starting while
 /// recording or stopping while idle changes nothing and succeeds.
@@ -101,6 +104,9 @@ pub enum ControlCommand {
     /// Labs › Transform typed text (Linux): runs the focused field's text
     /// through its Output steps and replaces it, as its shortcut does.
     TypedText,
+    /// Labs › Model switch shortcut: swaps the dictation language with the
+    /// saved other one, as its shortcut does.
+    ModelSwitch,
     /// Labs › Screenshots (macOS): the display under the pointer, or with
     /// `pick` the picker its shortcut opens.
     Screenshot {
@@ -113,6 +119,12 @@ pub enum ControlCommand {
     },
     MeetingStop,
     MeetingCopyLast,
+    /// Move a finished meeting to the Trash, as the Meetings pane's Delete
+    /// does: its exported Markdown and notes file, then its recording folder.
+    MeetingDelete {
+        /// The exact id `hex meetings list --json` prints.
+        id: String,
+    },
     SettingsGet {
         #[serde(default)]
         key: Option<String>,
@@ -126,7 +138,6 @@ pub enum ControlCommand {
         values: serde_json::Map<String, serde_json::Value>,
     },
     ModelList,
-    /// Sets the language Scribe is told to expect. `model` is `scribe_v3`.
     ModelUse {
         model: String,
         #[serde(default)]
@@ -138,16 +149,8 @@ pub enum ControlCommand {
     },
     WindowHide,
     /// Replay the first-run onboarding in the window (dev, test, and local
-    /// builds); settings, history, the API key, and permissions stay.
+    /// builds); settings, history, models, and permissions stay.
     OnboardingReset,
-    /// Open the window on a playground story (Labs).
-    WindowStory {
-        story: String,
-        #[serde(default)]
-        variant: Option<String>,
-        #[serde(default)]
-        play: bool,
-    },
     HistoryClear,
     CheckForUpdates,
     /// Report Launch at Login, or turn it on or off.
@@ -286,6 +289,19 @@ impl From<ControlError> for ControlReply {
     }
 }
 
+/// `hex meetings delete`: the meeting module's typed answer as a reply, so
+/// the refusal codes travel with the reply the wire and the CLI print.
+pub fn meeting_deleted(
+    answer: Result<crate::meeting::TrashedMeeting, crate::meeting::DeleteError>,
+) -> ControlReply {
+    match answer {
+        Ok(meeting) => {
+            ControlReply::done(format!("Deleted “{}”; moved to the Trash", meeting.title))
+        }
+        Err(error) => ControlReply::error(error.code(), error.message()),
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct ControlResponse {
     pub version: u32,
@@ -335,6 +351,10 @@ pub struct ScrawlCaptureOutcome {
     /// Spans of a written capture's audio that went missing.
     #[serde(default)]
     pub gaps: Option<usize>,
+    /// Where a written capture's audio stops (ms on its clock), when Hex had
+    /// to stop keeping it; the rest is silence.
+    #[serde(default)]
+    pub audio_stopped_at_ms: Option<u64>,
     /// Why a written capture has no transcript: `no_audio`, or the engine's
     /// reason.
     #[serde(default)]
@@ -376,6 +396,10 @@ pub struct ScrawlCaptureDetail {
     pub note: Option<String>,
     /// Why there is no transcript although there was audio.
     pub missing_transcript: Option<String>,
+    /// Where the capture's audio stops (ms on its clock), when Hex had to
+    /// stop keeping it; the rest is silence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_stopped_at_ms: Option<u64>,
     pub marks: usize,
     pub keyframes: usize,
     pub video: Option<std::path::PathBuf>,
@@ -401,6 +425,8 @@ impl ControlError {
 
 /// How long `hex dictation stop --print` waits for its transcript.
 pub const PRINT_WAIT: Duration = Duration::from_secs(60);
+/// How long `hex dictation start --print` waits for its dictation to end.
+pub const PRINT_START_WAIT: Duration = Duration::from_secs(31 * 60);
 /// How long the app may take to carry out any other control command.
 const CONTROL_DEADLINE: Duration = Duration::from_secs(10);
 
@@ -408,38 +434,55 @@ impl ControlCommand {
     /// How long a transport waits for the app's answer to this command.
     pub fn deadline(&self) -> Duration {
         match self {
+            Self::Dictation {
+                action: CaptureAction::Start,
+                print: true,
+                ..
+            } => PRINT_START_WAIT + Duration::from_secs(5),
             Self::Dictation { print: true, .. } => PRINT_WAIT + Duration::from_secs(5),
             _ => CONTROL_DEADLINE,
         }
     }
 }
 
-/// What a printing stop gets back from the listener once its dictation
-/// finishes: the transcript, processed as a paste would be, or why there is
-/// none. A printed transcript is never pasted.
-#[derive(Debug, Eq, PartialEq)]
+/// What a printing start or stop gets back from the listener once its
+/// dictation finishes: the transcript, processed as a paste would be, or why
+/// there is none. A printed transcript is never pasted.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PrintedTranscript {
     Text(String),
     NoSpeech,
+    /// The recording was cancelled before it finished.
+    Cancelled,
     /// The Linux and Windows listeners stop by themselves without a recording.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     NotRecording,
     Failed(String),
 }
 
-/// The one-shot channel a printing stop rides through the listener's queue.
+/// The channel a printing start or stop rides through the listener's queue.
+/// One transcript can answer more than one command: a `stop --print` of a
+/// print-only dictation joins the start's reply.
 #[derive(Clone, Debug)]
-pub struct PrintReply(SyncSender<PrintedTranscript>);
+pub struct PrintReply(Vec<SyncSender<PrintedTranscript>>);
 
 impl PrintReply {
     pub fn channel() -> (Self, Receiver<PrintedTranscript>) {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        (Self(sender), receiver)
+        (Self(vec![sender]), receiver)
     }
 
-    /// Answers the waiting command; one that gave up is not told.
+    /// Answers both this reply's command and `other`'s with one transcript.
+    pub fn join(mut self, other: Self) -> Self {
+        self.0.extend(other.0);
+        self
+    }
+
+    /// Answers every waiting command; one that gave up is not told.
     pub fn send(self, transcript: PrintedTranscript) {
-        let _ = self.0.send(transcript);
+        for reply in self.0 {
+            let _ = reply.send(transcript.clone());
+        }
     }
 }
 
@@ -459,6 +502,9 @@ pub fn await_printed(receiver: &Receiver<PrintedTranscript>, wait: Duration) -> 
         Ok(PrintedTranscript::Text(text)) => ControlReply::Transcript { text },
         Ok(PrintedTranscript::NoSpeech) => {
             ControlReply::error("no-speech", "no speech was recorded; nothing to print")
+        }
+        Ok(PrintedTranscript::Cancelled) => {
+            ControlReply::error("failed", "the dictation was cancelled; nothing to print")
         }
         Ok(PrintedTranscript::NotRecording) => ControlReply::error(
             "not-recording",
@@ -481,16 +527,16 @@ pub fn await_printed(receiver: &Receiver<PrintedTranscript>, wait: Duration) -> 
     }
 }
 
-/// The action a request asks for; `print` applies only to `stop`.
+/// The action a request asks for; `print` applies only to `start` and `stop`.
 pub fn check_flags(
     action: CaptureAction,
     print: bool,
     raw: bool,
 ) -> Result<CaptureAction, ControlError> {
-    if print && action != CaptureAction::Stop {
+    if print && !matches!(action, CaptureAction::Start | CaptureAction::Stop) {
         return Err(ControlError::new(
             "invalid-value",
-            "--print works only with `hex dictation stop`",
+            "--print works only with `hex dictation start` and `hex dictation stop`",
         ));
     }
     if raw && !matches!(action, CaptureAction::Start | CaptureAction::Toggle) {
@@ -640,7 +686,7 @@ impl From<CaptureSnapshot> for CaptureReport {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct MeetingReport {
-    /// idle, starting, recording, or transcribing.
+    /// idle, starting, recording, stopping, or transcribing.
     pub state: String,
     pub title: Option<String>,
     pub elapsed_seconds: Option<u64>,
@@ -858,12 +904,16 @@ pub fn check_quit(
         return Ok(());
     }
     if meeting.state != "idle" {
+        // A stop under way has nothing to stop, and a transcription has
+        // already begun: both finish before Hex can quit with them saved.
+        let advice = if matches!(meeting.state.as_str(), "stopping" | "transcribing") {
+            "wait for it to finish, or pass --force"
+        } else {
+            "stop it first (`hex meetings stop`) or pass --force"
+        };
         return Err(ControlError::new(
             "meeting-active",
-            format!(
-                "a meeting is {}; stop it first (`hex meetings stop`) or pass --force",
-                meeting.state
-            ),
+            format!("a meeting is {}; {advice}", meeting.state),
         ));
     }
     match capture {
@@ -975,15 +1025,51 @@ mod tests {
             await_printed(&printed, wait),
             ControlReply::Error { code, .. } if code == "failed"
         ));
-        // Only `stop` prints, and older requests without the field still parse.
-        assert!(check_flags(CaptureAction::Start, true, false).is_err());
+        // A joined reply answers every waiting command with one transcript.
+        let (start, started) = PrintReply::channel();
+        let (stop, stopped) = PrintReply::channel();
+        start
+            .join(stop)
+            .send(PrintedTranscript::Text("Ship it.".into()));
+        for printed in [&started, &stopped] {
+            assert_eq!(
+                await_printed(printed, wait),
+                ControlReply::Transcript {
+                    text: "Ship it.".into()
+                }
+            );
+        }
+        // Both start and stop print; toggle and cancel take no flag.
+        assert!(check_flags(CaptureAction::Start, true, false).is_ok());
+        assert!(check_flags(CaptureAction::Start, true, true).is_ok());
         assert!(check_flags(CaptureAction::Stop, true, false).is_ok());
+        assert!(check_flags(CaptureAction::Toggle, true, false).is_err());
+        assert!(check_flags(CaptureAction::Cancel, true, false).is_err());
         assert!(check_flags(CaptureAction::Toggle, false, true).is_ok());
         assert!(check_flags(CaptureAction::Stop, false, true).is_err());
+        // A printing start waits for the dictation, not for a paste.
         assert_eq!(
-            serde_json::from_str::<ControlRequest>(
-                r#"{"version":5,"command":"dictation","action":"stop"}"#
-            )
+            ControlCommand::Dictation {
+                action: CaptureAction::Start,
+                print: true,
+                raw: false,
+            }
+            .deadline(),
+            PRINT_START_WAIT + Duration::from_secs(5)
+        );
+        assert_eq!(
+            ControlCommand::Dictation {
+                action: CaptureAction::Stop,
+                print: true,
+                raw: false,
+            }
+            .deadline(),
+            PRINT_WAIT + Duration::from_secs(5)
+        );
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&format!(
+                r#"{{"version":{CONTROL_VERSION},"command":"dictation","action":"stop"}}"#
+            ))
             .unwrap()
             .command,
             ControlCommand::Dictation {
@@ -997,9 +1083,9 @@ mod tests {
     /// `cancel` discards the recording, and takes neither flag.
     #[test]
     fn cancel_parses_and_takes_no_flags() {
-        let cancel = serde_json::from_str::<ControlRequest>(
-            r#"{"version":5,"command":"dictation","action":"cancel"}"#,
-        )
+        let cancel = serde_json::from_str::<ControlRequest>(&format!(
+            r#"{{"version":{CONTROL_VERSION},"command":"dictation","action":"cancel"}}"#
+        ))
         .unwrap();
         let ControlCommand::Dictation { action, .. } = cancel.command else {
             panic!("a dictation command");
@@ -1049,6 +1135,9 @@ mod tests {
             },
             ControlCommand::MeetingStop,
             ControlCommand::MeetingCopyLast,
+            ControlCommand::MeetingDelete {
+                id: "1790000500000-1002".into(),
+            },
             ControlCommand::SettingsGet { key: None },
             ControlCommand::SettingsSet {
                 key: "release_microphone_while_idle".into(),
@@ -1067,11 +1156,6 @@ mod tests {
             },
             ControlCommand::WindowHide,
             ControlCommand::OnboardingReset,
-            ControlCommand::WindowStory {
-                story: "HUD/Processing".into(),
-                variant: Some("2".into()),
-                play: true,
-            },
             ControlCommand::HistoryClear,
             ControlCommand::CheckForUpdates,
             ControlCommand::LaunchAtLogin {
@@ -1088,9 +1172,10 @@ mod tests {
         ] {
             round_trip_request(command);
         }
-        let request: ControlRequest =
-            serde_json::from_str(r#"{"version":5,"command":"vocabulary-add","term":"Rune"}"#)
-                .unwrap();
+        let request: ControlRequest = serde_json::from_str(&format!(
+            r#"{{"version":{CONTROL_VERSION},"command":"vocabulary-add","term":"Rune"}}"#
+        ))
+        .unwrap();
         assert_eq!(
             request.command,
             ControlCommand::VocabularyAdd {
@@ -1144,25 +1229,44 @@ mod tests {
         .unwrap();
         assert_eq!(
             json,
-            serde_json::json!({"version": 5, "command": "meeting-record", "title": "Standup"})
+            serde_json::json!({"version": CONTROL_VERSION, "command": "meeting-record",
+                "title": "Standup"})
+        );
+        // A meeting delete names its id, and nothing else.
+        let json = serde_json::to_value(ControlRequest::new(ControlCommand::MeetingDelete {
+            id: "1790000500000-1002".into(),
+        }))
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"version": CONTROL_VERSION, "command": "meeting-delete",
+                "id": "1790000500000-1002"})
         );
         // Optional fields may be left out.
-        let request: ControlRequest =
-            serde_json::from_str(r#"{"version":5,"command":"quit"}"#).unwrap();
+        let request: ControlRequest = serde_json::from_str(&format!(
+            r#"{{"version":{CONTROL_VERSION},"command":"quit"}}"#
+        ))
+        .unwrap();
         assert_eq!(request.command, ControlCommand::Quit { force: false });
-        assert!(serde_json::from_str::<ControlRequest>(r#"{"version":5,"command":"x"}"#).is_err());
-        let capture: ControlRequest =
-            serde_json::from_str(r#"{"version":5,"command":"scrawl-capture","action":"stop"}"#)
-                .unwrap();
+        assert!(
+            serde_json::from_str::<ControlRequest>(&format!(
+                r#"{{"version":{CONTROL_VERSION},"command":"x"}}"#
+            ))
+            .is_err()
+        );
+        let capture: ControlRequest = serde_json::from_str(&format!(
+            r#"{{"version":{CONTROL_VERSION},"command":"scrawl-capture","action":"stop"}}"#
+        ))
+        .unwrap();
         assert_eq!(
             capture.command,
             ControlCommand::ScrawlCapture {
                 action: ScrawlCaptureAction::Stop
             }
         );
-        let send: ControlRequest = serde_json::from_str(
-            r#"{"version":5,"command":"scrawl-capture-send","capture":"latest"}"#,
-        )
+        let send: ControlRequest = serde_json::from_str(&format!(
+            r#"{{"version":{CONTROL_VERSION},"command":"scrawl-capture-send","capture":"latest"}}"#
+        ))
         .unwrap();
         assert_eq!(
             send.command,
@@ -1172,6 +1276,42 @@ mod tests {
                 always: false,
             }
         );
+    }
+
+    #[test]
+    fn deleting_a_meeting_answers_its_refusal_code() {
+        let deleted = meeting_deleted(Ok(crate::meeting::TrashedMeeting {
+            id: "1790000500000-1002".into(),
+            title: "Design sync".into(),
+            markdown: true,
+        }));
+        assert_eq!(
+            deleted,
+            ControlReply::done("Deleted “Design sync”; moved to the Trash")
+        );
+        for (refusal, code) in [
+            (crate::meeting::DeleteRefusal::Unknown, "not-found"),
+            (
+                crate::meeting::DeleteRefusal::Recording,
+                "meeting-recording",
+            ),
+            (
+                crate::meeting::DeleteRefusal::Transcribing,
+                "meeting-transcribing",
+            ),
+            (crate::meeting::DeleteRefusal::Notes, "meeting-notes"),
+            (
+                crate::meeting::DeleteRefusal::FinalPending,
+                "meeting-final-pending",
+            ),
+            (crate::meeting::DeleteRefusal::Busy, "busy"),
+        ] {
+            assert_eq!(
+                meeting_deleted(Err(refusal.into())),
+                ControlReply::error(code, refusal.message()),
+                "{refusal:?}"
+            );
+        }
     }
 
     #[test]
@@ -1219,6 +1359,7 @@ mod tests {
                     stage: "done".into(),
                     words: Some(3),
                     gaps: Some(1),
+                    audio_stopped_at_ms: None,
                     missing_transcript: None,
                 }),
             })),
@@ -1263,13 +1404,15 @@ mod tests {
         .unwrap();
         assert_eq!(
             json,
-            serde_json::json!({"version": 5, "status": "transcript", "text": "Ship it."})
+            serde_json::json!({"version": CONTROL_VERSION, "status": "transcript",
+                "text": "Ship it."})
         );
         let json =
             serde_json::to_value(ControlResponse::from(ControlReply::error("busy", "x"))).unwrap();
         assert_eq!(
             json,
-            serde_json::json!({"version": 5, "status": "error", "code": "busy", "message": "x"})
+            serde_json::json!({"version": CONTROL_VERSION, "status": "error", "code": "busy",
+                "message": "x"})
         );
     }
 
@@ -1300,6 +1443,17 @@ mod tests {
             check_quit(&recording, quiet(), false).unwrap_err().code,
             "meeting-active"
         );
+        // A stop under way still holds the recorder, and a transcription has
+        // nothing left to stop: both wait rather than name a stop.
+        for waiting in ["stopping", "transcribing"] {
+            let state = MeetingReport {
+                state: waiting.into(),
+                ..Default::default()
+            };
+            let refusal = check_quit(&state, quiet(), false).unwrap_err();
+            assert_eq!(refusal.code, "meeting-active");
+            assert!(refusal.message.contains("wait for it to finish"));
+        }
         assert!(check_quit(&recording, quiet(), true).is_ok());
         let busy = CaptureSnapshot {
             recording: None,
@@ -1405,7 +1559,7 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&json).unwrap(),
             serde_json::json!({
-                "version": 5,
+                "version": CONTROL_VERSION,
                 "status": "api-key",
                 "api_key": {"source": "saved", "redacted": "••••cdef"},
                 "key_file": "/tmp/hex/elevenlabs.key",
@@ -1419,20 +1573,6 @@ mod tests {
             serde_json::to_value(environment.source).unwrap(),
             "environment"
         );
-    }
-
-    /// Commands that only served downloads are gone: an older `hex` that
-    /// sends one is told its version, not that the command is malformed.
-    #[test]
-    fn download_commands_are_no_longer_part_of_the_protocol() {
-        for command in ["model-install", "model-cancel"] {
-            let request = format!(r#"{{"version":5,"command":"{command}","model":"scribe_v3"}}"#);
-            assert!(
-                serde_json::from_str::<ControlRequest>(&request).is_err(),
-                "{command}"
-            );
-        }
-        const { assert!(CONTROL_VERSION > 4, "version 4 had the download commands") };
     }
 
     #[test]

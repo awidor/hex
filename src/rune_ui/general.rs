@@ -1,8 +1,8 @@
 //! The General pane: one card of the basics (shortcut, vocabulary,
 //! microphone, launch at login), each row led by an icon, the Transcription
 //! section ([`transcription`]), and every other setting behind the pane's
-//! Advanced fold. Also the pieces the other panes' rows share: the fold,
-//! the quiet select, and the shortcut's keys.
+//! Advanced fold. Also the pieces the other panes' rows share: the fold, the quiet select, and the shortcut's
+//! keys.
 
 use std::path::Path;
 use std::time::Duration;
@@ -10,10 +10,12 @@ use std::time::Duration;
 use rune::{Color, El, Tx, col, el, row, text};
 use rune_kit::{Placement, Select, SelectAppearance};
 
+#[cfg(target_os = "macos")]
+use super::controls::icon_button;
 use super::controls::{
     self, ButtonKind, CardRow, DEVICE_SELECT_WIDTH, KeySize, METRICS, Paint, button, card, folding,
-    icon_button, icon_described_row, icon_row, icon_toggle_row, key_tray, keycap, note,
-    pressable_row, row_switch, value_button, value_font,
+    icon_described_row, icon_row, icon_toggle_row, key_tray, keycap, note, pressable_row,
+    quiet_button, row_switch, value_button, value_font,
 };
 use super::icons::*;
 use super::lists::{PermissionControl, permission_control, slider};
@@ -26,7 +28,8 @@ use crate::desktop::i18n::{tr, tr_fill, tr_named};
 use crate::desktop::login_item::LoginItemStatus;
 use crate::desktop::onboarding::PermissionKind;
 
-mod search;
+pub(in crate::rune_ui) mod chinese;
+mod page;
 mod shortcuts;
 mod transcription;
 
@@ -34,104 +37,82 @@ mod transcription;
 #[cfg(target_os = "macos")]
 mod extra_shortcuts;
 
-pub(super) use self::search::{focus_search_key, pane};
+pub(super) use self::page::pane;
 pub(super) use self::shortcuts::shortcut_rows;
 
 // ---------------------------------------------------------------------------
 // The basics
 
-pub(super) fn basics(ui: &Ui, p: Paint, layer: &mut Vec<El>, query: &str) -> Option<El> {
-    let mut rows = search::Rows::new(query);
+pub(super) fn basics(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Option<El> {
+    let mut rows = Vec::<CardRow>::new();
     if ui.records_shortcuts() {
-        rows.extend(
+        rows.extend(shortcut_rows(
+            ui,
+            p,
+            "dictation-shortcut",
+            &KEYBOARD,
             tr("Shortcut"),
-            shortcut_rows(
-                ui,
-                p,
-                "dictation-shortcut",
-                &KEYBOARD,
-                tr("Shortcut"),
-                ShortcutTarget::Dictation,
-                None,
-            ),
-        );
-        rows.push(tr("Shortcut mode"), super::shortcut_mode::row(ui, p));
+            ShortcutTarget::Dictation,
+            None,
+        ));
+        rows.push(super::shortcut_mode::row(ui, p).into());
         // Toggle has a cancel shortcut; Hold has none.
         if ui.settings.shortcut_mode == crate::dictation::ShortcutMode::Toggle {
-            let (description, cancel) = search::cancel_rows(ui, p);
-            rows.extend_described(tr("Cancel"), Some(description), cancel);
+            let (_, cancel) = page::cancel_rows(ui, p);
+            rows.extend(cancel);
         }
         // Labs › Second dictation shortcut: another key that dictates like
         // the one above, such as on an external keyboard.
         if crate::labs::Feature::SecondDictationShortcut.on(&ui.settings) {
-            rows.extend_described(
+            rows.extend(shortcut_rows(
+                ui,
+                p,
+                "second-dictation-shortcut",
+                &KEYBOARD,
                 tr("Second dictation shortcut"),
+                ShortcutTarget::SecondDictation,
                 Some(tr("Dictates like the shortcut above")),
-                shortcut_rows(
-                    ui,
-                    p,
-                    "second-dictation-shortcut",
-                    &KEYBOARD,
-                    tr("Second dictation shortcut"),
-                    ShortcutTarget::SecondDictation,
-                    Some(tr("Dictates like the shortcut above")),
-                ),
-            );
+            ));
         }
         // Labs › More dictation shortcuts (macOS): up to four more keys that
         // each dictate like the one above, each with its own shortcut mode.
         #[cfg(target_os = "macos")]
         if crate::labs::Feature::MoreDictationShortcuts.on(&ui.settings) {
-            rows.extend(
-                tr("Extra dictation shortcut"),
-                extra_shortcuts::rows(ui, p, layer),
-            );
+            rows.extend(extra_shortcuts::rows(ui, p, layer));
         }
         // Labs › Terminal paste shortcut (Windows, Linux): another key that
         // dictates like the one above and always pastes with Ctrl+Shift+V.
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         if crate::labs::Feature::TerminalPasteShortcut.on(&ui.settings) {
-            rows.extend_described(
+            rows.extend(shortcut_rows(
+                ui,
+                p,
+                "terminal-paste-shortcut",
+                &KEYBOARD,
                 tr("Terminal paste shortcut"),
+                ShortcutTarget::TerminalPaste,
                 Some(tr("Dictates like the shortcut above")),
-                shortcut_rows(
-                    ui,
-                    p,
-                    "terminal-paste-shortcut",
-                    &KEYBOARD,
-                    tr("Terminal paste shortcut"),
-                    ShortcutTarget::TerminalPaste,
-                    Some(tr("Dictates like the shortcut above")),
-                ),
-            );
+            ));
         }
         // Annotate's shortcut beside dictation's on Linux, where the desktop
         // lists both and a lone F9 is otherwise easy to miss (#723).
         #[cfg(all(target_os = "linux", hex_capture))]
         if ui.platform.scrawl.is_some() && ui.settings.capture.enabled {
-            rows.extend(
+            rows.extend(shortcut_rows(
+                ui,
+                p,
+                "annotate-shortcut",
+                &super::sidebar::SCRAWL_ICON,
                 tr("Annotate"),
-                shortcut_rows(
-                    ui,
-                    p,
-                    "annotate-shortcut",
-                    &super::sidebar::SCRAWL_ICON,
-                    tr("Annotate"),
-                    ShortcutTarget::Capture,
-                    None,
-                ),
-            );
+                ShortcutTarget::Capture,
+                None,
+            ));
         }
         if let Some(row) = configure_shortcuts_row(ui, p) {
-            rows.push_described(
-                tr("Desktop shortcuts"),
-                Some(tr("Change the keys your desktop gave Hex")),
-                row,
-            );
+            rows.push(row.into());
         }
     }
     rows.push(
-        tr("Vocabulary"),
         icon_row(
             p,
             "vocabulary",
@@ -146,17 +127,14 @@ pub(super) fn basics(ui: &Ui, p: Paint, layer: &mut Vec<El>, query: &str) -> Opt
                 &rune_theme_opencode::icons::CHEVRON_RIGHT,
                 super::vocabulary::open,
             ),
-        ),
+        )
+        .into(),
     );
-    rows.extend(tr("Microphone"), microphone_rows(ui, p, layer));
-    let (description, row) = microphone_release_row(ui, p);
-    rows.push_described(
-        tr("Turn off the mic when not dictating"),
-        Some(description),
-        row,
-    );
-    rows.extend(tr("Launch at login"), launch_at_login_rows(ui, p));
-    (!rows.is_empty()).then(|| card(p, "basics", rows.into_rows()))
+    rows.extend(microphone_rows(ui, p, layer));
+    let (_, row) = microphone_release_row(ui, p);
+    rows.push(row);
+    rows.extend(launch_at_login_rows(ui, p));
+    (!rows.is_empty()).then(|| card(p, "basics", rows))
 }
 
 /// The desktop's own dialog for the shortcuts its portal bound, where the
@@ -595,53 +573,39 @@ fn launch_at_login_rows(ui: &Ui, p: Paint) -> Vec<CardRow> {
 // Advanced
 
 /// How the shortcut triggers and the microphone's idle release.
-pub(super) fn dictation(ui: &Ui, p: Paint, layer: &mut Vec<El>, query: &str) -> Vec<CardRow> {
+pub(super) fn dictation(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> {
     use super::platform_settings::{SIDES, picked_side, side_binding};
     let settings = &ui.settings;
-    let mut rows = search::Rows::new(query);
+    let mut rows = Vec::<CardRow>::new();
     if ui.records_shortcuts()
         && let Some(side) = picked_side(ui, ShortcutTarget::Dictation)
     {
-        rows.push(
-            tr("Shortcut side"),
-            side_row(
-                ui,
-                p,
-                "dictation-side",
-                side,
-                |ui, index| {
-                    let target = ShortcutTarget::Dictation;
-                    if let Some(candidate) = side_binding(&ui.settings, target, SIDES[index]) {
-                        ui.update(|settings| s::set_binding(settings, target, candidate));
-                    }
-                },
-                layer,
-            ),
-        );
+        rows.push(side_row(
+            ui,
+            p,
+            "dictation-side",
+            side,
+            |ui, index| {
+                let target = ShortcutTarget::Dictation;
+                if let Some(candidate) = side_binding(&ui.settings, target, SIDES[index]) {
+                    ui.update(|settings| s::set_binding(settings, target, candidate));
+                }
+            },
+            layer,
+        ));
     }
-    // Labs › Switch model with keyboard language: its mappings, while on.
+    // Labs › Switch language with keyboard layout: its mappings, while on.
     if ui.platform.caps.keyboard_model_switching {
-        rows.push(
-            tr("Switch model with keyboard language"),
-            folding(
-                "input-source-mappings",
-                if settings.keyboard_model_switching.enabled {
-                    s::input_source_rows(ui, p, layer)
-                } else {
-                    Vec::new()
-                },
-            ),
-        );
+        rows.push(folding(
+            "input-source-mappings",
+            if settings.keyboard_model_switching.enabled {
+                s::input_source_rows(ui, p, layer)
+            } else {
+                Vec::new()
+            },
+        ));
     }
-    rows.push_described(
-        if ui.platform.caps.os == super::platform::Os::Macos {
-            tr("Use the Mac's microphone instead of Bluetooth")
-        } else {
-            tr("Use another microphone instead of Bluetooth")
-        },
-        Some(tr(
-            "Keeps AirPods and other headsets out of call-quality audio",
-        )),
+    rows.push(
         icon_toggle_row(
             p,
             "avoid-bluetooth-microphone",
@@ -657,63 +621,56 @@ pub(super) fn dictation(ui: &Ui, p: Paint, layer: &mut Vec<El>, query: &str) -> 
                 let enabled = !ui.settings.avoid_bluetooth_microphone;
                 ui.update(|settings| settings.avoid_bluetooth_microphone = enabled);
             },
-        ),
+        )
+        .into(),
     );
-    rows.into_rows()
+    rows
 }
 
 /// Paste last, what happens to other audio while dictating, the HUD, and
 /// terminal paste (Linux and Windows).
-pub(super) fn output(ui: &Ui, p: Paint, layer: &mut Vec<El>, query: &str) -> Vec<CardRow> {
+pub(super) fn output(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> {
     let settings = &ui.settings;
-    let mut rows = search::Rows::new(query);
+    let mut rows = Vec::<CardRow>::new();
     if ui.records_shortcuts() {
-        rows.extend(
-            tr("Paste last dictation"),
-            shortcut_rows(
-                ui,
-                p,
-                "paste-last",
-                &PASTE,
-                tr("Paste last dictation"),
-                ShortcutTarget::PasteLast,
-                None,
-            ),
-        );
-    }
-    let behaviors = RecordingAudioBehavior::ALL;
-    rows.push(
-        tr("While dictating"),
-        pick_row(
+        rows.extend(shortcut_rows(
             ui,
             p,
-            "while-dictating",
-            &MUTE,
-            tr("While dictating"),
-            behaviors
-                .iter()
-                .map(|behavior| tr(behavior.label()))
-                .collect(),
-            behaviors
-                .iter()
-                .position(|behavior| *behavior == settings.recording_audio_behavior)
-                .unwrap_or(0),
-            |ui, index| {
-                let behavior = RecordingAudioBehavior::ALL[index];
-                if ui.settings.recording_audio_behavior != behavior {
-                    ui.update(|settings| settings.recording_audio_behavior = behavior);
-                }
-            },
-            layer,
-        ),
-    );
+            "paste-last",
+            &PASTE,
+            tr("Paste last dictation"),
+            ShortcutTarget::PasteLast,
+            None,
+        ));
+    }
+    let behaviors = RecordingAudioBehavior::ALL;
+    rows.push(pick_row(
+        ui,
+        p,
+        "while-dictating",
+        &MUTE,
+        tr("While dictating"),
+        behaviors
+            .iter()
+            .map(|behavior| tr(behavior.label()))
+            .collect(),
+        behaviors
+            .iter()
+            .position(|behavior| *behavior == settings.recording_audio_behavior)
+            .unwrap_or(0),
+        |ui, index| {
+            let behavior = RecordingAudioBehavior::ALL[index];
+            if ui.settings.recording_audio_behavior != behavior {
+                ui.update(|settings| settings.recording_audio_behavior = behavior);
+            }
+        },
+        layer,
+    ));
     if settings.recording_audio_behavior == RecordingAudioBehavior::Duck {
         let volume = ui
             .duck_volume_drag
             .unwrap_or(settings.recording_duck_volume);
-        rows.push_described(
-            tr("Lower to"),
-            Some(tr("Percent of the current output volume")),
+        rows.push(
             icon_row(
                 p,
                 "recording-duck-volume",
@@ -735,49 +692,41 @@ pub(super) fn output(ui: &Ui, p: Paint, layer: &mut Vec<El>, query: &str) -> Vec
                         }
                     },
                 ),
-            ),
+            )
+            .into(),
         );
     }
     if ui.platform.caps.os == super::platform::Os::Macos
         && settings.recording_audio_behavior == RecordingAudioBehavior::PauseMedia
     {
-        rows.extend_described(
-            tr("Screen & System Audio Recording"),
-            Some(tr("Lets Hex hear whether a tab is playing")),
-            pause_browser_rows(ui, p).into_iter().map(CardRow::from),
-        );
+        rows.extend(pause_browser_rows(ui, p).into_iter().map(CardRow::from));
     }
-    rows.push(
+    rows.push(pick_row(
+        ui,
+        p,
+        "indicator",
+        &PANEL,
         tr("Dictation HUD"),
-        pick_row(
-            ui,
-            p,
-            "indicator",
-            &PANEL,
-            tr("Dictation HUD"),
-            vec![tr("Top"), tr("Bottom"), tr("Off")],
-            match settings.indicator_position {
-                IndicatorPosition::Top => 0,
-                IndicatorPosition::Bottom => 1,
-                IndicatorPosition::Hidden => 2,
-            },
-            |ui, index| {
-                let position = [
-                    IndicatorPosition::Top,
-                    IndicatorPosition::Bottom,
-                    IndicatorPosition::Hidden,
-                ][index];
-                if ui.settings.indicator_position != position {
-                    ui.update(|settings| settings.indicator_position = position);
-                }
-            },
-            layer,
-        ),
-    );
+        vec![tr("Top"), tr("Bottom"), tr("Off")],
+        match settings.indicator_position {
+            IndicatorPosition::Top => 0,
+            IndicatorPosition::Bottom => 1,
+            IndicatorPosition::Hidden => 2,
+        },
+        |ui, index| {
+            let position = [
+                IndicatorPosition::Top,
+                IndicatorPosition::Bottom,
+                IndicatorPosition::Hidden,
+            ][index];
+            if ui.settings.indicator_position != position {
+                ui.update(|settings| settings.indicator_position = position);
+            }
+        },
+        layer,
+    ));
     if ui.platform.caps.terminal_paste {
-        rows.push_described(
-            tr("Terminal paste"),
-            Some(tr("Paste with Ctrl+Shift+V so terminals accept it")),
+        rows.push(
             icon_toggle_row(
                 p,
                 "terminal-paste",
@@ -789,20 +738,17 @@ pub(super) fn output(ui: &Ui, p: Paint, layer: &mut Vec<El>, query: &str) -> Vec
                     let enabled = !ui.settings.paste_with_shift;
                     ui.update(|settings| settings.paste_with_shift = enabled);
                 },
-            ),
+            )
+            .into(),
         );
     }
     if clipboard_note_shown(ui) {
         let copy = tr(
             "This desktop doesn't let Hex put your clipboard back after a paste. Turn on Labs › Restore clipboard on GNOME to try it.",
         );
-        rows.push_described(
-            tr("Restore clipboard on GNOME"),
-            Some(copy),
-            note("clipboard-restore-note", copy, p.muted()),
-        );
+        rows.push(note("clipboard-restore-note", copy, p.muted()).into());
     }
-    rows.into_rows()
+    rows
 }
 
 /// Output's note on a Wayland desktop without data-control (GNOME) while
@@ -814,12 +760,11 @@ fn clipboard_note_shown(ui: &Ui) -> bool {
 
 /// Enable on launch (Linux and Windows), the Dock icon, sounds, the
 /// interface language, and the update channel.
-pub(super) fn application(ui: &Ui, p: Paint, layer: &mut Vec<El>, query: &str) -> Vec<CardRow> {
+pub(super) fn application(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> {
     let settings = &ui.settings;
-    let mut rows = search::Rows::new(query);
+    let mut rows = Vec::<CardRow>::new();
     if ui.platform.caps.listener_control {
         rows.push(
-            tr("Enable on launch"),
             icon_toggle_row(
                 p,
                 "enable-on-launch",
@@ -831,12 +776,12 @@ pub(super) fn application(ui: &Ui, p: Paint, layer: &mut Vec<El>, query: &str) -
                     let enabled = !ui.settings.enable_on_launch;
                     ui.update(|settings| settings.enable_on_launch = enabled);
                 },
-            ),
+            )
+            .into(),
         );
     }
     if ui.platform.caps.dock_icon {
         rows.push(
-            tr("Show Dock icon"),
             icon_toggle_row(
                 p,
                 "dock-icon",
@@ -848,121 +793,95 @@ pub(super) fn application(ui: &Ui, p: Paint, layer: &mut Vec<El>, query: &str) -
                     let show = !ui.settings.show_dock_icon;
                     ui.update(|settings| settings.show_dock_icon = show);
                 },
-            ),
+            )
+            .into(),
         );
     }
+    let sounds = if settings.sound_effects {
+        format!(
+            "{} · {:.0}%",
+            tr(settings.sound_theme.name()),
+            s::sound_volume(settings) * 100.0
+        )
+    } else {
+        tr("Off").to_owned()
+    };
     rows.push(
-        tr("Sound volume"),
-        pick_row(
-            ui,
-            p,
-            "sound-volume",
-            &VOLUME,
-            tr("Sound volume"),
-            s::SOUND_VOLUME_STEPS
-                .iter()
-                .map(|(label, _)| tr(label))
-                .collect(),
-            s::sound_volume_index(settings),
-            |ui, index| {
-                let volume = s::SOUND_VOLUME_STEPS[index].1;
-                let saved = ui.update(|settings| {
-                    settings.sound_effects = volume > 0.0;
-                    if volume > 0.0 {
-                        settings.sound_effect_volume = volume;
-                    }
-                });
-                if saved && volume > 0.0 && ui.live() {
-                    crate::feedback::play(crate::feedback::Tone::DictationStart);
-                }
-            },
-            layer,
-        ),
-    );
-    rows.push(
-        tr("Sounds"),
         icon_row(
             p,
             "sound-set",
-            &MUSIC,
+            &VOLUME,
             tr("Sounds"),
             None,
             value_button(
                 p,
                 "sound-set-control",
                 tr("Sounds"),
-                tr(settings.sound_theme.name()),
+                &sounds,
                 &rune_theme_opencode::icons::CHEVRON_RIGHT,
                 super::sound_sets::open,
             ),
-        ),
+        )
+        .into(),
     );
-    let languages = crate::desktop::i18n::LANGUAGE_CHOICES;
-    rows.push(
+    let languages = crate::desktop::i18n::language_menu_order();
+    rows.push(pick_row(
+        ui,
+        p,
+        "interface-language",
+        &GLOBE,
         tr("Interface language"),
-        pick_row(
-            ui,
-            p,
-            "interface-language",
-            &GLOBE,
-            tr("Interface language"),
-            languages.iter().map(|(_, name)| tr(name)).collect(),
-            languages
-                .iter()
-                .position(|(code, _)| *code == settings.ui_language.as_deref())
-                .unwrap_or(0),
-            |ui, index| {
-                let code = crate::desktop::i18n::LANGUAGE_CHOICES[index]
-                    .0
-                    .map(str::to_string);
-                if ui.update(|settings| settings.ui_language = code.clone()) {
-                    crate::desktop::i18n::apply(code.as_deref());
-                }
-            },
-            layer,
-        ),
-    );
+        languages.iter().map(|(_, name)| tr(name)).collect(),
+        languages
+            .iter()
+            .position(|(code, _)| *code == settings.ui_language.as_deref())
+            .unwrap_or(0),
+        move |ui, index| {
+            let code = languages[index].0.map(str::to_string);
+            if ui.update(|settings| settings.ui_language = code.clone()) {
+                crate::desktop::i18n::apply(code.as_deref());
+            }
+        },
+        layer,
+    ));
     if s::updates_itself(ui) {
         let shown = settings
             .updates
             .channel
             .unwrap_or_else(crate::updater::build_channel);
-        rows.push(
+        rows.push(pick_row(
+            ui,
+            p,
+            "update-channel",
+            &REFRESH,
             tr("Update channel"),
-            pick_row(
-                ui,
-                p,
-                "update-channel",
-                &REFRESH,
-                tr("Update channel"),
-                UpdateChannel::ALL
-                    .iter()
-                    .map(|channel| tr(channel.label()))
-                    .collect(),
-                UpdateChannel::ALL
-                    .iter()
-                    .position(|item| *item == shown)
-                    .unwrap_or(0),
-                |ui, index| {
-                    // Choosing the channel already in effect saves nothing, so an
-                    // unset channel keeps following the build.
-                    let channel = UpdateChannel::ALL[index];
-                    let shown = ui
-                        .settings
-                        .updates
-                        .channel
-                        .unwrap_or_else(crate::updater::build_channel);
-                    if channel != shown
-                        && ui.update(|settings| settings.updates.channel = Some(channel))
-                    {
-                        ui.send(Request::Desktop(DesktopAction::CheckForUpdates));
-                    }
-                },
-                layer,
-            ),
-        );
+            UpdateChannel::ALL
+                .iter()
+                .map(|channel| tr(channel.label()))
+                .collect(),
+            UpdateChannel::ALL
+                .iter()
+                .position(|item| *item == shown)
+                .unwrap_or(0),
+            |ui, index| {
+                // Choosing the channel already in effect saves nothing, so an
+                // unset channel keeps following the build.
+                let channel = UpdateChannel::ALL[index];
+                let shown = ui
+                    .settings
+                    .updates
+                    .channel
+                    .unwrap_or_else(crate::updater::build_channel);
+                if channel != shown
+                    && ui.update(|settings| settings.updates.channel = Some(channel))
+                {
+                    ui.send(Request::Desktop(DesktopAction::CheckForUpdates));
+                }
+            },
+            layer,
+        ));
     }
-    rows.into_rows()
+    rows
 }
 
 /// Left, Either, or Right for a modifier-only shortcut (macOS); sides that
@@ -1000,12 +919,40 @@ pub(super) fn advanced_open(ui: &Ui, pane: Pane) -> bool {
 /// The disclosure for a pane's settings most people never change, which
 /// follow it.
 pub(super) fn advanced_toggle(ui: &Ui, p: Paint, pane: Pane) -> El {
+    disclosure_toggle(ui, p, pane, tr("Advanced"))
+}
+
+pub(super) fn disclosure_toggle(ui: &Ui, p: Paint, pane: Pane, label: &str) -> El {
+    disclosure_link(
+        p,
+        "advanced-toggle",
+        label,
+        advanced_open(ui, pane),
+        move |ui: &mut Ui| {
+            if let Some(index) = ui.advanced.iter().position(|open| *open == pane) {
+                ui.advanced.remove(index);
+            } else {
+                ui.advanced.push(pane);
+            }
+        },
+    )
+}
+
+/// The one-line control that opens and closes a fold: its label and a
+/// triangle that points down while `open`.
+pub(super) fn disclosure_link(
+    p: Paint,
+    key: &str,
+    label: &str,
+    open: bool,
+    flip: impl Fn(&mut Ui) + 'static,
+) -> El {
     let c = &p.k.c;
-    let open = advanced_open(ui, pane);
     row()
-        .key("advanced-toggle")
+        .key(key)
         .role("button")
-        .label(tr("Advanced"))
+        .label(label)
+        .expanded(open)
         .h(18.0)
         .px(6.0)
         .ml(METRICS.row_px - 6.0)
@@ -1017,15 +964,9 @@ pub(super) fn advanced_toggle(ui: &Ui, p: Paint, pane: Pane) -> El {
         .press(c.pressed)
         .focusable(true)
         .focus_ring(2.0, 0.0, c.border_focus)
-        .on_press(move |ui: &mut Ui| {
-            if let Some(index) = ui.advanced.iter().position(|open| *open == pane) {
-                ui.advanced.remove(index);
-            } else {
-                ui.advanced.push(pane);
-            }
-        })
+        .on_press(flip)
         .child(
-            text(tr("Advanced"))
+            text(label)
                 .key("title")
                 .font(p.k.ty.ui.lh(16.0))
                 .color(c.text_muted),
@@ -1054,7 +995,7 @@ pub(super) fn pick_row(
     title: &str,
     labels: Vec<&'static str>,
     selected: usize,
-    pick: fn(&mut Ui, usize),
+    pick: impl Fn(&mut Ui, usize) + 'static,
     layer: &mut Vec<El>,
 ) -> CardRow {
     let control = pick_select(ui, p, key, title, labels, selected, pick, layer);
@@ -1072,7 +1013,7 @@ pub(super) fn pick_select(
     name: &str,
     labels: Vec<&'static str>,
     selected: usize,
-    pick: fn(&mut Ui, usize),
+    pick: impl Fn(&mut Ui, usize) + 'static,
     layer: &mut Vec<El>,
 ) -> El {
     quiet_select(
@@ -1081,45 +1022,52 @@ pub(super) fn pick_select(
         Menu::Pick(key),
         format!("{key}-control"),
         name,
-        labels,
+        labels.into_iter().map(str::to_owned).collect(),
         selected,
         pick,
         layer,
     )
 }
 
-/// [`pick_select`] for rows made at run time, opened as `menu`.
+/// [`pick_select`] for rows made at run time, opened as `menu`. Labels are
+/// owned so a card can build them from its own choices.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn quiet_select<L: AsRef<str> + Clone + 'static>(
+pub(super) fn quiet_select(
     ui: &Ui,
     p: Paint,
     menu: Menu,
     key: String,
     name: &str,
-    labels: Vec<L>,
+    labels: Vec<String>,
     selected: usize,
     pick: impl Fn(&mut Ui, usize) + 'static,
     layer: &mut Vec<El>,
 ) -> El {
     let choices = labels.clone();
     let pick = std::rc::Rc::new(pick);
-    let current = labels.get(selected).map(AsRef::as_ref);
-    Select::new(key, &labels)
+    let current = labels.get(selected).cloned().unwrap_or_default();
+    let open = ui.open == Some(menu);
+    Select::new(key.clone(), &labels)
         .appearance(SelectAppearance::Inline)
-        .current(current)
-        .open(ui.open == Some(menu))
+        .current(labels.get(selected).map(String::as_str))
+        .open(open)
         .placement(Placement::BottomEnd)
-        .on_toggle(move |ui: &mut Ui| s::toggle_menu(ui, menu))
         .on_close(|ui: &mut Ui| ui.open = None)
         .on_choose(move |ui: &mut Ui, value: &str, _: &mut rune::Tx| {
             ui.open = None;
-            if let Some(index) = choices.iter().position(|label| label.as_ref() == value) {
+            if let Some(index) = choices.iter().position(|label| label == value) {
                 pick(ui, index);
             }
         })
         .build(p.k, layer)
+        .on_press_tx(super::controls::revealing_press(
+            open,
+            format!("{key}-content"),
+            Some(format!("option{selected}")),
+            move |ui: &mut Ui| s::toggle_menu(ui, menu),
+        ))
         .label(name)
-        .a11y_value(current.unwrap_or_default().to_owned())
+        .a11y_value(current)
         .mr(-8.0)
 }
 
