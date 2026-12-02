@@ -27,7 +27,10 @@ code, copy, or docs that say or imply otherwise.
 - Any change to what the window draws regenerates the goldens in the same
   change: run `HEX_UPDATE_GOLDENS=1 cargo test --locked --bin hex rune_ui`
   on Linux (the golden tests only run there), look at every changed image,
-  and keep them with the change.
+  and keep them with the change. Without a Linux machine, trigger the
+  `regen-goldens` workflow on `dev` and download its `regenerated-goldens`
+  artifact: it renders on Linux CI (lavapipe), which a macOS or Windows
+  checkout cannot do.
 - Platforms: developed on Linux (KDE Wayland), where it compiles, its unit
   tests pass, and the app was installed with `scripts/install-linux.sh` and launched on KDE Plasma (Wayland)
   on 2026-11-11: the window opened, KDE's portal granted the shortcuts, the

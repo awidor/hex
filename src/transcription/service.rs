@@ -227,7 +227,7 @@ impl Drop for TranscriptionJob {
 
 impl AudioClip {
     /// The clip's 16 kHz mono samples.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(not(any(test, target_os = "windows")), allow(dead_code))]
     pub(crate) fn samples(&self) -> &[f32] {
         &self.samples
     }

@@ -848,7 +848,6 @@ impl LinuxDesktopHost {
         if let Some(listener) = &self.listener {
             listener.stop();
             self.status = ListenerStatus::Disabling;
-            return;
         }
     }
 
