@@ -48,6 +48,16 @@ pub(crate) fn agent_for(base: &str) -> ureq::Agent {
     agent
 }
 
+/// An agent of its own for `base`, outside the pool dictation's requests
+/// share, for a request that may hold its connection for minutes.
+pub(crate) fn own_agent(base: &str) -> ureq::Agent {
+    crate::net::agent(base, |config| {
+        config
+            .http_status_as_error(false)
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+    })
+}
+
 /// When the connection was last warmed, so a held shortcut warms it once.
 static WARMED: Mutex<Option<Instant>> = Mutex::new(None);
 

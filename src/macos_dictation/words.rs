@@ -98,6 +98,7 @@ pub(super) fn transcribe_in_chunks(
                 start_ms: start_ms + offset_ms,
                 end_ms: span.end_ms.max(start_ms) + offset_ms,
                 text: text.to_string(),
+                speaker: span.speaker,
             })
         })
     };

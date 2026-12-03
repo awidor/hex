@@ -1,4 +1,5 @@
 use super::*;
+use crate::transcription::http::pcm_s16le;
 use crate::transcription::test_server::{agent, serve};
 
 /// An answer in the shape Microsoft documents: words without the
@@ -21,14 +22,21 @@ const HELLO: &str = r#"{
     }]
 }"#;
 
-fn clip<'a>(samples: &'a [f32], phrases: &'a [String]) -> Clip<'a> {
+fn clip<'a>(pcm: &'a [u8], phrases: &'a [String]) -> Clip<'a> {
     Clip {
-        samples,
+        pcm,
         locale: Some("en"),
         phrases,
         word_times: true,
         clean: true,
+        diarize: None,
     }
+}
+
+fn wav(samples: &[f32]) -> Vec<u8> {
+    let mut file = Vec::new();
+    write_wav(&mut file, &pcm_s16le(samples));
+    file
 }
 
 fn spans(segments: &[TranscriptSegment]) -> Vec<(i64, i64, &str)> {
@@ -41,11 +49,10 @@ fn spans(segments: &[TranscriptSegment]) -> Vec<(i64, i64, &str)> {
 #[test]
 fn a_clip_is_uploaded_as_a_wav_with_its_definition() {
     let (base, server) = serve(vec![(200, HELLO.into())]);
-    let samples = vec![0.5f32; 3_200];
+    let pcm = pcm_s16le(&[0.5f32; 3_200]);
     let phrases = vec!["Hex".to_string()];
 
-    let transcript =
-        transcribe(&agent(), &base, "az_key", &clip(&samples, &phrases), None).unwrap();
+    let transcript = transcribe(&agent(), &base, "az_key", &clip(&pcm, &phrases), None).unwrap();
 
     assert_eq!(transcript.text, "Hello there. How are you?");
     let received = server.join().unwrap();
@@ -85,17 +92,101 @@ fn a_clip_is_uploaded_as_a_wav_with_its_definition() {
 #[test]
 fn defaults_send_no_locale_or_phrases_and_ask_for_no_times() {
     let definition = definition(&Clip {
-        samples: &[],
+        pcm: &[],
         locale: None,
         phrases: &[],
         word_times: false,
         clean: false,
+        diarize: None,
     });
     assert!(definition.get("locales").is_none());
     assert!(definition.get("phraseList").is_none());
+    assert!(definition.get("diarization").is_none());
     assert_eq!(
         definition["enhancedMode"]["modelOptions"],
         serde_json::json!({"transcribeStyle": "verbatim", "timestamps": "none"})
+    );
+}
+
+/// A diarized answer in the shape Azure gave on 2026-12-03: a speaker on
+/// each phrase, none on its words.
+const DIARIZED: &str = r#"{
+    "durationMilliseconds": 6000,
+    "combinedPhrases": [{"text": "Shall we start? Yes. Bonjour."}],
+    "phrases": [
+        {"offsetMilliseconds": 100, "durationMilliseconds": 900, "text": "Shall we start?",
+         "speaker": 0, "locale": "en-US", "words": [
+            {"text": "Shall", "offsetMilliseconds": 100, "durationMilliseconds": 200},
+            {"text": "we", "offsetMilliseconds": 350, "durationMilliseconds": 150},
+            {"text": "start", "offsetMilliseconds": 550, "durationMilliseconds": 450}]},
+        {"offsetMilliseconds": 1500, "durationMilliseconds": 400, "text": "Yes.",
+         "speaker": 1, "locale": "en-US", "words": [
+            {"text": "Yes", "offsetMilliseconds": 1500, "durationMilliseconds": 400}]},
+        {"offsetMilliseconds": 2500, "durationMilliseconds": 500, "text": "Bonjour.",
+         "speaker": 1, "locale": "fr-FR", "words": [
+            {"text": "Bonjour", "offsetMilliseconds": 2500, "durationMilliseconds": 500}]}
+    ]
+}"#;
+
+#[test]
+fn a_diarized_request_asks_for_speakers_and_each_phrase_keeps_its_own() {
+    let (base, server) = serve(vec![(200, DIARIZED.into())]);
+    let pcm = pcm_s16le(&[0.0f32; 16_000]);
+    let clip = Clip {
+        diarize: Some(Diarize {
+            max_speakers: Some(80),
+        }),
+        ..clip(&pcm, &[])
+    };
+
+    let transcript = transcribe(&agent(), &base, "az", &clip, None).unwrap();
+
+    let received = server.join().unwrap();
+    let definition: serde_json::Value =
+        serde_json::from_str(&received[0].field("definition").unwrap()).unwrap();
+    assert_eq!(
+        definition["diarization"],
+        serde_json::json!({"enabled": true, "maxSpeakers": 35}),
+        "MAI takes at most 35 speakers"
+    );
+    let said = |spans: &[TranscriptSegment]| {
+        spans
+            .iter()
+            .map(|span| (span.text.clone(), span.speaker))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        said(&transcript.segments),
+        [
+            ("Shall we start?".to_string(), Some(0)),
+            ("Yes.".to_string(), Some(1)),
+            ("Bonjour.".to_string(), Some(1)),
+        ]
+    );
+    assert_eq!(
+        said(&transcript.words)[..3],
+        [
+            ("Shall".to_string(), Some(0)),
+            ("we".to_string(), Some(0)),
+            ("start?".to_string(), Some(0)),
+        ]
+    );
+    assert_eq!(
+        transcript.locale.as_deref(),
+        Some("en-US"),
+        "by speaking time"
+    );
+}
+
+#[test]
+fn an_undiarized_answer_names_no_speaker() {
+    let transcript = parse(HELLO).unwrap();
+    assert!(
+        transcript
+            .segments
+            .iter()
+            .chain(&transcript.words)
+            .all(|span| span.speaker.is_none())
     );
 }
 
@@ -238,9 +329,9 @@ fn an_answer_that_is_not_a_transcript_is_malformed() {
 #[test]
 fn a_server_failure_is_retried_once() {
     let (base, server) = serve(vec![(503, "busy".into()), (200, HELLO.into())]);
-    let samples = vec![0.0f32; 16_000];
+    let pcm = pcm_s16le(&[0.0f32; 16_000]);
 
-    let transcript = transcribe(&agent(), &base, "az", &clip(&samples, &[]), None).unwrap();
+    let transcript = transcribe(&agent(), &base, "az", &clip(&pcm, &[]), None).unwrap();
 
     assert_eq!(transcript.text, "Hello there. How are you?");
     assert_eq!(server.join().unwrap().len(), 2);
@@ -252,9 +343,9 @@ fn a_refused_key_fails_at_once() {
         401,
         r#"{"error":{"code":"401","message":"Access denied"}}"#.into(),
     )]);
-    let samples = vec![0.0f32; 16_000];
+    let pcm = pcm_s16le(&[0.0f32; 16_000]);
 
-    let error = transcribe(&agent(), &base, "az_bad", &clip(&samples, &[]), None).unwrap_err();
+    let error = transcribe(&agent(), &base, "az_bad", &clip(&pcm, &[]), None).unwrap_err();
 
     assert_eq!(error, TranscribeError::new(Failure::InvalidKey));
     assert_eq!(server.join().unwrap().len(), 1);

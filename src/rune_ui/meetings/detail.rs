@@ -2,7 +2,6 @@
 //! chapters, the live or final transcript as turns, and the ⋯ menu.
 
 use super::*;
-use crate::meeting::{Label, MeetingSource, Tracks};
 
 /// The meta line's source icon, a step under the 16 pt list icons.
 const SOURCE_ICON: f32 = 14.0;
@@ -107,9 +106,18 @@ pub(super) fn detail(ui: &Ui, p: Paint, meeting: &Meeting, layer: &mut Vec<El>) 
         meeting.clock.clone(),
         length(meeting.duration_ms),
     ]);
-    let mut meta: Vec<El> = status_tag(p, meeting.status, pane.stop_pending)
-        .into_iter()
-        .collect();
+    let mut meta: Vec<El> = if meeting.identifying && meeting.status == Status::Transcribing {
+        vec![status_pill(
+            p,
+            "status",
+            tr("Identifying speakers"),
+            Tone::Accent,
+        )]
+    } else {
+        status_tag(p, meeting.status, pane.stop_pending)
+            .into_iter()
+            .collect()
+    };
     meta.push(
         row()
             .key("meta-source")
@@ -212,6 +220,9 @@ pub(super) fn detail(ui: &Ui, p: Paint, meeting: &Meeting, layer: &mut Vec<El>) 
     }
     if !meeting.chapters.is_empty() {
         body = body.child(chapters(p, meeting, &copied));
+    }
+    if let Some(speakers) = super::speakers::section(ui, p, meeting, layer) {
+        body = body.child(speakers);
     }
     let transcript_label = match meeting.status {
         Status::Starting | Status::Recording if !pane.stop_pending => tr("Live transcript"),
@@ -379,6 +390,14 @@ pub(super) fn overflow(ui: &Ui, p: Paint, meeting: &Meeting, layer: &mut Vec<El>
         );
         items += 1;
     }
+    if meeting.status == Status::Complete && !meeting.turns().is_empty() {
+        let id = meeting.id.clone();
+        menu = menu.item(
+            MenuItem::new(tr("Save subtitles…"))
+                .on_select(move |ui: &mut Ui| choose_subtitles(ui, id.clone())),
+        );
+        items += 1;
+    }
     if meeting.status == Status::Complete && notes_available(ui) {
         if meeting.notes_running {
             menu = menu.item(MenuItem::new(tr("Summarizing…")).disabled(true));
@@ -470,11 +489,10 @@ pub(super) fn transcript(
                 p,
                 index,
                 turn,
-                meeting.imported,
                 ui.meetings.selection.contains(turn),
             ));
         } else {
-            lines = lines.children(turn_line(p, index, turn, meeting.imported));
+            lines = lines.children(turn_line(p, index, turn));
         }
     }
     if meeting.status == Status::Recording && !stop_pending {
@@ -501,34 +519,16 @@ pub(super) fn body_heading(p: Paint, key: &str, label: &str) -> El {
 }
 
 impl Turn {
-    /// What the turn is called, by the rule every transcript reader shares.
-    pub(super) fn label(&self, imported: bool) -> Label {
-        let source = if self.mine {
-            MeetingSource::Microphone
-        } else {
-            MeetingSource::System
-        };
-        let tracks = if imported {
-            Tracks::Imported
-        } else {
-            Tracks::Call
-        };
-        Label::of(source, tracks)
-    }
-
-    /// The label in the interface's language.
-    pub(in crate::rune_ui) fn speaker(&self, imported: bool) -> &str {
-        match self.label(imported) {
-            Label::You => tr("You"),
-            Label::Them => tr("Them"),
-            Label::Speaker => tr("Speaker"),
-        }
+    /// The speaker's label in the interface's language; a name the user
+    /// gave stays as typed.
+    pub(in crate::rune_ui) fn speaker(&self) -> String {
+        super::speakers::shown_label(&self.label)
     }
 }
 
 /// One turn of a transcript: the pause before it, if any, then the speaker,
-/// the time, and the words. An imported meeting has one track: Speaker.
-pub(super) fn turn_line(p: Paint, index: usize, turn: &Turn, imported: bool) -> Vec<El> {
+/// the time, and the words.
+pub(super) fn turn_line(p: Paint, index: usize, turn: &Turn) -> Vec<El> {
     let mut els = Vec::new();
     if let Some(pause) = turn.pause_before_ms {
         els.push(
@@ -547,7 +547,7 @@ pub(super) fn turn_line(p: Paint, index: usize, turn: &Turn, imported: bool) -> 
                     .key("speaker")
                     .gap(8.0)
                     .child(
-                        text(turn.speaker(imported))
+                        text(turn.speaker())
                             .key("name")
                             .font(p.k.ty.small_medium)
                             .color(p.muted()),

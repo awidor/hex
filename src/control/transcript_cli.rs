@@ -12,14 +12,13 @@ use crate::app_settings::AppSettings;
 use crate::dictation::vocabulary::VocabularyEntry;
 use crate::history::stats::HistoryStats;
 use crate::history::{HistoryEntry, HistoryKind, HistoryRetention, recordings};
-use crate::meeting::Labels;
 use crate::meeting::query::{
     ChapterView, Library, ListQuery, Meeting, OffsetRange, SearchQuery, TextHit, TimeRange,
     TranscriptSource, search_texts,
 };
 
-mod subtitles;
-use subtitles::{SubtitleFormat, render_subtitles};
+mod speakers;
+use crate::meeting::subtitles::{SubtitleFormat, render_meeting};
 
 #[derive(Args, Debug)]
 pub struct HistoryArgs {
@@ -572,6 +571,9 @@ struct MeetingRow<'a> {
     in_progress: bool,
     transcript_source: &'static str,
     warnings: &'a [String],
+    /// Only once the final pass told the voices apart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speakers: Option<Vec<speakers::SpeakerJson<'a>>>,
 }
 
 fn meeting_row(meeting: &Meeting, now: u64) -> MeetingRow<'_> {
@@ -589,6 +591,7 @@ fn meeting_row(meeting: &Meeting, now: u64) -> MeetingRow<'_> {
             TranscriptSource::Missing => "missing",
         },
         warnings: &meeting.warnings,
+        speakers: speakers::speakers(meeting),
     }
 }
 
@@ -724,14 +727,17 @@ fn meetings_to(
             let range = OffsetRange::parse(from.as_deref(), to.as_deref())?;
             let meeting = resolve(&library, id)?;
             if let Some(format) = subtitles {
-                let labels = Labels::by_track();
-                let text = match chapter {
-                    Some(number) => {
-                        let view = meeting.chapter(*number, now)?;
-                        render_subtitles(view.entries.iter(), labels, format)
-                    }
-                    None => render_subtitles(meeting.entries_in(range, now)?, labels, format),
+                let labels = meeting.manifest.labels();
+                let directory = library.root().join(&meeting.id);
+                let entries = match chapter {
+                    Some(number) => meeting.chapter(*number, now)?.entries,
+                    None => meeting
+                        .entries_in(range, now)?
+                        .into_iter()
+                        .cloned()
+                        .collect(),
                 };
+                let text = render_meeting(&directory, &entries, &labels, format);
                 write!(out, "{text}")?;
                 return Ok(());
             }

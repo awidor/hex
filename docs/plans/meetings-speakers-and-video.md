@@ -1,6 +1,10 @@
 # Meetings: Speakers, Subtitles, And Video On MAI-Transcribe-2.5
 
-Plan, December 2026. Phase 1 (Scribe removed) is built; the rest is not yet.
+Plan, December 2026. Phases 1 (Scribe removed), 2 (diarization in the
+client), 3 (speakers in the meeting model), 4 (the diarized final pass), 5
+(word-timed subtitles), and 8's naming (rename, This is me, calendar hints,
+suggestions from the notes pass) are built; 6 (import) and 7 (video subtitles)
+are not yet.
 The owner's decisions
 (2026-12-03): MAI-Transcribe-2.5 becomes the only transcription model and
 Scribe v3 is removed now. Meetings diarize both tracks. Video gets subtitles as a soft track

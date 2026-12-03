@@ -789,6 +789,34 @@ pub(super) const SCENES: &[Scene] = &[
         ui.meetings.rename = TextEdit::new("Arcade launch plan");
         ui.pane = Pane::Meetings;
     }),
+    // A diarized meeting: its voices with their talk time, one named.
+    ("meetings-speakers", |ui| {
+        *ui = mac_fixture();
+        ui.meetings = meetings::MeetingsPane::speakers_fixture();
+        ui.pane = Pane::Meetings;
+    }),
+    // Naming Speaker 1: the field, and the calendar's attendees not yet
+    // used as names.
+    ("meetings-speakers-naming", |ui| {
+        *ui = mac_fixture();
+        ui.meetings = meetings::MeetingsPane::speakers_fixture();
+        ui.meetings.naming = Some(("preview-notes".into(), 0));
+        ui.pane = Pane::Meetings;
+    }),
+    // The diarized request failed: the transcript keeps You and Them, and
+    // Identify speakers tries again from the kept audio.
+    ("meetings-speakers-failed", |ui| {
+        *ui = mac_fixture();
+        if let Some(notes) = ui
+            .meetings
+            .meetings
+            .iter_mut()
+            .find(|m| m.id == "preview-notes")
+        {
+            notes.speakers_error = Some("Azure couldn't be reached: timed out".into());
+        }
+        ui.pane = Pane::Meetings;
+    }),
     ("meetings-failed", |ui| {
         *ui = mac_fixture();
         ui.meetings.select("preview-failed".into());

@@ -1,6 +1,6 @@
 //! The fast transcription request that runs MAI-Transcribe: one 16 kHz mono
-//! clip in, its text and word times out
-//! (`POST /speechtotext/transcriptions:transcribe`).
+//! clip in, its text and word times out, and with diarization who said each
+//! phrase (`POST /speechtotext/transcriptions:transcribe`).
 //!
 //! The clip is sent as a 16-bit WAV built in memory; nothing is written to
 //! disk.
@@ -12,7 +12,7 @@ use super::MODEL;
 use super::error::from_response;
 use crate::transcription::cancel::CancelToken;
 use crate::transcription::error::{Failure, TranscribeError};
-use crate::transcription::http::{self, boundary, pcm_s16le};
+use crate::transcription::http::{self, boundary};
 use crate::transcription::transcript::{
     SEGMENT_GAP_MS, Transcript, TranscriptSegment, ends_sentence,
 };
@@ -38,10 +38,19 @@ pub fn phrases(terms: &[String]) -> impl Iterator<Item = &str> {
         .take(MAX_PHRASES)
 }
 
+/// Diarization: who said each phrase, numbered from 0 within the request.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Diarize {
+    /// How many voices to expect at most, when known (a calendar event's
+    /// attendees); MAI takes 2 to 35.
+    pub max_speakers: Option<u8>,
+}
+
 /// One clip and how to hear it.
 pub struct Clip<'a> {
-    /// 16 kHz mono samples.
-    pub samples: &'a [f32],
+    /// 16 kHz mono audio as 16-bit little-endian PCM
+    /// ([`http::pcm_s16le`]).
+    pub pcm: &'a [u8],
     /// The language to expect, or `None` to let the model detect it.
     pub locale: Option<&'a str>,
     /// Names and terms to bias toward.
@@ -50,6 +59,13 @@ pub struct Clip<'a> {
     pub word_times: bool,
     /// Leave out filler words and false starts.
     pub clean: bool,
+    /// Who said each phrase. Diarization takes mono audio only.
+    pub diarize: Option<Diarize>,
+}
+
+/// The milliseconds of audio in 16 kHz 16-bit `pcm`.
+pub fn pcm_ms(pcm: &[u8]) -> usize {
+    pcm.len() / 32
 }
 
 /// Transcribes `clip` at `base`, retrying once when the failure may be
@@ -61,7 +77,7 @@ pub fn transcribe(
     clip: &Clip<'_>,
     cancel: Option<&CancelToken>,
 ) -> Result<Transcript, TranscribeError> {
-    let (content_type, body) = multipart(&definition(clip), Some(clip.samples));
+    let (content_type, body) = multipart(&definition(clip), Some(clip.pcm));
     let url = url(base);
     let answer = http::upload(
         agent,
@@ -70,7 +86,7 @@ pub fn transcribe(
             key: (KEY_HEADER, key),
             content_type: &content_type,
             body: &body,
-            audio_ms: clip.samples.len() / 16,
+            audio_ms: pcm_ms(clip.pcm),
             terms: clip.phrases.len(),
         },
         cancel,
@@ -86,11 +102,12 @@ pub fn transcribe(
 pub fn check_key(agent: &ureq::Agent, base: &str, secret: &str) -> Result<(), TranscribeError> {
     let (content_type, body) = multipart(
         &definition(&Clip {
-            samples: &[],
+            pcm: &[],
             locale: None,
             phrases: &[],
             word_times: false,
             clean: false,
+            diarize: None,
         }),
         None,
     );
@@ -144,13 +161,19 @@ fn definition(clip: &Clip<'_>) -> serde_json::Value {
     if !clip.phrases.is_empty() {
         definition["phraseList"] = json!({ "phrases": clip.phrases });
     }
+    if let Some(diarize) = clip.diarize {
+        definition["diarization"] = json!({ "enabled": true });
+        if let Some(most) = diarize.max_speakers {
+            definition["diarization"]["maxSpeakers"] = json!(most.clamp(2, 35));
+        }
+    }
     definition
 }
 
 /// The request's `multipart/form-data` content type and body.
-fn multipart(definition: &serde_json::Value, samples: Option<&[f32]>) -> (String, Vec<u8>) {
+fn multipart(definition: &serde_json::Value, pcm: Option<&[u8]>) -> (String, Vec<u8>) {
     let boundary = boundary();
-    let mut body = Vec::with_capacity(samples.map_or(0, |samples| samples.len() * 2) + 2_048);
+    let mut body = Vec::with_capacity(pcm.map_or(0, |pcm| pcm.len().max(MIN_SAMPLES * 2)) + 2_048);
     body.extend_from_slice(
         format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"definition\"\r\n\r\n\
@@ -158,7 +181,7 @@ fn multipart(definition: &serde_json::Value, samples: Option<&[f32]>) -> (String
         )
         .as_bytes(),
     );
-    if let Some(samples) = samples {
+    if let Some(pcm) = pcm {
         body.extend_from_slice(
             format!(
                 "--{boundary}\r\nContent-Disposition: form-data; name=\"audio\"; \
@@ -166,20 +189,19 @@ fn multipart(definition: &serde_json::Value, samples: Option<&[f32]>) -> (String
             )
             .as_bytes(),
         );
-        body.extend_from_slice(&wav(samples));
+        write_wav(&mut body, pcm);
         body.extend_from_slice(b"\r\n");
     }
     body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
     (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
-/// `samples` as a 16 kHz mono 16-bit WAV file.
-fn wav(samples: &[f32]) -> Vec<u8> {
-    let mut data = pcm_s16le(samples);
-    data.resize(data.len().max(MIN_SAMPLES * 2), 0);
-    // A clip is minutes long at most; the service stops at 250 MB.
-    let length = u32::try_from(data.len()).unwrap_or(u32::MAX - 36);
-    let mut file = Vec::with_capacity(data.len() + 44);
+/// Appends `pcm` to `file` as a 16 kHz mono 16-bit WAV file, padded with
+/// silence to 100 ms.
+fn write_wav(file: &mut Vec<u8>, pcm: &[u8]) {
+    let padding = (MIN_SAMPLES * 2).saturating_sub(pcm.len());
+    // A track is two hours at most; the service stops at 250 MB.
+    let length = u32::try_from(pcm.len() + padding).unwrap_or(u32::MAX - 36);
     file.extend_from_slice(b"RIFF");
     file.extend_from_slice(&(length + 36).to_le_bytes());
     file.extend_from_slice(b"WAVEfmt ");
@@ -194,8 +216,8 @@ fn wav(samples: &[f32]) -> Vec<u8> {
     file.extend_from_slice(&16u16.to_le_bytes());
     file.extend_from_slice(b"data");
     file.extend_from_slice(&length.to_le_bytes());
-    file.extend_from_slice(&data);
-    file
+    file.extend_from_slice(pcm);
+    file.resize(file.len() + padding, 0);
 }
 
 #[derive(Deserialize)]
@@ -220,6 +242,10 @@ struct Phrase {
     duration_milliseconds: Option<f64>,
     #[serde(default)]
     text: String,
+    /// With diarization: who said it.
+    speaker: Option<u16>,
+    /// The language it was heard in (`en-US`).
+    locale: Option<String>,
     #[serde(default)]
     words: Vec<Word>,
 }
@@ -260,7 +286,27 @@ fn parse(text: &str) -> Result<Transcript, TranscribeError> {
     for phrase in &body.phrases {
         add_phrase(&mut transcript, phrase);
     }
+    transcript.locale = main_locale(&body.phrases);
     Ok(transcript)
+}
+
+/// The locale the most speech was heard in, by phrase length.
+fn main_locale(phrases: &[Phrase]) -> Option<String> {
+    let mut heard: Vec<(&str, f64)> = Vec::new();
+    for phrase in phrases {
+        let Some(locale) = phrase.locale.as_deref().filter(|locale| !locale.is_empty()) else {
+            continue;
+        };
+        let length = phrase.duration_milliseconds.unwrap_or(1.0).max(1.0);
+        match heard.iter_mut().find(|(seen, _)| *seen == locale) {
+            Some((_, total)) => *total += length,
+            None => heard.push((locale, length)),
+        }
+    }
+    heard
+        .into_iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(locale, _)| locale.to_string())
 }
 
 /// Adds a phrase's words and sentences. Without word times that match its
@@ -289,6 +335,7 @@ fn add_phrase(transcript: &mut Transcript, phrase: &Phrase) {
                 start_ms,
                 end_ms,
                 text: text.to_string(),
+                speaker: phrase.speaker,
             };
             transcript.words.push(segment.clone());
             transcript.segments.push(segment);
@@ -302,6 +349,7 @@ fn add_phrase(transcript: &mut Transcript, phrase: &Phrase) {
             start_ms,
             end_ms,
             text: word.to_string(),
+            speaker: phrase.speaker,
         });
         let ends = ends_sentence(word)
             || times
@@ -312,6 +360,7 @@ fn add_phrase(transcript: &mut Transcript, phrase: &Phrase) {
                 start_ms: times[first].0,
                 end_ms,
                 text: text[cuts[first].start..cut.end].trim().to_string(),
+                speaker: phrase.speaker,
             });
             first = index + 1;
         }

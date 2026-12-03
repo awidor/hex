@@ -1491,6 +1491,7 @@ mod tests {
             start_ms,
             end_ms,
             text: text.into(),
+            speaker: None,
         };
         // Loud audio with explicit 200 ms silent pauses centered at 8 s and 16 s
         // so quiet-span cuts land on those pauses instead of arbitrary sample edges.
@@ -1509,6 +1510,7 @@ mod tests {
                     span(450, 300, "two"),
                     span(500, 600, "  "),
                 ],
+                locale: None,
             })
         })
         .unwrap();

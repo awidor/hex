@@ -194,6 +194,7 @@ mod tests {
             start_ms,
             end_ms,
             text: text.into(),
+            speaker: None,
         }
     }
 
@@ -202,6 +203,7 @@ mod tests {
             text: "hello there".into(),
             segments: vec![span(0, 480, "hello there")],
             words: vec![span(0, 240, "hello"), span(250, 480, "there")],
+            locale: None,
         }
     }
 
@@ -310,6 +312,7 @@ mod tests {
             text: "hello".into(),
             segments: vec![span(0, 2_000, "hello")],
             words: vec![span(400, 2_000, "hello")],
+            locale: None,
         };
         let mut body = serde_json::json!({ "transcript": "hello", "durationMs": 480 });
         attach(&mut body, TimestampLevel::Word, &padded, 480);

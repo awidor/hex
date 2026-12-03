@@ -221,8 +221,8 @@ Downloads, Calendar, or other unrelated TCC access.
 ## Complete Meeting Lifecycle Recovery
 
 Add EventKit correlation for titles and reminders, explicit input-device
-selection, structured capture-gap observations, active-WAV repair, and resumable
-final transcription. Status, final-publication recovery, the call-ended prompt,
+selection, structured capture-gap observations, and active-WAV repair. The
+diarized final pass resumes from its saved window answers. Status, final-publication recovery, the call-ended prompt,
 and the menu-bar recording state already exist; do not replace them.
 
 Search over titles, notes, and final transcripts, scrolling, and follow-live

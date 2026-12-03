@@ -137,7 +137,7 @@ pub(super) fn excerpt_budget(context_tokens: usize, cap: usize) -> usize {
 
 /// Coalesced turns as `[mm:ss] You: text` lines, split at word boundaries
 /// so no line exceeds `LINE_CHARS`.
-fn transcript_lines(entries: &[TranscriptEntry], labels: Labels) -> Vec<String> {
+fn transcript_lines(entries: &[TranscriptEntry], labels: &Labels) -> Vec<String> {
     let mut lines = Vec::new();
     for turn in coalesce_transcript(entries.iter().cloned()) {
         let prefix = format!(
@@ -171,7 +171,7 @@ pub(super) struct Excerpt {
 /// The whole transcript when it fits in `max_chars`; otherwise the opening,
 /// evenly spaced passages from the middle, and the ending, with `[…]` where
 /// lines were skipped.
-pub(super) fn excerpt(entries: &[TranscriptEntry], labels: Labels, max_chars: usize) -> Excerpt {
+pub(super) fn excerpt(entries: &[TranscriptEntry], labels: &Labels, max_chars: usize) -> Excerpt {
     let lines = transcript_lines(entries, labels);
     let size = |range: std::ops::Range<usize>| -> usize {
         lines[range.clone()].iter().map(String::len).sum::<usize>() + range.len().saturating_sub(1)
@@ -258,7 +258,7 @@ pub(super) fn summarize_entries(
 ) -> Result<Option<Summary>> {
     summarize_with_calendar(
         entries,
-        Labels::default(),
+        &Labels::default(),
         None,
         &[],
         max_chars,
@@ -315,7 +315,7 @@ fn calendar_preamble(calendar: Option<&super::MeetingCalendar>) -> String {
 /// context. Both count against the excerpt budget.
 pub(super) fn summarize_with_calendar(
     entries: &[TranscriptEntry],
-    labels: Labels,
+    labels: &Labels,
     calendar: Option<&super::MeetingCalendar>,
     terms: &[String],
     max_chars: usize,
@@ -668,7 +668,7 @@ pub(super) fn provisional_title(
     timeout: Duration,
     generate: impl FnOnce(&str, &str, Duration) -> Result<String, GenerationError>,
 ) -> Result<String> {
-    let excerpt = excerpt(entries, Labels::default(), max_chars);
+    let excerpt = excerpt(entries, &Labels::default(), max_chars);
     if excerpt.text.is_empty() {
         return Err(eyre!("the transcript has no speech yet"));
     }
@@ -952,7 +952,7 @@ fn summarize_with(
     let started = Instant::now();
     let result = summarize_with_calendar(
         &entries,
-        Labels::by_track(),
+        &manifest.labels(),
         manifest.calendar.as_ref(),
         &terms,
         excerpt_budget(generator::context_tokens(), FINAL_EXCERPT_CHARS),
@@ -979,6 +979,7 @@ fn summarize_with(
                 crate::app_settings::meeting_descriptive_filenames(),
                 crate::app_settings::meeting_notes_file(),
             )
+            .map(|manifest| super::name_suggestions::after_notes(directory, manifest, &entries))
         }
         // Defensive fallback: `has_speech` returned above for a transcript
         // with no lines, and `excerpt` yields "[…]" for any line.
@@ -1217,7 +1218,7 @@ mod tests {
         let mut prompts = Vec::new();
         summarize_with_calendar(
             &conversation(2),
-            Labels::default(),
+            &Labels::default(),
             Some(&calendar),
             &[],
             FINAL_EXCERPT_CHARS,
@@ -1244,7 +1245,7 @@ mod tests {
         let mut prompts = Vec::new();
         summarize_with_calendar(
             &conversation(2),
-            Labels::default(),
+            &Labels::default(),
             Some(&calendar),
             &terms,
             FINAL_EXCERPT_CHARS,
@@ -1264,7 +1265,7 @@ mod tests {
         let mut without = Vec::new();
         summarize_with_calendar(
             &conversation(2),
-            Labels::default(),
+            &Labels::default(),
             None,
             &[],
             FINAL_EXCERPT_CHARS,
@@ -1286,7 +1287,7 @@ mod tests {
         for terms in [&[][..], &terms[..]] {
             let summary = summarize_with_calendar(
                 &entries,
-                Labels::default(),
+                &Labels::default(),
                 None,
                 terms,
                 budget,
@@ -1304,7 +1305,7 @@ mod tests {
     #[test]
     fn long_meetings_are_excerpted_from_the_opening_middle_and_ending() {
         let entries = conversation(400);
-        let excerpt = excerpt(&entries, Labels::default(), 12_000);
+        let excerpt = excerpt(&entries, &Labels::default(), 12_000);
         assert!(excerpt.text.len() < excerpt.transcript_chars);
         assert!(excerpt.text.len() <= 12_000, "{}", excerpt.text.len());
         let lines = excerpt.text.lines().collect::<Vec<_>>();
@@ -1325,7 +1326,7 @@ mod tests {
         assert!(turns.iter().any(|turn| (200..300).contains(turn)));
         assert!(lines.iter().filter(|line| **line == GAP_MARKER).count() >= 3);
 
-        let whole = super::excerpt(&entries[..3], Labels::default(), 4_000);
+        let whole = super::excerpt(&entries[..3], &Labels::default(), 4_000);
         assert_eq!(whole.text.len(), whole.transcript_chars);
         assert_eq!(whole.text.lines().count(), 3);
     }
@@ -1336,7 +1337,7 @@ mod tests {
             entry(MeetingSource::Microphone, 0, "Hello there."),
             entry(MeetingSource::System, 5_000, &"word ".repeat(400)),
         ];
-        let lines = transcript_lines(&entries, Labels::default());
+        let lines = transcript_lines(&entries, &Labels::default());
         assert_eq!(lines[0], "[00:00] You: Hello there.");
         assert!(lines.len() > 2);
         assert!(lines.iter().all(|line| line.len() <= LINE_CHARS));

@@ -8,6 +8,10 @@ pub struct TranscriptSegment {
     pub start_ms: i64,
     pub end_ms: i64,
     pub text: String,
+    /// Who said it, numbered from 0 within one diarized transcript; `None`
+    /// without diarization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<u16>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -18,6 +22,10 @@ pub struct Transcript {
     /// Word timings, when the model produces them.
     #[serde(default)]
     pub words: Vec<TranscriptSegment>,
+    /// The language most of the speech was heard in, as the model names it
+    /// (`en-US`), when it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
 }
 
 /// A pause this long between words starts a new segment.

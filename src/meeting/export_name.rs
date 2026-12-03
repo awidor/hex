@@ -14,7 +14,7 @@ use super::transcript::LocalTime;
 /// The title part of an exported file's name: path separators and the
 /// characters Windows refuses become `-`, runs of space collapse, and it is
 /// capped at 80 characters.
-pub(super) fn file_title(title: &str) -> String {
+pub(crate) fn file_title(title: &str) -> String {
     let cleaned = title
         .chars()
         .map(|character| match character {

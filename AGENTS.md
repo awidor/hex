@@ -652,6 +652,30 @@ substitute for source inspection or a second roadmap.
   transcriber), with chunks that never reach speech level not sent at all,
   seam deduplication, echo suppression, the rolling in-call transcript and its
   `TranscriptReader`, and Markdown rendering.
+- `meeting/transcript/diarized`: the final pass after Stop: each track's WAV
+  through `mai::long_audio` with diarization and word times (on its own
+  HTTPS agent, `mai::Diarizer`, never the dictation engine), sentence lines
+  that never span two voices, echo suppression, the microphone's most
+  talkative voice as You, voices numbered across both tracks by first
+  words, `words.ndjson`, and the fallback to the chunked transcript when the
+  diarized request fails (`diarization: failed`).
+- `transcription/mai/long_audio`: a whole recording through MAI with
+  diarization: one request up to 110 minutes, else windows overlapping by
+  2 minutes whose speakers are matched by the speech they share there, each
+  window's answer saved owner-only for resume, and windows without speech
+  not sent.
+- `meeting/speakers`, `meeting/entry` (`Labels`): a diarized meeting's
+  voices (`MeetingSpeaker`: id, track, name, is_you, suggested) and what
+  every printer calls a line: You, Speaker N by first words, or the name
+  given; naming a voice, This is me, and Identify speakers (diarize the kept
+  WAVs again), each republishing `transcript.md` and the Markdown copy while
+  Hex still wrote it. `meeting/name_suggestions`: after the notes, one more
+  call to the notes writer for names the transcript gives numbered voices,
+  kept as suggestions the pane applies only on click.
+- `meeting/subtitles`: SRT and VTT cues from the final pass's word times (2
+  lines of 42 columns, 7 s at most, 1 s at least, breaks at sentence ends,
+  600 ms pauses, and speaker changes), else from the lines; `hex meetings
+  show --srt|--vtt` and Save subtitles….
 - `meeting/echo`: 20 ms energy envelopes of both tracks and the signal-level
   bleed/local classification of microphone segments.
 - `meeting/notes`: a bounded provisional title while recording, then one
@@ -1262,11 +1286,19 @@ CoreAudio formats, AppleScript details, or event serialization.
   (one-second audio blocks) and chunk backlog stay bounded; a source that
   falls behind skips its oldest audio, keeps going, and is rebuilt from its
   WAV after Stop. A capture gap restarts that source's chunks after the gap.
+  The final pass after Stop does not go through the engine: each track's
+  whole WAV is sent again, with diarization, on its own HTTPS agent, waiting
+  while dictation is busy and running at background priority, so a meeting's
+  audio reaches Azure twice. When that request fails, the transcript falls
+  back to the rolling or chunked one with You and Them, and the manifest
+  keeps the error for Identify speakers.
 - Quitting while a meeting records stops capture and saves its WAVs and
   manifest (`Interrupted`, `final.pending`) without transcribing; once
   quitting begins, no meeting work starts a chunk. The next
-  launch with Meetings on runs the final pass through the dictation engine
-  (or its own transcriber after 30 s without an engine).
+  launch with Meetings on runs the final pass (the diarized windows already
+  answered are read back from `diarize-*.json`, not sent again), falling back
+  to the dictation engine (or its own transcriber after 30 s without an
+  engine).
 - Every in-call meeting view and copy (the Meetings pane,
   provisional titles, `hex meetings`, and MCP) reads the
   rolling transcript, which publishes only entries no later chunk

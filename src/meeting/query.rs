@@ -18,14 +18,17 @@ use serde::de::DeserializeOwned;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
+mod speaker;
+
 use super::transcript::{RollingLine, RollingView};
 use super::turn::{TurnOptions, coalesce_with_options};
 use super::{
-    Chapter, Labels, MeetingManifest, MeetingSource, MeetingStatus, TranscriptEntry,
-    chapter_entries, coalesce_transcript, display_title, format_duration, notes_markdown,
-    recovered_status, section_markdown, transcript_markdown,
+    Chapter, Labels, MeetingManifest, MeetingStatus, TranscriptEntry, chapter_entries,
+    coalesce_transcript, display_title, format_duration, notes_markdown, recovered_status,
+    section_markdown, transcript_markdown,
 };
 use crate::dictation::vocabulary::VocabularyEntry;
+use speaker::SpeakerFilter;
 
 const PASSAGE_WORDS: usize = 60;
 const SNIPPET_TOKENS: usize = 36;
@@ -144,7 +147,7 @@ impl Meeting {
     }
 
     fn participants(&self) -> String {
-        let people = self.manifest.labels().everyone().collect::<Vec<_>>();
+        let people = self.manifest.labels().everyone();
         match self.manifest.app.as_deref() {
             Some(app) if !self.manifest.imported => format!("{} ({app})", people.join(", ")),
             _ => people.join(", "),
@@ -182,7 +185,7 @@ impl ChapterView<'_> {
 
     /// `## title`, its one line, and its turns, for copying one section.
     pub fn markdown(&self) -> String {
-        section_markdown(self.chapter, &self.entries, self.labels)
+        section_markdown(self.chapter, &self.entries, &self.labels)
     }
 }
 
@@ -474,13 +477,16 @@ impl Library {
         let meeting = self.meeting(&query.meeting_id)?;
         let range = OffsetRange::parse(query.start.as_deref(), query.end.as_deref())?;
         range.check(&meeting, now_ms)?;
-        let speaker = query.speaker.as_deref().map(parse_speaker).transpose()?;
+        let speaker = query.speaker.as_deref().and_then(SpeakerFilter::parse);
+        if let Some(speaker) = &speaker {
+            speaker.check(&meeting.manifest.labels())?;
+        }
         let cursor = query.cursor.as_deref().map(Cursor::parse).transpose()?;
         Ok(render_transcript(
             &meeting,
             TranscriptWindow {
                 range,
-                speaker: speaker.flatten(),
+                speaker,
                 cursor,
                 max_chars: query.max_chars.clamp(500, 200_000),
             },
@@ -1836,7 +1842,7 @@ pub struct TranscriptQuery {
 
 struct TranscriptWindow {
     range: OffsetRange,
-    speaker: Option<MeetingSource>,
+    speaker: Option<SpeakerFilter>,
     cursor: Option<Cursor>,
     max_chars: usize,
 }
@@ -1866,27 +1872,18 @@ impl Cursor {
     }
 }
 
-fn parse_speaker(speaker: &str) -> Result<Option<MeetingSource>> {
-    match fold(speaker.trim()).as_str() {
-        "" | "all" | "both" | "any" => Ok(None),
-        "you" | "me" | "kit" | "microphone" | "mic" | "local" => {
-            Ok(Some(MeetingSource::Microphone))
-        }
-        "them" | "others" | "other" | "remote" | "system" | "computer" => {
-            Ok(Some(MeetingSource::System))
-        }
-        other => Err(eyre!(
-            "Unknown speaker {other:?}; use \"you\", \"them\", or \"all\"."
-        )),
-    }
-}
-
 fn render_transcript(meeting: &Meeting, window: TranscriptWindow, now_ms: u64) -> String {
     let mut ordinals: HashMap<u64, usize> = HashMap::new();
+    let labels = meeting.manifest.labels();
     let selected = meeting
         .entries
         .iter()
-        .filter(|entry| window.speaker.is_none_or(|speaker| entry.source == speaker))
+        .filter(|entry| {
+            window
+                .speaker
+                .as_ref()
+                .is_none_or(|speaker| speaker.matches(&labels, entry))
+        })
         .filter(|entry| window.range.overlaps(entry))
         .map(|entry| {
             let ordinal = ordinals.entry(entry.start_ms).or_insert(0);
@@ -1953,8 +1950,8 @@ fn render_transcript(meeting: &Meeting, window: TranscriptWindow, now_ms: u64) -
         "Showing {}–{}{}:",
         format_duration(turns.first().map_or(0, |turn| turn.start_ms)),
         format_duration(shown_end),
-        match window.speaker {
-            Some(source) => format!(" ({} only)", meeting.manifest.labels().track(source)),
+        match &window.speaker {
+            Some(speaker) => format!(" ({} only)", speaker.describe(&labels)),
             None => String::new(),
         }
     );
@@ -1964,7 +1961,7 @@ fn render_transcript(meeting: &Meeting, window: TranscriptWindow, now_ms: u64) -
             "[{} · {}] {}: {}",
             format_duration(turn.start_ms),
             clock_seconds(meeting.start_ms() + turn.start_ms),
-            meeting.manifest.labels().of(turn),
+            labels.of(turn),
             turn.text
         );
     }

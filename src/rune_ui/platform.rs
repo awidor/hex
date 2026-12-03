@@ -649,6 +649,24 @@ pub(super) enum MeetingRequest {
         id: String,
         title: String,
     },
+    /// Name a diarized meeting's voice, or clear its name with `None`.
+    NameSpeaker {
+        id: String,
+        speaker: u16,
+        name: Option<String>,
+    },
+    /// Make a diarized meeting's voice the person here.
+    MarkYou {
+        id: String,
+        speaker: u16,
+    },
+    /// Tell a finished meeting's voices apart again from its kept audio.
+    IdentifySpeakers(String),
+    /// Write a finished meeting's subtitles to `path`.
+    SaveSubtitles {
+        id: String,
+        path: PathBuf,
+    },
     Trash(String),
     Summarize(String),
     Reveal(crate::meeting::RevealTarget),

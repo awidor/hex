@@ -115,15 +115,18 @@ when there are any.
 
 `show --srt` and `show --vtt` write timed subtitles to stdout instead, for
 example `hex meetings show latest --vtt > call.vtt`. They take the same IDs, `--from`/`--to`, and `--chapter` as the other outputs
-and conflict with `--md`, `--json`, and each other. Each transcript entry (a
-speaker turn) becomes one cue timed by its offsets from the meeting's start,
-not by word timings: SRT numbers its cues, uses `HH:MM:SS,mmm` times, and
-prefixes the text `You:` or `Them:`; VTT starts with `WEBVTT`, uses
-`HH:MM:SS.mmm` times and `<v You>`/`<v Them>` voice tags, and escapes `&`, `<`,
-and `>`. A remote entry whose speaker the meeting has named carries that name
-in place of `Them` (macOS and Windows, Labs › Speaker names, Slack huddles). An end before its start is clamped to the start, entries with no text
-are skipped, and blank lines and `-->` are removed from the text so a cue
-can't break.
+and conflict with `--md`, `--json`, and each other. Cues come from the word
+times the diarized final pass kept (`words.ndjson`): at most two lines of 42
+columns (a CJK character counts two) and 7 s, at least 1 s on screen unless
+the next cue starts sooner, broken at sentence ends, pauses of 600 ms, and
+speaker changes. A meeting without word times (not diarized, or older) gets
+one cue per entry, split the same way by length, each part given a share of
+the entry's span. SRT numbers its cues, uses `HH:MM:SS,mmm` times, and
+prefixes a cue with its speaker (`You:`, `Them:`, `Speaker 2:`, or a name)
+only when the speaker changes; VTT starts with `WEBVTT`, uses `HH:MM:SS.mmm`
+times and a `<v Name>` voice tag on every cue, and escapes `&`, `<`, and `>`.
+`-->` is removed from the text so a cue can't break. Save subtitles… on a
+finished meeting's detail card writes the same file.
 
 `meetings search QUERY` uses the MCP query's stemmed, fuzzy BM25 ranking over
 transcripts and stored notes. Quoted phrases constrain the search. `--meeting ID`
@@ -172,8 +175,8 @@ is omitted unless Labs › Keep recordings still holds the entry's audio file,
 `range`, which
 is omitted without `--from` or `--to`, `chapters`, which is omitted when a
 meeting has none, `chapter`, which is omitted without `--chapter`, and a
-meeting's `speakers` and an entry's `speaker`, which are omitted unless the
-meeting has named speakers (macOS and Windows Labs › Speaker names). `yearly`
+meeting's `speakers` and an entry's `speaker`, which are omitted until the
+meeting's final pass told its voices apart (diarization). `yearly`
 is always present in `hex history stats` output, which refuses while Labs ›
 Dictation stats is off.
 JSON goes to stdout; errors go to stderr with a nonzero exit status. Empty
@@ -235,10 +238,14 @@ type Meeting = {
   in_progress: boolean
   transcript_source: "final" | "rolling" | "missing" // older builds also reported "draft"
   warnings: string[]
-  speakers?: { // only when the meeting has named speakers (macOS and Windows Labs › Speaker names)
-    id: string // per meeting, short and opaque ("s1"); never a call app's user id
-    name: string // as the call showed it: untrusted text, cleaned to one plain line
-    from: "call_app" | "calendar" | "user"
+  speakers?: { // only once the final pass told the voices apart (diarization)
+    id: number // what entries' speaker carries; numbered by when each first speaks
+    label: string // what the transcript calls it: "You", "Speaker 2", or its name
+    source: "microphone" | "system" // the track it was heard on
+    name?: string // the name the user gave it
+    is_you: boolean // the person at this computer
+    suggested?: string // a name the notes writer read in the transcript, until it is named
+    talk_ms: number // the summed spans of its entries
   }[]
 }
 type MeetingList = {
@@ -259,7 +266,7 @@ type MeetingShow = {
     start_ms: number // relative to the meeting start
     end_ms: number
     text: string
-    speaker?: string // a speakers[].id on a remote entry; omitted when Hex is not sure who spoke
+    speaker?: number // a speakers[].id; omitted before or without diarization
   }[]
 }
 type Chapter = {

@@ -3,7 +3,11 @@
 Record a call: Hex captures the other participants (system audio) and you
 (microphone) as separate tracks, sends the speech on both tracks to
 MAI-Transcribe-2.5 on the user's Azure resource ([Transcribe](#transcribe)),
-and saves a Markdown transcript with `You` and `Them` turns.
+and saves a Markdown transcript. After Stop, each track goes to Azure once
+more, whole, with diarization, so the transcript names each voice: `You`,
+then `Speaker 1`, `Speaker 2`, … in the order they first speak, or the name
+the user gives one ([Speakers](#speakers)). Without diarization the turns say
+`You` and `Them`.
 Recording a meeting therefore sends the other participants' audio to that
 service too, under its retention policy
 ([cost and privacy](transcription.md#cost-and-privacy)); the WAVs,
@@ -86,11 +90,17 @@ Labs > Meetings switch (macOS)                       // meetings.opt-in; off by 
 
 Debug builds -> Always in the sidebar (DEVELOPER_FEATURES_ENABLED)
 Agents -> hex mcp (read-only MCP server; works whether or not Meetings is on)
-Subtitles -> hex meetings show <id> --srt | --vtt   // always available
-             since the 2026-12 merge (Labs › Subtitle export graduated upstream)
-             one cue per transcript entry (You / Them), timed by entry offsets,
-             not word timings
-             (docs/transcript-cli.md; no export button in the window yet)
+Subtitles -> hex meetings show <id> --srt | --vtt, or Save subtitles… in a
+             finished meeting's ⋯ menu                // always available
+             cues from the final pass's word times (words.ndjson): at most
+             2 lines of 42 columns and 7 s, at least 1 s, broken at sentence
+             ends, 600 ms pauses, and speaker changes; SRT names the speaker
+             when it changes, VTT tags every cue <v Name>; each line is cut on
+             its own, so two voices at once get overlapping cues
+             └── no word times (not diarized, or older meetings) -> the lines,
+                 split the same way by length, their span shared by length
+             (meeting/subtitles.rs; checks in meeting/subtitles/tests.rs;
+             docs/transcript-cli.md)
 Apps -> GET /meetings/events on the local API      // always available
         since the 2026-12 merge (Labs › Meeting finished event graduated)
         one SSE event per meeting once its final transcript is written:
@@ -1004,8 +1014,16 @@ Copy transcript / Copy agent prompt while recording     // meetings.copy-live
 
 Stop & Transcribe
   -> Flush tails -> finish pending chunks
-  -> Any track that fell behind or failed -> stream its WAV in 1 s blocks,
-     sending every chunk of that track again
+  -> The rolling transcript stays shown (You / Them) while the final pass runs
+  -> The diarized pass (#speakers): each track's whole WAV -> Azure with
+     diarization and word times, on its own HTTPS agent, never the engine
+     ├── Answered -> voices numbered, echo suppression, words.ndjson
+     ├── Fails (no key or endpoint, network, quota, a refused request) ->
+     │   the chunked pass below, You / Them; diarization: failed { error }
+     └── Hex quits -> final.pending; the windows already answered are kept
+  -> Chunked pass (only after a failed diarized pass): any track that fell
+     behind or failed -> stream its WAV in 1 s blocks, sending every chunk of
+     that track again
      └── A chunk's request fails -> the final pass stops -> meeting Failed
          with the error; the WAVs and the rolling draft stay in its folder;
          nothing sends it again (debug builds: `hex meeting transcribe <id>`)
@@ -1018,6 +1036,7 @@ Hex quits during Stop & Transcribe's final pass (#1284)
   -> Same: Interrupted + final.pending, never Failed with "Hex is quitting"
   -> Next launch, Meetings on, no recording, once the dictation engine is up
      (or 30 s without one) -> full-WAV final pass -> Complete + Markdown + notes
+     (the diarized windows saved before the quit are read back, not sent)
      ├── Quit again or no API key -> stays pending for a later launch
      └── Other failure -> stays Interrupted with the error and its draft;
          final.pending is removed
@@ -1084,6 +1103,87 @@ twice, and a track rebuilt after Stop a second time, each billed by Azure
 ([cost and privacy](transcription.md#cost-and-privacy)). In-call text trails
 speech by one chunk (3 to 12 s), its request's round trip, and its settling;
 none of this has run against the real service.
+
+### Speakers
+
+After Stop the meeting's audio is sent a second time: each track's whole WAV
+goes to MAI-Transcribe-2.5 with diarization and word times, so a meeting
+costs about twice its chunked transcription
+([cost and privacy](transcription.md#cost-and-privacy)). These requests go out
+on an HTTPS agent of their own, never through the dictation engine: one can
+upload and answer for minutes. Each window waits while dictation is busy and
+runs at background priority; a dictation meanwhile is sent on its own
+connection.
+
+```ts
+Final pass, per track with speech                    // meetings.diarize
+├── Up to 110 min -> one request; longer -> 110-min windows overlapping 2 min
+│   ├── a window without speech (-55 dBFS) is not sent
+│   ├── each answer saved owner-only as diarize-<track>-<n>.json; a pass cut
+│   │   short reads them back instead of sending again; removed once published
+│   └── speakers matched across an overlap by shared speech (at least 2 s and
+│       half of what the later voice said there); a voice silent through an
+│       overlap is a new speaker after it (MAI numbers voices per request)
+├── Calendar meeting -> its attendee count bounds the computer's voices
+│   (maxSpeakers 2–35) and their names join the phrase list
+├── Lines: one per sentence, never across two voices
+├── Echo suppression as for any transcript; a voice left with no lines (the
+│   call heard through the microphone) is dropped
+├── Microphone: its voice with the most speech is You; any other is numbered
+├── Voices numbered across both tracks by when each first speaks -> manifest
+│   speakers [{ id, source, name?, is_you, suggested? }], diarization: done
+└── words.ndjson (owner-only): the final transcript's words, for subtitles
+Pane while it runs -> "Identifying speakers" status, the rolling transcript
+Imported audio -> one track: Speaker 1, Speaker 2, … with no You
+```
+
+```ts
+Detail card -> Speakers (diarized meetings)           // meetings.speakers
+├── each voice: its label and talk time (summed line spans), ⋯ menu
+│   ├── Rename… -> a name field; the calendar's attendees not yet used as
+│   │   names offered beneath; empty clears the name
+│   └── This is me -> that voice is You, no other
+├── a name the notes writer suggests -> "Karen?" beside the voice; applied
+│   only on click (meeting/name_suggestions.rs)
+├── names and You are stored in the manifest; transcript.md and the
+│   Markdown copy are rewritten (the copy only while it still matches
+│   export_sha256, so an edited copy stays)
+└── Diarization failed and the audio is still kept -> "Speakers could not be
+    told apart." with the error, and Identify speakers: diarizes the kept WAVs
+    again, rebuilding the transcript (lines deleted since come back); a second
+    failure keeps the transcript and records the error
+```
+
+Every printer asks the meeting's labels (`Labels` in
+[meeting/entry.rs](../../src/meeting/entry.rs)): the pane, the Markdown copy,
+`transcript.md`, subtitles, `hex meetings show|search`, MCP, and the notes and
+chapter prompts. The notes pass sees the numbered or named voices, and after
+it the writer is asked, in a second call, which numbered voices the transcript
+names ("Speaker 3: Karen"); only a name given to one voice is kept, as a
+suggestion. Turns merge only within one voice.
+
+Sources: [meeting/transcript/diarized.rs](../../src/meeting/transcript/diarized.rs),
+[transcription/mai/long_audio.rs](../../src/transcription/mai/long_audio.rs),
+[meeting/speakers.rs](../../src/meeting/speakers.rs),
+[rune_ui/meetings/speakers.rs](../../src/rune_ui/meetings/speakers.rs). Checks:
+`the_microphone_s_most_talkative_voice_is_you_and_voices_count_from_first_words`,
+`a_voice_the_microphone_only_heard_from_the_call_is_dropped`,
+`a_pass_cut_short_resumes_without_sending_answered_tracks_again`,
+`without_azure_the_final_pass_falls_back_to_the_chunked_transcript`
+(diarized/tests.rs), `windows_overlap_and_each_voice_keeps_its_number_across_them`,
+`a_voice_silent_through_an_overlap_is_new_rather_than_someone_else`,
+`a_pass_cut_short_resumes_from_the_windows_it_saved` (long_audio/tests.rs),
+`naming_a_voice_and_moving_you_rewrite_what_prints_them` (speakers.rs), and
+the name-suggestion parser tests; scenes `meetings-speakers`,
+`meetings-speakers-naming`, `meetings-speakers-failed`.
+
+Observed 2026-12-03 on macOS against the real Azure resource: a 69 s
+synthetic call (three `say` voices on the system track, a fourth on the
+microphone) diarized in 4.2 s for both tracks through `hex meeting transcribe`;
+every line went to the right voice, the microphone voice became You, and the
+notes pass (Apple Intelligence) suggested the one voice addressed by name.
+No real call has been recorded and diarized, windows past 110 minutes have
+only run against fakes, and Identify speakers has not run against Azure.
 
 ### Echo Suppression
 
@@ -1588,7 +1688,10 @@ hex mcp [--meetings-dir <path>]                     // meetings.mcp; release bui
     │   └── per-meeting counts + ranked passages: id, title, speaker,
     │       mm:ss @ ISO time, snippet with **matches**, before/after lines
     ├── get_transcript(meeting_id, start?, end?, speaker?, max_chars?, cursor?)
-    │   ├── merged You/Them turns "[mm:ss · HH:MM:SS] Them: …" + next_cursor
+    │   ├── merged turns "[mm:ss · HH:MM:SS] Speaker 2: …" + next_cursor
+    │   │   (You / Them before or without diarization); speaker = you, them,
+    │   │   all, a name, or speaker-N; a voice the meeting lacks is refused
+    │   │   naming the ones it has (meeting/query/speaker.rs)
     │   └── start/end, or the same as from/to (own schema fields; not both):
     │       entries overlapping the range; a start not before the end (an
     │       omitted start is 0) or past the meeting's end is an error

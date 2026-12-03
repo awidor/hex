@@ -31,6 +31,7 @@ mod meeting_audio_source;
 mod meeting_menu_bar_timer;
 mod meeting_mute;
 mod meeting_radar;
+mod meeting_speakers;
 mod meetings;
 mod menu;
 mod middle_mouse;
@@ -366,6 +367,7 @@ pub(super) fn all_translations() -> impl Iterator<Item = &'static (&'static str,
         .chain(dictation_menu::TRANSLATIONS)
         .chain(meeting_mute::TRANSLATIONS)
         .chain(meeting_radar::TRANSLATIONS)
+        .chain(meeting_speakers::TRANSLATIONS)
         .chain(confirm_cancel::TRANSLATIONS)
         .chain(middle_mouse::TRANSLATIONS)
         .chain(shortcut_paste::TRANSLATIONS)

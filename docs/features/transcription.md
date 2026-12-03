@@ -246,6 +246,10 @@ Whole clip -> MAI-Transcribe-2.5                 // transcribe.batch
 └── Who sends one
     ├── A dictation's finish (shortcut, hex dictation, local API /dictations)
     ├── Each meeting chunk that reaches speech level (meetings.md#transcribe)
+    ├── A meeting's final pass: each track's whole WAV (110-min windows past
+    │   that) with diarization ({"enabled": true, "maxSpeakers"} from a calendar
+    │   meeting's attendees) and word times, on its own agent rather than the
+    │   dictation engine; also Identify speakers (meetings.md#speakers)
     ├── Annotate narration (capture.md)
     ├── History › Transcribe again (Labs › Keep recordings)
     ├── Local API POST /transcriptions, and /streams windows
@@ -703,7 +707,8 @@ Cost
 │   └── Meetings: chunks that never reach speech level (-55 dBFS) are not sent
 └── Sent twice (the session, then the whole clip): a dictation whose live
     text is shown under Final text: Batch, and a Final text: Live dictation
-    whose session fails
+    whose session fails; and every meeting, chunk by chunk while it records
+    and whole after Stop for diarization (about $0.20 per meeting hour)
 
 Privacy
 ├── Microsoft says fast transcription keeps neither the audio nor the
@@ -743,10 +748,15 @@ never printed):
   answered 400 "Context keywords cannot be longer than 50 characters". `< >
   { } \` in a term are accepted.
 
+- A meeting's diarized final pass (`hex meeting transcribe`, debug build):
+  the 69 s clip as the system track and a fourth `say` voice on the
+  microphone track came back as three remote voices and You, every line
+  right, in 4.2 s for both tracks (meetings.md#speakers).
+
 Not verified against Azure: the realtime protocol (event names, order, the
-empty-commit answer), error bodies for quota and rate limiting, and a
-dictation, meeting, capture, or `/streams` session in the app after the
-Scribe removal.
+empty-commit answer), error bodies for quota and rate limiting, diarized
+windows past 110 minutes, and a dictation, meeting recording, capture, or
+`/streams` session in the app after the Scribe removal.
 
 ## Not Verified
 

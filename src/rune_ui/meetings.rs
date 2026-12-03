@@ -32,8 +32,10 @@ mod fixture;
 pub(in crate::rune_ui) mod radar_terms;
 mod selection;
 mod setup;
+mod speakers;
 
 use detail::*;
+pub(in crate::rune_ui) use speakers::Speaker;
 
 pub(super) static MORE_ICON: rune::Icon = rune::Icon {
     name: "hex-more",
@@ -59,10 +61,10 @@ impl Status {
     }
 }
 
-/// One speaker turn. `mine` is the microphone side ("You").
+/// One speaker turn, under what the meeting calls its speaker.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Turn {
-    pub(super) mine: bool,
+    pub(super) label: crate::meeting::Label,
     pub(super) start_ms: u64,
     pub(super) text: String,
     /// A silence of 30 s or more before this turn.
@@ -123,6 +125,15 @@ pub(super) struct Meeting {
     /// Imported from an audio file (Labs › Import audio): its one track is
     /// labelled Speaker.
     pub(super) imported: bool,
+    /// The voices the final pass told apart, in the order they first speak.
+    pub(super) speakers: Vec<Speaker>,
+    /// The final pass or Identify speakers is telling the voices apart now.
+    pub(super) identifying: bool,
+    /// Why the voices couldn't be told apart, while the audio to try again
+    /// is still kept.
+    pub(super) speakers_error: Option<String>,
+    /// The calendar event's attendees, offered when naming a voice.
+    pub(super) attendees: Vec<String>,
     /// How long it is kept once finished, as `MeetingRetention::label`;
     /// `None` when it is kept for good.
     pub(super) kept_for: Option<&'static str>,
@@ -197,10 +208,15 @@ pub(super) struct MeetingsPane {
     pub(super) import_error: Option<String>,
     /// The audio file dialog while it is open.
     import_chooser: Option<Pending>,
+    /// Save subtitles…'s dialog while it is open, with its meeting.
+    subtitles_chooser: Option<(String, Pending)>,
     pub(super) search: TextEdit,
     pub(super) selected: Option<String>,
     pub(super) renaming: Option<String>,
     pub(super) rename: TextEdit,
+    /// The voice being named: its meeting and number.
+    pub(super) naming: Option<(String, u16)>,
+    pub(super) speaker_name: TextEdit,
     pub(super) delete_armed: Option<String>,
     /// The selected transcript lines (Labs › Delete transcript lines).
     pub(super) selection: selection::Selection,
@@ -234,11 +250,11 @@ pub(super) fn length(milliseconds: u64) -> String {
 }
 
 /// Speaker turns as Markdown, delegating to the canonical meeting renderer.
-fn transcript_markdown(turns: &[Turn], imported: bool) -> String {
+fn transcript_markdown(turns: &[Turn]) -> String {
     crate::meeting::render_turns_markdown(
         turns
             .iter()
-            .map(|turn| (turn.label(imported), turn.start_ms, turn.text.as_str())),
+            .map(|turn| (turn.label.clone(), turn.start_ms, turn.text.as_str())),
     )
 }
 
@@ -394,8 +410,9 @@ pub(super) fn cancel_edit(ui: &mut Ui) -> bool {
         return true;
     }
     let renaming = ui.meetings.renaming.take().is_some();
+    let naming = ui.meetings.naming.take().is_some();
     let deleting = ui.meetings.delete_armed.take().is_some();
-    renaming || deleting
+    renaming || naming || deleting
 }
 
 /// The setup screen while Meetings is off; otherwise the header's view
@@ -583,6 +600,74 @@ fn choose_import(ui: &mut Ui) {
     ));
 }
 
+/// Save subtitles…: where to write a meeting's subtitles, SubRip or
+/// WebVTT by the file's extension.
+fn choose_subtitles(ui: &mut Ui, id: String) {
+    ui.open = None;
+    if ui.meetings.subtitles_chooser.is_some() {
+        return;
+    }
+    let Some(meeting) = ui.meetings.meeting(&id) else {
+        return;
+    };
+    let file_name = format!(
+        "{}.srt",
+        crate::meeting::export_name::file_title(shown_title(meeting))
+    );
+    ui.meetings.action_error = None;
+    let waker = ui.modes.waker.clone();
+    let wake = move || {
+        if let Some(waker) = &waker {
+            waker();
+        }
+    };
+    let pending = crate::desktop::file_dialog::open(
+        Dialog {
+            title: tr("Save subtitles").into(),
+            target: Target::Save {
+                filters: vec![
+                    Filter {
+                        label: tr("SubRip subtitles").into(),
+                        extensions: &["srt"],
+                    },
+                    Filter {
+                        label: tr("WebVTT subtitles").into(),
+                        extensions: &["vtt"],
+                    },
+                ],
+                file_name,
+            },
+            directory: crate::app_paths::document_dir(),
+        },
+        wake,
+    );
+    ui.meetings.subtitles_chooser = Some((id, pending));
+}
+
+/// Save subtitles…'s answer: a chosen file is written where meetings are
+/// carried out. True when the answer changed what the pane shows.
+pub(super) fn poll_subtitles(ui: &mut Ui) -> bool {
+    let Some(choice) = ui
+        .meetings
+        .subtitles_chooser
+        .as_ref()
+        .and_then(|(_, pending)| pending.poll())
+    else {
+        return false;
+    };
+    let Some((id, _)) = ui.meetings.subtitles_chooser.take() else {
+        return false;
+    };
+    match choice {
+        Ok(Some(path)) => {
+            ask(ui, MeetingRequest::SaveSubtitles { id, path });
+        }
+        Ok(None) => {}
+        Err(error) => ui.meetings.action_error = Some(error),
+    }
+    true
+}
+
 /// The audio file dialog's answer: a chosen file is imported where meetings
 /// are carried out. True when the answer changed what the pane shows.
 pub(super) fn poll_import(ui: &mut Ui) -> bool {
@@ -692,7 +777,7 @@ fn copy_action(p: Paint, pane: &MeetingsPane, meeting: &Meeting, what: &'static 
     let id = meeting.id.clone();
     let press = move |ui: &mut Ui, tx: &mut Tx| {
         if let Some(meeting) = ui.meetings.meeting(&id) {
-            let markdown = transcript_markdown(meeting.turns(), meeting.imported);
+            let markdown = transcript_markdown(meeting.turns());
             copy(ui, tx, id.clone(), what, markdown);
         }
     };
@@ -947,7 +1032,7 @@ fn copy_detail(ui: &mut Ui, tx: &mut Tx, id: &str, what: &'static str) {
             .then(|| meeting.turns().last().map_or(0, |turn| turn.start_ms));
         super::meeting_capsules::meeting_agent_prompt(&meeting.id, shown_title(meeting), recording)
     } else {
-        transcript_markdown(meeting.turns(), meeting.imported)
+        transcript_markdown(meeting.turns())
     };
     copy(ui, tx, id.to_string(), what, text);
 }
@@ -1044,20 +1129,21 @@ mod tests {
     use crate::rune_ui::Service;
     use crate::rune_ui::platform::PlatformHost;
 
-    /// An imported meeting has one track: every turn is Speaker, not Them.
+    /// Copy transcript says what the pane shows: each turn's own label.
     #[test]
-    fn an_imported_meeting_labels_its_one_track_speaker() {
-        let turn = |mine| Turn {
-            mine,
+    fn copied_turns_keep_their_speakers_labels() {
+        use crate::meeting::Label;
+        let turn = |label| Turn {
+            label,
             start_ms: 1_000,
             text: "Hi.".into(),
             pause_before_ms: None,
             entries: Vec::new(),
         };
-        assert!(transcript_markdown(&[turn(false)], true).contains("**Speaker** · 00:01"));
-        assert!(transcript_markdown(&[turn(true)], true).contains("**Speaker**"));
-        assert!(transcript_markdown(&[turn(true)], false).contains("**You**"));
-        assert!(transcript_markdown(&[turn(false)], false).contains("**Them**"));
+        assert!(transcript_markdown(&[turn(Label::Speaker)]).contains("**Speaker** · 00:01"));
+        assert!(transcript_markdown(&[turn(Label::You)]).contains("**You**"));
+        assert!(transcript_markdown(&[turn(Label::Numbered(2))]).contains("**Speaker 2**"));
+        assert!(transcript_markdown(&[turn(Label::Named("Ana".into()))]).contains("**Ana**"));
     }
 
     /// Linux and Windows carry meeting requests out in the window's own

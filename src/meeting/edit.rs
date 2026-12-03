@@ -391,7 +391,7 @@ mod tests {
         let mut prompts = Vec::new();
         let summary = crate::meeting::notes::summarize_with_calendar(
             &entries,
-            crate::meeting::Labels::default(),
+            &crate::meeting::Labels::default(),
             None,
             &[],
             12_000,

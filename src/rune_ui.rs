@@ -543,6 +543,8 @@ enum Menu {
     Variant,
     /// The selected meeting's overflow menu.
     MeetingActions,
+    /// A diarized meeting's voice's menu, by its number.
+    Speaker(u16),
     /// The calendars meeting reminders read.
     Calendars,
     /// The transformations a mode can add (the Modes pane).

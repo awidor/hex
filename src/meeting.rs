@@ -55,7 +55,7 @@ mod delta;
 mod echo;
 mod edit;
 mod entry;
-mod export_name;
+pub(crate) mod export_name;
 mod finish;
 pub(crate) mod finished_events;
 pub(crate) mod generator;
@@ -65,6 +65,7 @@ pub(crate) mod import;
 mod loopback_route;
 mod markdown;
 pub(crate) mod mcp;
+mod name_suggestions;
 mod notes;
 mod notes_file;
 pub mod query;
@@ -75,6 +76,8 @@ mod retention;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) mod runtime;
 pub(crate) mod seen_calls;
+mod speakers;
+pub mod subtitles;
 pub(crate) mod sweep;
 mod transcript;
 mod turn;
@@ -92,7 +95,7 @@ pub use chapters::{Chapter, chapter_entries};
 pub use delete::DeleteRefusal;
 pub use delete::{DeleteError, TrashedMeeting, delete, trash};
 pub use delta::*;
-pub use entry::{Label, Labels, MeetingSource, Tracks, TranscriptEntry, TranscriptEntryKey};
+pub use entry::{Label, Labels, MeetingSource, TranscriptEntry, TranscriptEntryKey};
 pub(crate) use finish::keep_or_discard;
 pub use markdown::{
     live_transcript_markdown, render_turns_markdown, section_markdown, transcript_markdown,
@@ -105,6 +108,7 @@ pub use recording::recording;
 #[cfg(test)]
 pub use retention::audio_expired;
 pub use retention::{expire, expire_audio, list, retention_for};
+pub use speakers::{Diarization, MeetingSpeaker, mark_you, name_speaker, spawn_identify_speakers};
 pub use transcript::TranscriptReader;
 pub use turn::coalesce_transcript;
 pub use warning::TrackWarning;
@@ -279,6 +283,13 @@ pub struct MeetingManifest {
     /// labelled Speaker.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub imported: bool,
+    /// The voices the final pass told apart, numbered by when each first
+    /// speaks; empty before or without diarization.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speakers: Vec<MeetingSpeaker>,
+    /// Whether the final pass told the voices apart.
+    #[serde(default, skip_serializing_if = "Diarization::is_not_run")]
+    pub diarization: Diarization,
 }
 
 impl MeetingManifest {
@@ -510,6 +521,8 @@ pub fn record(
         notes_export_removed: false,
         audio_removed_at_ms: None,
         imported: false,
+        speakers: Vec::new(),
+        diarization: Default::default(),
     };
     set_title_source(&mut manifest, title_source);
     write_manifest(&meeting_dir, &manifest)?;
@@ -939,12 +952,25 @@ fn transcribe(
     selection: &crate::transcription::models::TranscriptionSelection,
     rolling: Option<transcript::RollingOutcome>,
 ) -> Result<()> {
-    let (transcript, echo_suppressed) =
-        transcript::transcribe(directory, manifest, selection, rolling)?;
-    manifest.echo_suppressed_utterances = echo_suppressed;
+    // The pane says Identifying speakers… while the pass runs.
+    manifest.diarization = Diarization::Running;
+    keep_rename(directory, manifest);
+    write_manifest(directory, manifest)?;
+    let pass = match transcript::final_pass(directory, manifest, selection, rolling) {
+        Ok(pass) => pass,
+        Err(error) => {
+            manifest.diarization = Diarization::NotRun;
+            return Err(error);
+        }
+    };
+    manifest.echo_suppressed_utterances = pass.echo_suppressed;
+    manifest.speakers = pass.speakers;
+    manifest.diarization = pass.diarization;
+    let transcript = pass.entries;
     // Transcription takes a while; the headings use a rename made meanwhile.
     keep_rename(directory, manifest);
     publish_transcript_files(directory, manifest, &transcript)?;
+    transcript::publish_words(directory, &pass.words)?;
 
     match transcript::export_markdown(
         &crate::app_settings::meeting_output_folder(),
@@ -962,6 +988,7 @@ fn transcribe(
             manifest.export_error = Some(error.to_string());
         }
     }
+    transcript::remove_saved(directory);
     let _ = fs::remove_file(directory.join(FINAL_PENDING_FILE));
     Ok(())
 }
@@ -985,7 +1012,7 @@ pub(super) fn publish_transcript_files(
     for entry in entries {
         serde_json::to_writer(&mut ndjson, entry)?;
         ndjson.write_all(b"\n")?;
-        writeln!(markdown, "{}", markdown::folder_line(labels, entry))?;
+        writeln!(markdown, "{}", markdown::folder_line(&labels, entry))?;
     }
     ndjson.flush()?;
     markdown.flush()?;
@@ -1299,7 +1326,7 @@ pub fn show(id: &str) -> Result<String> {
     let mut markdown = format!("# {}\n\n", manifest.title);
     let labels = manifest.labels();
     for entry in transcript_entries_in(&directory)? {
-        markdown.push_str(&markdown::folder_line(labels, &entry));
+        markdown.push_str(&markdown::folder_line(&labels, &entry));
         markdown.push('\n');
     }
     Ok(markdown)

@@ -2,13 +2,20 @@
 //! without, and one that failed, plus variants with more call services and
 //! live chapters (Labs).
 
-use super::{Chapter, Meeting, MeetingsPane, Status, Transcript, Turn, transcript_markdown};
+use super::{
+    Chapter, Meeting, MeetingsPane, Speaker, Status, Transcript, Turn, transcript_markdown,
+};
+use crate::meeting::Label;
 
 impl MeetingsPane {
     /// One recording, one with notes, one without, and one that failed.
     pub(in crate::rune_ui) fn fixture() -> Self {
         let turn = |mine, seconds: u64, text: &str| Turn {
-            mine,
+            label: if mine {
+                crate::meeting::Label::You
+            } else {
+                crate::meeting::Label::Them
+            },
             start_ms: seconds * 1_000,
             text: text.into(),
             pause_before_ms: None,
@@ -83,6 +90,10 @@ impl MeetingsPane {
                 transcript: Transcript::Loaded(Vec::new()),
                 chapters: Vec::new(),
                 imported: false,
+                speakers: Vec::new(),
+                identifying: false,
+                speakers_error: None,
+                attendees: Vec::new(),
                 kept_for: Some("7 days"),
             };
         // Clock times as real Hex shows them in the scene's language.
@@ -164,6 +175,52 @@ impl MeetingsPane {
         pane
     }
 
+    /// The fixture with the meeting with notes diarized: two remote voices,
+    /// one named, and You, the calendar's attendees offered as names.
+    pub(in crate::rune_ui) fn speakers_fixture() -> Self {
+        let mut pane = Self::fixture();
+        if let Some(notes) = pane.meetings.iter_mut().find(|m| m.id == "preview-notes") {
+            let mut remote = 0;
+            if let Transcript::Loaded(turns) = &mut notes.transcript {
+                for turn in turns {
+                    if turn.label == Label::Them {
+                        turn.label = if remote % 3 == 1 {
+                            Label::Named("Maria".into())
+                        } else {
+                            Label::Numbered(1)
+                        };
+                        remote += 1;
+                    }
+                }
+            }
+            notes.speakers = vec![
+                Speaker {
+                    id: 0,
+                    label: Label::Numbered(1),
+                    talk_ms: 14 * 60_000 + 20_000,
+                    is_you: false,
+                    suggested: Some("Dev".into()),
+                },
+                Speaker {
+                    id: 1,
+                    label: Label::You,
+                    talk_ms: 9 * 60_000,
+                    is_you: true,
+                    suggested: None,
+                },
+                Speaker {
+                    id: 2,
+                    label: Label::Named("Maria".into()),
+                    talk_ms: 11 * 60_000 + 40_000,
+                    is_you: false,
+                    suggested: None,
+                },
+            ];
+            notes.attendees = vec!["Maria".into(), "Dev Patel".into(), "Sam Okafor".into()];
+        }
+        pane
+    }
+
     /// The fixture with live chapters (Labs) on the
     /// meeting with notes, its title extended by them.
     pub(in crate::rune_ui) fn chapters_fixture() -> Self {
@@ -188,7 +245,6 @@ impl MeetingsPane {
         if let Some(notes) = pane.meetings.iter_mut().find(|m| m.id == "preview-notes") {
             notes.title = "Arcade launch plan: One login, Gravity well, Build screen".into();
             let turns = notes.turns().to_vec();
-            let imported = notes.imported;
             notes.chapters = chapters
                 .iter()
                 .enumerate()
@@ -208,7 +264,7 @@ impl MeetingsPane {
                         start_ms,
                         markdown: format!(
                             "## {title}\n\n{summary}\n\n{}",
-                            transcript_markdown(&inside, imported)
+                            transcript_markdown(&inside)
                         )
                         .trim_end()
                         .into(),

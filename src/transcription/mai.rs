@@ -14,6 +14,7 @@ pub mod client;
 pub mod endpoint;
 mod error;
 pub mod live;
+pub mod long_audio;
 
 use std::sync::RwLock;
 
@@ -131,6 +132,77 @@ pub fn unready() -> Option<TranscribeError> {
     endpoint().err()
 }
 
+/// The locale a request names for `language`; `None` lets MAI detect it.
+fn locale(language: &str) -> Option<&str> {
+    match language {
+        "" | AUTO_LANGUAGE => None,
+        // MAI names Norwegian by its written standard.
+        "no" => Some("nb"),
+        language => Some(language),
+    }
+}
+
+/// Diarized requests for a whole recording (a meeting's final pass, an
+/// imported file), with word times. They go out on an agent of their own,
+/// never through the dictation engine: one request can upload and run for
+/// minutes, and a dictation meanwhile is sent on its own connection.
+pub struct Diarizer {
+    agent: ureq::Agent,
+    base: String,
+    key: String,
+    locale: Option<String>,
+    phrases: Vec<String>,
+    diarize: client::Diarize,
+}
+
+impl Diarizer {
+    /// Reads the key and endpoint now; `language` and `max_speakers` hold
+    /// for every request, and `phrases` join the vocabulary's.
+    pub fn new(
+        language: &str,
+        max_speakers: Option<u8>,
+        phrases: &[String],
+    ) -> Result<Self, TranscribeError> {
+        let key = api_key::AZURE
+            .current()
+            .ok_or_else(|| TranscribeError::new(Failure::MissingKey))?;
+        let endpoint = endpoint()?;
+        let mut terms = phrases.to_vec();
+        for term in crate::dictation::vocabulary::phrases() {
+            if !terms.iter().any(|seen| seen.eq_ignore_ascii_case(&term)) {
+                terms.push(term);
+            }
+        }
+        let terms = client::phrases(&terms).map(str::to_string).collect();
+        Ok(Self {
+            agent: http::own_agent(&endpoint.batch),
+            base: endpoint.batch,
+            key: key.secret,
+            locale: locale(language).map(str::to_string),
+            phrases: terms,
+            diarize: client::Diarize { max_speakers },
+        })
+    }
+
+    /// One window: 16 kHz 16-bit PCM in, its diarized transcript out.
+    pub fn send(&self, pcm: &[u8]) -> Result<Transcript, TranscribeError> {
+        client::transcribe(
+            &self.agent,
+            &self.base,
+            &self.key,
+            &client::Clip {
+                pcm,
+                locale: self.locale.as_deref(),
+                phrases: &self.phrases,
+                word_times: true,
+                clean: crate::transcription::settings::clean(),
+                diarize: Some(self.diarize),
+            },
+            None,
+        )
+    }
+}
+
 /// MAI-Transcribe for one language selection.
 pub struct MaiTranscriber {
     selection: TranscriptionSelection,
@@ -147,12 +219,7 @@ impl MaiTranscriber {
 
     /// The locale sent with a request; `None` lets MAI detect the language.
     fn locale(&self) -> Option<&str> {
-        match self.selection.language.as_str() {
-            "" | AUTO_LANGUAGE => None,
-            // MAI names Norwegian by its written standard.
-            "no" => Some("nb"),
-            language => Some(language),
-        }
+        locale(&self.selection.language)
     }
 
     pub(crate) fn request(
@@ -182,12 +249,14 @@ impl MaiTranscriber {
         word_times: bool,
     ) -> Result<Transcript, TranscribeError> {
         let phrases = crate::dictation::vocabulary::phrases();
+        let pcm = http::pcm_s16le(samples);
         let clip = client::Clip {
-            samples,
+            pcm: &pcm,
             locale: self.locale(),
             phrases: &phrases,
             word_times,
             clean: crate::transcription::settings::clean(),
+            diarize: None,
         };
         let cancel = job_cancel();
         client::transcribe(agent, base, key, &clip, cancel.as_ref())

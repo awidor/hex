@@ -207,6 +207,30 @@ pub(crate) fn generate_title(
     }
 }
 
+/// A plain-text answer: the names a transcript gives its voices.
+pub(crate) fn generate_text(
+    instructions: &str,
+    prompt: &str,
+    timeout: Duration,
+) -> Result<String, GenerationError> {
+    match writer().map_err(GenerationError::Failed)? {
+        #[cfg(target_os = "macos")]
+        Writer::AppleIntelligence => {
+            crate::apple_intelligence::generate_text(instructions, prompt, 0.2, timeout)
+        }
+        Writer::OpenCode => {
+            opencode::<GeneratedAnswer>(instructions, prompt, r#"{"answer": "..."}"#, timeout)
+                .map(|generated| generated.answer)
+        }
+    }
+}
+
+/// [`generate_text`]'s answer from OpenCode.
+#[derive(Deserialize)]
+struct GeneratedAnswer {
+    answer: String,
+}
+
 /// One live chapter pass over new transcript lines.
 pub(crate) fn generate_chapter(
     instructions: &str,

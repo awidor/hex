@@ -22,7 +22,7 @@ pub fn render_turns_markdown<'a>(turns: impl IntoIterator<Item = (Label, u64, &'
 
 /// Coalesces raw transcript entries and renders them as speaker-turn
 /// Markdown, each turn under what `labels` calls it.
-pub fn transcript_markdown_with(entries: &[TranscriptEntry], labels: Labels) -> String {
+pub fn transcript_markdown_with(entries: &[TranscriptEntry], labels: &Labels) -> String {
     let turns = coalesce_transcript(entries.iter().cloned());
     render_turns_markdown(
         turns
@@ -34,17 +34,17 @@ pub fn transcript_markdown_with(entries: &[TranscriptEntry], labels: Labels) -> 
 /// Coalesces raw transcript entries for `manifest` and renders them as
 /// speaker-turn Markdown under the meeting's own labels.
 pub fn transcript_markdown(manifest: &MeetingManifest, entries: &[TranscriptEntry]) -> String {
-    transcript_markdown_with(entries, manifest.labels())
+    transcript_markdown_with(entries, &manifest.labels())
 }
 
 /// Speaker-turn Markdown for a live, in-progress recording (always two-track
 /// `You` / `Them`, never imported).
 pub fn live_transcript_markdown(entries: &[TranscriptEntry]) -> String {
-    transcript_markdown_with(entries, Labels::default())
+    transcript_markdown_with(entries, &Labels::default())
 }
 
 /// One chapter as Markdown for copying: its name, its line, and its turns.
-pub fn section_markdown(chapter: &Chapter, entries: &[TranscriptEntry], labels: Labels) -> String {
+pub fn section_markdown(chapter: &Chapter, entries: &[TranscriptEntry], labels: &Labels) -> String {
     let mut markdown = format!("## {}\n\n", chapter.title.trim());
     if !chapter.summary.trim().is_empty() {
         markdown.push_str(chapter.summary.trim());
@@ -56,7 +56,7 @@ pub fn section_markdown(chapter: &Chapter, entries: &[TranscriptEntry], labels: 
 
 /// One line of the meeting folder's own `transcript.md`:
 /// `**mm:ss You**  text`.
-pub(super) fn folder_line(labels: Labels, entry: &TranscriptEntry) -> String {
+pub(super) fn folder_line(labels: &Labels, entry: &TranscriptEntry) -> String {
     format!(
         "**{} {}**  {}",
         format_duration(entry.start_ms),

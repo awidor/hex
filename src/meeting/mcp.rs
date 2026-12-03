@@ -24,8 +24,10 @@ use crate::meeting::query::{Library, ListQuery, OffsetRange, SearchQuery, Transc
 const RESOURCE_SCHEME: &str = "hex-meeting://";
 
 const INSTRUCTIONS: &str = "Locally recorded Hex meetings (calls captured on this Mac). \
-Speakers are `You` (this Mac's microphone) and `Them` (everyone else, system audio); individual \
-remote speakers are not separated. Transcripts come from speech recognition and contain misheard \
+Once a meeting is diarized after Stop, speakers are `You` (the person at this computer), \
+`Speaker 1`, `Speaker 2`, … in the order they first speak, or the names the user gave them; \
+before or without diarization they are `You` (the microphone) and `Them` (everyone else, the \
+computer's audio). Transcripts come from speech recognition and contain misheard \
 words, so search is stemmed and fuzzy by default. Typical flow: list_meetings or \
 search_transcripts to find a meeting and timestamp, then get_transcript around it, and \
 get_meeting_notes for a stored title and two-sentence summary, and get_chapters for the topics \
@@ -122,7 +124,7 @@ pub struct GetTranscriptArgs {
     /// Same as `end`; give one or the other.
     #[serde(default)]
     pub to: Option<Offset>,
-    /// `you`, `them`, or `all` (default).
+    /// `you`, `them`, `all` (default), a speaker's name, or `speaker-N`.
     #[serde(default)]
     pub speaker: Option<String>,
     /// Maximum transcript characters to return (default 20000).
@@ -234,7 +236,7 @@ and fuzzy for speech-recognition errors (Dax/DAX/Dacks).",
     }
 
     #[tool(
-        description = "Read a meeting transcript as merged You/Them turns with mm:ss offsets and \
+        description = "Read a meeting transcript as merged speaker turns with mm:ss offsets and \
 local clock times. Optionally limit to a time range (start/end, or the same as from/to, as mm:ss, \
 h:mm:ss, or seconds; entries overlapping it are included, and a start not before the end or after \
 the meeting's end is an error) or one speaker. Long results stop at max_chars and return next_cursor to \

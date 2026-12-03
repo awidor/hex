@@ -57,6 +57,7 @@ pub(crate) fn coalesce_with_options(
         }
         let can_merge = turns.last().is_some_and(|turn| {
             turn.source == entry.source
+                && turn.speaker == entry.speaker
                 && entry.start_ms.saturating_sub(turn.end_ms) <= TURN_GAP_MS
                 && options
                     .max_words

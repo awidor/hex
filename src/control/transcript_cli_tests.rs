@@ -1,4 +1,5 @@
 use super::*;
+use crate::meeting::Labels;
 use clap::Parser;
 use std::fs;
 use std::path::PathBuf;
@@ -709,53 +710,26 @@ fn meeting_chapters_list_and_select_a_chapter_in_json_and_markdown() {
 }
 
 #[test]
-fn subtitles_render_speaker_turns_as_srt_and_vtt_cues() {
-    use crate::meeting::{MeetingSource, TranscriptEntry};
-    let entries = [
-        TranscriptEntry::new(
-            MeetingSource::Microphone,
-            5_500,
-            8_000,
-            "Hello <there> & welcome.",
-        ),
-        TranscriptEntry::new(
-            MeetingSource::System,
-            3_725_042,
-            3_725_000,
-            "First line\n\n  \nsecond --> line",
-        ),
-        TranscriptEntry::new(MeetingSource::System, 3_800_000, 3_801_000, " \n "),
-    ];
-    assert_eq!(
-        render_subtitles(&entries, Labels::default(), SubtitleFormat::Srt),
-        "1\n00:00:05,500 --> 00:00:08,000\nYou: Hello <there> & welcome.\n\n\
-         2\n01:02:05,042 --> 01:02:05,042\nThem: First line\nsecond -> line\n\n"
-    );
-    assert_eq!(
-        render_subtitles(&entries, Labels::default(), SubtitleFormat::Vtt),
-        "WEBVTT\n\n\
-         00:00:05.500 --> 00:00:08.000\n<v You>Hello &lt;there&gt; &amp; welcome.\n\n\
-         01:02:05.042 --> 01:02:05.042\n<v Them>First line\nsecond -&gt; line\n\n"
-    );
-    assert_eq!(subtitles::subtitle_time(360_000_000, ','), "100:00:00,000");
-}
-
-#[test]
 fn subtitles_follow_the_range_and_need_the_labs_toggle() {
     let library =
         Library::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/meetings"));
     let meeting = library.meeting("1790000500000-1002").unwrap();
     let range = OffsetRange::parse(Some("0:06"), Some("14")).unwrap();
-    let srt = render_subtitles(
-        meeting.entries_in(range, NOW).unwrap(),
-        Labels::default(),
+    let entries: Vec<_> = meeting
+        .entries_in(range, NOW)
+        .unwrap()
+        .into_iter()
+        .cloned()
+        .collect();
+    let srt = render_meeting(
+        &library.root().join(&meeting.id),
+        &entries,
+        &Labels::default(),
         SubtitleFormat::Srt,
     );
     assert!(srt.starts_with("1\n00:00:05,500 --> "), "{srt}");
-    assert!(srt.contains("\n2\n00:00:13,000 --> "), "{srt}");
     assert!(srt.contains("You: Performance profiling"), "{srt}");
     assert!(srt.contains("Them: Agreed."), "{srt}");
-    assert!(!srt.contains("\n3\n"), "{srt}");
 
     assert_eq!(SubtitleFormat::from_flags(false, false), None);
     assert_eq!(

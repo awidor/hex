@@ -59,6 +59,21 @@ impl LocalMeetings {
             MeetingRequest::Rename { id, title } => crate::meeting::rename(&id, &title)
                 .map(|_| ())
                 .map_err(failed),
+            MeetingRequest::NameSpeaker { id, speaker, name } => {
+                crate::meeting::name_speaker(&id, speaker, name.as_deref())
+                    .map(|_| ())
+                    .map_err(failed)
+            }
+            MeetingRequest::MarkYou { id, speaker } => crate::meeting::mark_you(&id, speaker)
+                .map(|_| ())
+                .map_err(failed),
+            MeetingRequest::IdentifySpeakers(id) => {
+                crate::meeting::spawn_identify_speakers(id);
+                Ok(())
+            }
+            MeetingRequest::SaveSubtitles { id, path } => {
+                crate::meeting::subtitles::save(&id, &path).map_err(failed)
+            }
             MeetingRequest::Trash(id) => crate::meeting::trash(&id).map_err(failed),
             MeetingRequest::Reveal(target) => {
                 // A file is selected in its folder; a recording folder opens
@@ -160,7 +175,7 @@ fn pane_meeting(
     let transcript = if meeting.entries.is_empty() && !meeting.warnings.is_empty() {
         Transcript::Unavailable(meeting.warnings.join("\n"))
     } else {
-        Transcript::Loaded(turns(&meeting.entries))
+        Transcript::Loaded(turns(&meeting.entries, &manifest.labels()))
     };
     let folder = root.join(&meeting.id);
     Meeting {
@@ -193,6 +208,25 @@ fn pane_meeting(
         microphone_warning: manifest.microphone.warning,
         transcript,
         imported: manifest.imported,
+        speakers: speakers(meeting),
+        identifying: manifest.diarization == crate::meeting::Diarization::Running
+            && meeting.in_progress,
+        speakers_error: match &manifest.diarization {
+            crate::meeting::Diarization::Failed { error }
+                if meeting.status == MeetingStatus::Complete
+                    && manifest.audio_removed_at_ms.is_none() =>
+            {
+                Some(error.clone())
+            }
+            _ => None,
+        },
+        attendees: manifest
+            .calendar
+            .iter()
+            .flat_map(|calendar| &calendar.attendees)
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect(),
         // Sections come from the transcript lines, not the merged turns, as
         // the menu bar and `hex meetings show --chapter` read them.
         kept_for: (!meeting.status.is_active())
@@ -214,9 +248,42 @@ fn pane_meeting(
     }
 }
 
+/// A diarized meeting's voices in the order they first speak, with how
+/// long each spoke.
+fn speakers(meeting: &crate::meeting::query::Meeting) -> Vec<super::meetings::Speaker> {
+    let labels = meeting.manifest.labels();
+    let mut voices: Vec<&crate::meeting::MeetingSpeaker> =
+        meeting.manifest.speakers.iter().collect();
+    voices.sort_by_key(|voice| voice.id);
+    voices
+        .into_iter()
+        .map(|voice| super::meetings::Speaker {
+            id: voice.id,
+            label: labels
+                .voice(voice.id)
+                .cloned()
+                .unwrap_or(crate::meeting::Label::Numbered(voice.id + 1)),
+            talk_ms: meeting
+                .entries
+                .iter()
+                .filter(|entry| entry.speaker == Some(voice.id))
+                .map(|entry| entry.end_ms.saturating_sub(entry.start_ms))
+                .sum(),
+            is_you: voice.is_you,
+            suggested: voice
+                .suggested
+                .clone()
+                .filter(|_| voice.name().is_none() && !voice.is_you),
+        })
+        .collect()
+}
+
 /// Speaker turns, marking silences of 30 s or more. Each turn carries the
 /// published lines it covers so the pane can delete exactly those.
-fn turns(entries: &[crate::meeting::TranscriptEntry]) -> Vec<Turn> {
+fn turns(
+    entries: &[crate::meeting::TranscriptEntry],
+    labels: &crate::meeting::Labels,
+) -> Vec<Turn> {
     let mut previous_end: Option<u64> = None;
     let mut cursor = 0;
     crate::meeting::coalesce_transcript(entries.iter().cloned())
@@ -231,6 +298,7 @@ fn turns(entries: &[crate::meeting::TranscriptEntry]) -> Vec<Turn> {
             let mut covered = Vec::new();
             while let Some(entry) = entries.get(cursor) {
                 if entry.source != turn.source
+                    || entry.speaker != turn.speaker
                     || entry.start_ms < turn.start_ms
                     || entry.end_ms > turn.end_ms
                 {
@@ -240,7 +308,7 @@ fn turns(entries: &[crate::meeting::TranscriptEntry]) -> Vec<Turn> {
                 cursor += 1;
             }
             Turn {
-                mine: turn.source == crate::meeting::MeetingSource::Microphone,
+                label: labels.of(&turn),
                 start_ms: turn.start_ms,
                 text: turn.text,
                 pause_before_ms,
@@ -291,7 +359,7 @@ mod tests {
         ];
         let keys = |turn: &Turn| turn.entries.clone();
         let of = TranscriptEntryKey::of;
-        let turns = turns(&entries);
+        let turns = turns(&entries, &crate::meeting::Labels::by_track());
         assert_eq!(
             turns.iter().map(|turn| turn.start_ms).collect::<Vec<_>>(),
             [0, 8_000, 12_000, 20_000],
@@ -329,7 +397,10 @@ mod tests {
         let Transcript::Loaded(turns) = &review.transcript else {
             panic!("the roadmap review has a transcript");
         };
-        assert!(!turns[0].mine && turns[1].mine);
+        assert_eq!(
+            [turns[0].label.clone(), turns[1].label.clone()],
+            [crate::meeting::Label::Them, crate::meeting::Label::You]
+        );
         assert_eq!(turns.last().unwrap().pause_before_ms, Some(42_000));
         feed.scan_at = None;
         assert!(
@@ -392,7 +463,7 @@ mod tests {
             let menu = crate::meeting::section_markdown(
                 &chapters[index],
                 &crate::meeting::chapter_entries(&entries, chapters, index),
-                meeting.manifest.labels(),
+                &meeting.manifest.labels(),
             );
             assert_eq!(chapter.markdown, menu);
             let cli = library.chapter_markdown(id, index + 1, now_ms).unwrap();

@@ -345,6 +345,7 @@ impl TrackTranscript {
                     start_ms: (chunk_ms + start) as i64,
                     end_ms: (chunk_ms + end) as i64,
                     text,
+                    speaker: word.speaker,
                 })
             })
             .collect::<Vec<_>>();
@@ -456,6 +457,11 @@ fn sentence_groups(words: &[TranscriptSegment]) -> Vec<std::ops::Range<usize>> {
     }
     groups
 }
+
+mod diarized;
+pub(super) use diarized::{
+    TimedWord, final_pass, publish_words, read_words, rediarize, remove_saved,
+};
 
 mod seam;
 use seam::{
@@ -2056,8 +2062,10 @@ mod tests {
                 start_ms: 28_000,
                 end_ms: 29_900,
                 text: "see you on Friday".into(),
+                speaker: None,
             }],
             words: Vec::new(),
+            locale: None,
         };
         track.accept(
             &first,
@@ -2104,14 +2112,17 @@ mod tests {
                         start_ms: 20_000,
                         end_ms: 28_500,
                         text: "we should ship the beta".into(),
+                        speaker: None,
                     },
                     TranscriptSegment {
                         start_ms: 29_200,
                         end_ms: 30_000,
                         text: "on".into(),
+                        speaker: None,
                     },
                 ],
                 words: Vec::new(),
+                locale: None,
             },
         );
         let second = Chunk {
@@ -2129,14 +2140,17 @@ mod tests {
                         start_ms: 100,
                         end_ms: 900,
                         text: "the beta".into(),
+                        speaker: None,
                     },
                     TranscriptSegment {
                         start_ms: 1_200,
                         end_ms: 3_000,
                         text: "on Friday.".into(),
+                        speaker: None,
                     },
                 ],
                 words: Vec::new(),
+                locale: None,
             },
         );
         let texts = track
@@ -2157,6 +2171,7 @@ mod tests {
             start_ms,
             end_ms,
             text: text.into(),
+            speaker: None,
         };
         let transcript = |segments| Transcript {
             segments,
@@ -2214,8 +2229,10 @@ mod tests {
                     start_ms: 0,
                     end_ms: 0,
                     text: " hello from the call ".into(),
+                    speaker: None,
                 }],
                 words: Vec::new(),
+                locale: None,
             },
         );
         track.finish();
@@ -2239,8 +2256,10 @@ mod tests {
                 start_ms: 0,
                 end_ms: 0,
                 text: text.into(),
+                speaker: None,
             }],
             words: Vec::new(),
+            locale: None,
         };
         let first = Chunk {
             start: 0,
@@ -2699,6 +2718,7 @@ mod tests {
             start_ms,
             end_ms,
             text: text.into(),
+            speaker: None,
         };
         let mut track = TrackTranscript::new(MeetingSource::System, 0);
         track.accept(
@@ -2740,6 +2760,7 @@ mod tests {
             start_ms,
             end_ms: start_ms + 250,
             text: text.into(),
+            speaker: None,
         };
         let mut track = TrackTranscript::new(MeetingSource::Microphone, 0);
         // Cut at 10 s; the next chunk starts at 8 s, so its seam is at 9 s.
@@ -2798,6 +2819,7 @@ mod tests {
                     start_ms: start_ms - offset,
                     end_ms: start_ms - offset + 200,
                     text: text.into(),
+                    speaker: None,
                 })
                 .collect::<Vec<_>>()
         };
@@ -2907,6 +2929,7 @@ mod tests {
                     start_ms: 1_500,
                     end_ms: 3_000,
                     text: "thing.".into(),
+                    speaker: None,
                 }],
                 ..Transcript::default()
             },
