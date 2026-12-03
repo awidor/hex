@@ -85,8 +85,9 @@ Install from source (Linux)               // setup.source-install
 └── No downloads, packages, releases, or updates come from this fork
 
 Set the API key                           // setup.api-key; transcription.md
-├── First run -> Welcome -> the key step ("Connect ElevenLabs"): paste a key,
-│   Hex checks it with ElevenLabs in the background, then continues
+├── First run -> Welcome -> the key step ("Connect ElevenLabs"): Get API key
+│   opens ElevenLabs' API keys page; paste a key, Hex checks it with
+│   ElevenLabs in the background, then continues
 │   └── Skip for now -> setup goes on; dictation stays off until a key is set
 ├── Later -> Settings › General › Transcription, `hex key set`, or
 │   ELEVENLABS_API_KEY (which the systemd service does not inherit)

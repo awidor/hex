@@ -45,6 +45,16 @@ impl Provider {
         }
     }
 
+    /// Where a person gets this service's API key: ElevenLabs' API keys page,
+    /// or the Azure portal's form for the Microsoft Foundry resource whose
+    /// Keys and Endpoint page then holds both the key and the endpoint.
+    pub const fn key_page(self) -> &'static str {
+        match self {
+            Self::ElevenLabs => "https://elevenlabs.io/app/settings/api-keys",
+            Self::Azure => "https://portal.azure.com/#create/Microsoft.CognitiveServicesAIFoundry",
+        }
+    }
+
     /// Where this service's API key is read from and saved.
     pub fn keys(self) -> &'static KeyStore {
         match self {

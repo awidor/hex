@@ -4,12 +4,13 @@
 //! transcribed in, which text a dictation pastes, and how the transcript is
 //! written.
 
-use rune::{El, row};
+use rune::{El, row, text};
 use rune_kit::{Button, ButtonVariant, TextInput};
 
 use super::super::api_key::{self, Check, Source};
 use super::super::controls::{
-    CardRow, Paint, PushSize, folding, icon_described_row, icon_row, icon_toggle_row, note,
+    CardRow, DESCRIPTION, METRICS, Paint, PushSize, folding, icon_described_row, icon_row,
+    icon_toggle_row, note,
 };
 use super::super::icons::{CHECKS, ERASER, GLOBE, HASH, KEY, LANGUAGES, RADIO, WAVE};
 use super::super::{Menu, Request, Ui};
@@ -31,7 +32,7 @@ pub(super) fn rows(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> {
         rows.extend(endpoint_rows(ui, p));
     }
     rows.extend(key_rows(ui, p, provider));
-    rows.push(note("transcription-sent", sent(provider), p.muted()).into());
+    rows.push(sent_row(p, provider).into());
     rows.push(language_row(ui, p, layer).into());
     // Chinese script conversion nests under Language.
     rows.extend(super::chinese::rows(ui, p, layer));
@@ -109,6 +110,30 @@ pub(super) fn rows(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> Vec<CardRow> {
         ));
     }
     rows
+}
+
+/// That audio leaves this computer and for whom, beside the link to where
+/// that service's key is made.
+fn sent_row(p: Paint, provider: Provider) -> El {
+    let link = match provider {
+        Provider::ElevenLabs => "get-api-key",
+        Provider::Azure => "get-azure-key",
+    };
+    row()
+        .key("transcription-sent")
+        .px(METRICS.row_px)
+        .py(4.0)
+        .gap(12.0)
+        .center_y()
+        .child(
+            text(sent(provider))
+                .key("copy")
+                .font(DESCRIPTION)
+                .color(p.muted())
+                .wrap()
+                .grow(1.0),
+        )
+        .child(api_key::get_key_button(p, provider, link, true))
 }
 
 /// That audio leaves this computer, and for whom.

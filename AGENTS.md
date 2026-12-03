@@ -614,7 +614,10 @@ substitute for source inspection or a second roadmap.
   the live deployment, the language dictation is transcribed in (the
   selected model's languages), which text a dictation pastes (Final text:
   Batch or Live), and how the service writes it (filler words; numbers for
-  Scribe only). The first run's key step shares `api_key` (ElevenLabs only).
+  Scribe only), and a Get API key link to the service's key page
+  (`Provider::key_page`: ElevenLabs' API keys page, or the Azure portal's
+  Microsoft Foundry resource form). The first run's key step shares
+  `api_key` (ElevenLabs only), link included.
   `speech_language` is the language choice an input source's mapping and a
   dictation mode offer.
 - `rune_ui/accessibility_tests`: the window's accessibility tree, which Rune

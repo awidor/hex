@@ -122,7 +122,8 @@ fn entered(
 }
 
 /// A key from standard input: one line typed or pasted at a terminal, with
-/// echo off where the terminal allows it, or all of a pipe or file.
+/// echo off where the terminal allows it and where to get one named first,
+/// or all of a pipe or file.
 fn read_input(provider: Provider, terminal: bool) -> std::io::Result<String> {
     let stdin = std::io::stdin();
     if !terminal {
@@ -134,6 +135,7 @@ fn read_input(provider: Provider, terminal: bool) -> std::io::Result<String> {
         return Ok(text);
     }
     let mut line = String::new();
+    eprintln!("No key yet? Get one at {}", provider.key_page());
     let (read, hidden) = {
         let echo = HiddenInput::start();
         let hidden = echo.hides();

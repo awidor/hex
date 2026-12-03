@@ -66,7 +66,10 @@ installs an update. To update, pull and run the install script again.
 
 ## API key
 
-Set the key in one of these ways:
+Get a key from your ElevenLabs account's
+[API keys page](https://elevenlabs.io/app/settings/api-keys); the window's
+Get API key buttons (the first run's key step and Settings › General ›
+Transcription) open it. Set the key in one of these ways:
 
 - `hex key set`, then paste the key at the prompt (or `hex key set < key.txt`).
 - Settings › General › Transcription in the window.
@@ -94,7 +97,9 @@ example with a data-residency host). Details are in
 Settings › General › Transcription › Model chooses MAI-Transcribe-2 instead of
 Scribe; it is a normal option, not a lab. It runs on your own Azure resource
 (create it in Sweden Central or Southeast Asia, the regions that serve both
-the batch and the live model):
+the batch and the live model). Settings' Get API key opens the Azure portal's
+[Microsoft Foundry resource form](https://portal.azure.com/#create/Microsoft.CognitiveServicesAIFoundry);
+once it is deployed, its Keys and Endpoint page holds the key and endpoint:
 
 ```sh
 hex model use mai_transcribe_2 --language en

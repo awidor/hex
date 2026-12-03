@@ -77,16 +77,19 @@ The key audio is sent with                       // transcribe.key
 │   ├── Remove -> only while a saved key is the one in use
 │   ├── Key from the environment -> Test key only; no field, Save, or Remove
 │   ├── Always under the row: "Audio you dictate is sent to ElevenLabs for transcription"
+│   │   and Get API key ↗ -> opens https://elevenlabs.io/app/settings/api-keys
+│   │   in the browser (a fixture opens nothing; a failure shows under the row)
 │   └── A key set or removed outside the window shows within about a second
 ├── First run -> the onboarding opens on the key step
+│   ├── Get API key ↗ under the field -> the same ElevenLabs page
 │   ├── Continue -> checks the typed key off the UI thread; saves it only once
 │   │   ElevenLabs accepts it
 │   ├── Skip for now -> setup finishes without a key; the practice is passed over
 │   └── A key already set passes the step
 ├── hex key set [KEY | -] -> saves for this user
 │   ├── No KEY, or `-` -> standard input: a prompt with echo off at a Unix
-│   │   terminal (Windows consoles echo; the prompt says so), or a pipe or
-│   │   file read up to 4096 bytes
+│   │   terminal (Windows consoles echo; the prompt says so), after a line
+│   │   naming where to get a key, or a pipe or file read up to 4096 bytes
 │   ├── Empty -> invalid-value; text that cannot be a header -> failed
 │   └── Reply names only the last four characters, and says when
 │       ELEVENLABS_API_KEY overrides the saved key
@@ -729,7 +732,11 @@ Azure API key                                    // transcribe.mai-key
 │   (0600 on Unix), with the same rules as the ElevenLabs key: trimmed,
 │   never in settings.json, logs, errors, or replies, shown as ••••abcd
 ├── Settings › Azure API key: field, Save, Test key, Remove
-│   └── Test key needs a saved endpoint first
+│   ├── Test key needs a saved endpoint first
+│   └── Get API key ↗ beside "sent to Microsoft" -> the Azure portal's form
+│       for a Microsoft Foundry resource
+│       (https://portal.azure.com/#create/Microsoft.CognitiveServicesAIFoundry);
+│       the resource's Keys and Endpoint page then holds the key and endpoint
 ├── hex key set | status | clear | check --provider azure
 │   └── check: no endpoint -> endpoint-missing; 404 -> endpoint-not-found
 └── Checked without audio: the request's definition alone, POSTed to the

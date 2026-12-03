@@ -1,8 +1,9 @@
 //! The API keys as the window knows them, one per service (ElevenLabs and
 //! the Azure resource MAI-Transcribe runs on): where the key in use comes
 //! from, the field a new one is typed into, and the check that asks the
-//! service whether a key works. Settings › General › Transcription and the
-//! first run's key step (ElevenLabs only) share it.
+//! service whether a key works, and the Get API key link to where a key is
+//! made. Settings › General › Transcription and the first run's key step
+//! (ElevenLabs only) share it.
 //!
 //! The key itself stays in the field and in `transcription::api_key`. The
 //! window shows only its last four characters, and a fixture never reads,
@@ -10,9 +11,13 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use rune::TextEdit;
+use rune::{El, TextEdit, row, text};
+use rune_kit::{Button, ButtonVariant};
+use rune_theme_opencode::icons::OUTLINE_ARROW_UP_RIGHT;
 
 use super::Ui;
+use super::controls::{Paint, PushSize};
+use crate::desktop::i18n::tr;
 use crate::transcription::api_key;
 use crate::transcription::error::{Failure, TranscribeError};
 use crate::transcription::provider::Provider;
@@ -176,6 +181,43 @@ pub(super) fn sentence(why: impl std::fmt::Display) -> String {
     match characters.next() {
         Some(first) => first.to_uppercase().chain(characters).collect(),
         None => why,
+    }
+}
+
+/// Get API key: a quiet button, with the arrow that says it leaves Hex, that
+/// opens where `provider`'s key is made in the browser. Not `pressable`, it
+/// is drawn at rest, for a story.
+pub(super) fn get_key_button(p: Paint, provider: Provider, key: &str, pressable: bool) -> El {
+    let label = tr("Get API key");
+    let button = Button::new(label)
+        .variant(ButtonVariant::Ghost)
+        .label_with(move |font, ink| {
+            row()
+                .gap(4.0)
+                .center_y()
+                .child(text(label).key("label").font(font).color(ink))
+                .child(
+                    rune::icon(&OUTLINE_ARROW_UP_RIGHT, 14.0)
+                        .key("arrow")
+                        .color(ink),
+                )
+        });
+    let button = if pressable {
+        button.on_press(move |ui: &mut Ui| open_key_page(ui, provider))
+    } else {
+        button
+    };
+    button.build_small_push(p.k).key(key)
+}
+
+/// Opens `provider`'s key page; a fixture opens nothing. A browser that
+/// can't be opened says so under the key row.
+fn open_key_page(ui: &mut Ui, provider: Provider) {
+    if !ui.live() {
+        return;
+    }
+    if let Err(error) = crate::desktop::opencode_catalog::open_url(provider.key_page()) {
+        key_mut(ui, provider).error = Some(sentence(format_args!("{error:#}")));
     }
 }
 

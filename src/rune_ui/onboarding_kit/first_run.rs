@@ -30,6 +30,7 @@ use super::sparks::impacts;
 use super::stories::{Onboard, Step, is_live_window};
 use super::{live, permissions, versus};
 use crate::desktop::i18n::{tr, tr_fill};
+use crate::transcription::provider::Provider;
 
 const TOP_BAR: f32 = 48.0;
 /// Between the split layout's heading column and its stage.
@@ -167,8 +168,9 @@ fn reopen(p: Paint, s: &Onboard) -> Option<El> {
 }
 
 /// The key step: Hex transcribes with ElevenLabs, so the first run asks for
-/// an API key before anything else. Continue checks the typed key with
-/// ElevenLabs and saves it; Skip for now goes on without one. A story has
+/// an API key before anything else. Get API key opens ElevenLabs' API keys
+/// page; Continue checks the typed key with ElevenLabs and saves it; Skip
+/// for now goes on without one. A story has
 /// nobody to paste a key, so it shows the step at rest.
 fn key_page(p: Paint, s: &Onboard) -> El {
     let key = s.live.as_ref().map(|live| &live.key);
@@ -253,6 +255,12 @@ fn key_page(p: Paint, s: &Onboard) -> El {
                             .child(field)
                             .child(go.build_push(p.k).key("continue").default_button()),
                     )
+                    .child(super::super::api_key::get_key_button(
+                        p,
+                        Provider::ElevenLabs,
+                        "get-key",
+                        s.live.is_some(),
+                    ))
                     // The line keeps its place, so a result never moves the
                     // field above it.
                     .child(

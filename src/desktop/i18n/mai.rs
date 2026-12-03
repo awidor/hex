@@ -1,6 +1,7 @@
 //! The strings of MAI-Transcribe-2 on Azure, the second transcription
-//! service: its rows in Settings › General › Transcription, and the copy
-//! that names Microsoft where it receives the audio.
+//! service: its rows in Settings › General › Transcription, the copy that
+//! names Microsoft where it receives the audio, and the Get API key link
+//! both services' key rows share.
 //! Columns: Polish, Chinese (Simplified), Japanese, German, Spanish, Ukrainian.
 //! French, Portuguese, Russian, Hungarian, and Turkish follow. All are
 //! machine translations, none yet reviewed by a native speaker.
@@ -11,6 +12,7 @@ pub(super) const TRANSLATIONS: &[(&str, [&str; 6])] = &[
     ("Azure API key", ["Klucz API Azure", "Azure API 密钥", "Azure APIキー", "Azure-API-Schlüssel", "Clave de API de Azure", "Ключ API Azure"]),
     ("Azure endpoint", ["Punkt końcowy Azure", "Azure 终结点", "Azureエンドポイント", "Azure-Endpunkt", "Punto de conexión de Azure", "Кінцева точка Azure"]),
     ("Deployment name", ["Nazwa wdrożenia", "部署名称", "デプロイ名", "Name der Bereitstellung", "Nombre de la implementación", "Назва розгортання"]),
+    ("Get API key", ["Uzyskaj klucz API", "获取 API 密钥", "APIキーを取得", "API-Schlüssel holen", "Obtener clave de API", "Отримати ключ API"]),
     ("Hex can't dictate until an Azure API key and endpoint are set", ["Hex nie może dyktować, dopóki nie ustawisz klucza API i punktu końcowego Azure", "设置 Azure API 密钥和终结点后，Hex 才能进行听写", "AzureのAPIキーとエンドポイントが設定されるまでHexで音声入力できません", "Hex kann nicht diktieren, bis ein Azure-API-Schlüssel und ein Endpunkt festgelegt sind", "Hex no puede dictar hasta que se configuren una clave de API y un punto de conexión de Azure", "Hex не може диктувати, доки не встановлено ключ API та кінцеву точку Azure"]),
     ("Live deployment", ["Wdrożenie na żywo", "实时部署", "ライブ用デプロイ", "Live-Bereitstellung", "Implementación en directo", "Розгортання для потокового режиму"]),
     ("Live text uses the {} deployment", ["Tekst na żywo używa wdrożenia {}", "实时文字使用 {} 部署", "ライブテキストはデプロイ {} を使用します", "Live-Text verwendet die Bereitstellung {}", "El texto en vivo usa la implementación {}", "Текст наживо використовує розгортання {}"]),
@@ -29,6 +31,7 @@ pub(super) const FRENCH: &[(&str, &str)] = &[
     ("Azure API key", "Clé API Azure"),
     ("Azure endpoint", "Point de terminaison Azure"),
     ("Deployment name", "Nom du déploiement"),
+    ("Get API key", "Obtenir une clé API"),
     ("Hex can't dictate until an Azure API key and endpoint are set", "Hex ne peut pas dicter tant qu'aucune clé API ni aucun point de terminaison Azure ne sont définis"),
     ("Live deployment", "Déploiement en direct"),
     ("Live text uses the {} deployment", "Le texte en direct utilise le déploiement {}"),
@@ -47,6 +50,7 @@ pub(super) const PORTUGUESE: &[(&str, &str)] = &[
     ("Azure API key", "Chave de API do Azure"),
     ("Azure endpoint", "Endpoint do Azure"),
     ("Deployment name", "Nome da implantação"),
+    ("Get API key", "Obter chave de API"),
     ("Hex can't dictate until an Azure API key and endpoint are set", "O Hex não pode ditar até que uma chave de API e um endpoint do Azure sejam definidos"),
     ("Live deployment", "Implantação ao vivo"),
     ("Live text uses the {} deployment", "O texto ao vivo usa a implantação {}"),
@@ -65,6 +69,7 @@ pub(super) const RUSSIAN: &[(&str, &str)] = &[
     ("Azure API key", "Ключ API Azure"),
     ("Azure endpoint", "Конечная точка Azure"),
     ("Deployment name", "Имя развертывания"),
+    ("Get API key", "Получить ключ API"),
     ("Hex can't dictate until an Azure API key and endpoint are set", "Hex не может диктовать, пока не заданы ключ API и конечная точка Azure"),
     ("Live deployment", "Развертывание для потокового режима"),
     ("Live text uses the {} deployment", "Текст в реальном времени использует развертывание {}"),
@@ -83,6 +88,7 @@ pub(super) const HUNGARIAN: &[(&str, &str)] = &[
     ("Azure API key", "Azure API-kulcs"),
     ("Azure endpoint", "Azure-végpont"),
     ("Deployment name", "Üzembe helyezés neve"),
+    ("Get API key", "API-kulcs beszerzése"),
     ("Hex can't dictate until an Azure API key and endpoint are set", "A Hex nem tud diktálni, amíg nincs beállítva Azure API-kulcs és végpont"),
     ("Live deployment", "Élő üzembe helyezés"),
     ("Live text uses the {} deployment", "Az élő szöveg a(z) {} üzembe helyezést használja"),
@@ -101,6 +107,7 @@ pub(super) const TURKISH: &[(&str, &str)] = &[
     ("Azure API key", "Azure API anahtarı"),
     ("Azure endpoint", "Azure uç noktası"),
     ("Deployment name", "Dağıtım adı"),
+    ("Get API key", "API anahtarı al"),
     ("Hex can't dictate until an Azure API key and endpoint are set", "Bir Azure API anahtarı ve uç noktası ayarlanmadan Hex sesli yazamaz"),
     ("Live deployment", "Canlı dağıtım"),
     ("Live text uses the {} deployment", "Canlı metin {} dağıtımını kullanır"),

@@ -126,10 +126,14 @@ transcription stores neither audio nor transcript.
 
 ## Set Up A Resource
 
-1. Create an Azure AI Foundry (AI Services) resource in **Sweden Central** or
+1. Create a Microsoft Foundry resource in **Sweden Central** or
    **Southeast Asia**, the regions that list both the batch and the live
    model (batch alone is also in Central India, East US, North Europe, West
    Europe, and West US; live alone also in Central US and East US 2).
+   Settings' Get API key opens the portal's form for one
+   (`https://portal.azure.com/#create/Microsoft.CognitiveServicesAIFoundry`);
+   once it is deployed, Go to resource › Keys and Endpoint shows KEY 1 and
+   the endpoint.
 2. For live text, deploy `MAI-Transcribe-2-Streaming` in the Foundry portal;
    if the deployment gets another name, save it as
    `hex settings set mai.streaming_deployment <name>`.
