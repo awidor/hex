@@ -1,4 +1,4 @@
-//! The strings of MAI-Transcribe-2 on Azure, the second transcription
+//! The strings of MAI-Transcribe-2.5 on Azure, the second transcription
 //! service: its rows in Settings › General › Transcription, the copy that
 //! names Microsoft where it receives the audio, and the Get API key link
 //! both services' key rows share.

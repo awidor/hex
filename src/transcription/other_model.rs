@@ -2,7 +2,7 @@
 //! (model and language) with the saved other one, and back.
 //!
 //! The other selection may name either model, so the shortcut can move
-//! dictation between ElevenLabs Scribe and MAI-Transcribe-2, and with it
+//! dictation between ElevenLabs Scribe and MAI-Transcribe-2.5, and with it
 //! which service the audio is sent to. Nothing here writes settings, and a
 //! switch that fails leaves the running selection and the saved one exactly
 //! as they were.
@@ -151,17 +151,17 @@ mod tests {
         enabled(
             &mut settings,
             KeyboardModelChoice {
-                model: TranscriptionModelId::MaiTranscribe2,
+                model: TranscriptionModelId::MaiTranscribe,
                 language: "de".into(),
             },
         );
         let plan = planned(&settings).unwrap().unwrap();
-        assert_eq!(plan.to.model, TranscriptionModelId::MaiTranscribe2);
+        assert_eq!(plan.to.model, TranscriptionModelId::MaiTranscribe);
         assert_eq!(plan.other.model, TranscriptionModelId::ScribeV3);
         // A language MAI-Transcribe can't be told is refused.
         settings.model_switch_other = Some(KeyboardModelChoice {
-            model: TranscriptionModelId::MaiTranscribe2,
-            language: "hr".into(),
+            model: TranscriptionModelId::MaiTranscribe,
+            language: "mt".into(),
         });
         assert!(matches!(planned(&settings), Err(SwitchError::Invalid(_))));
     }

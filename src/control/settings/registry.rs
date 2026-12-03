@@ -80,7 +80,7 @@ const fn read_only(key: &'static str, kind: Kind, about: &'static str, why: &'st
 }
 
 const UNIT: Kind = Kind::Number { min: 0.0, max: 1.0 };
-const MODEL_CHANGE: &str = "choose them with `hex model use <scribe_v3|mai_transcribe_2> \
+const MODEL_CHANGE: &str = "choose them with `hex model use <scribe_v3|mai_transcribe> \
          --language <code>`, or with `hex settings apply`";
 
 pub(super) const KEYS: &[Key] = &[
@@ -110,7 +110,7 @@ pub(super) const KEYS: &[Key] = &[
         "model_switch_other",
         Kind::Json,
         "The other selection the model-switch shortcut swaps to, as {model, language} with the \
-         model scribe_v3 or mai_transcribe_2 (with labs.model_switch_shortcut); none (the \
+         model scribe_v3 or mai_transcribe (with labs.model_switch_shortcut); none (the \
          default) swaps nothing",
     ),
     key(
@@ -316,7 +316,7 @@ pub(super) const KEYS: &[Key] = &[
         "transcription.model",
         Kind::Text,
         "The transcription model, and so the service audio is sent to: scribe_v3 (ElevenLabs \
-         Scribe, the default) or mai_transcribe_2 (MAI-Transcribe-2 on your Azure resource)",
+         Scribe, the default) or mai_transcribe (MAI-Transcribe-2.5 on your Azure resource)",
         MODEL_CHANGE,
     ),
     read_only(
@@ -328,7 +328,7 @@ pub(super) const KEYS: &[Key] = &[
     key(
         "mai.endpoint",
         Kind::Text,
-        "The Azure resource MAI-Transcribe-2 runs on: its name, or an endpoint such as \
+        "The Azure resource MAI-Transcribe-2.5 runs on: its name, or an endpoint such as \
          https://name.cognitiveservices.azure.com; empty until one is set. \
          AZURE_SPEECH_ENDPOINT overrides it",
     ),
@@ -441,7 +441,7 @@ pub(super) const KEYS: &[Key] = &[
         "labs.vocabulary_biasing",
         Kind::Bool,
         "Labs: send the vocabulary with each transcription so it favors those terms (ElevenLabs \
-         keyterms, which it bills extra, or MAI-Transcribe-2's phrase list)",
+         keyterms, which it bills extra, or MAI-Transcribe-2.5's phrase list)",
     ),
     key(
         "labs.vocabulary_menu",

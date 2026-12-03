@@ -1,8 +1,9 @@
 //! MAI-Transcribe on Microsoft Azure, the second transcription service.
 //!
 //! A clip is one HTTPS request to the resource's fast transcription API
-//! ([`client`], `MAI-Transcribe-2`); a live session is one WebSocket to the
-//! resource's deployment of `MAI-Transcribe-2-Streaming` ([`live`]). The
+//! ([`client`], `MAI-Transcribe-2.5`); a live session is one WebSocket to the
+//! resource's deployment of `MAI-Transcribe-2-Streaming` ([`live`]), which
+//! has no 2.5 yet and takes 60 of the batch model's 65 languages. The
 //! endpoint and the deployment are settings and the key is
 //! [`api_key::AZURE`]; all are read for each request, so a change applies to
 //! the next dictation without a restart. Audio leaves this computer for
@@ -27,10 +28,15 @@ use crate::transcription::provider::Provider;
 use crate::transcription::transcript::Transcript;
 pub use endpoint::Endpoint;
 
-/// The batch model's name, as requests give it.
-pub const MODEL: &str = "MAI-Transcribe-2";
+/// The batch model's name, as requests give it and Settings shows it. The
+/// wire id stays `mai_transcribe`, so a newer model is this one constant.
+pub const MODEL: &str = "MAI-Transcribe-2.5";
 /// The live model, and the deployment name Hex expects unless another is set.
 pub const STREAMING_MODEL: &str = "MAI-Transcribe-2-Streaming";
+/// The languages MAI-Transcribe-2.5 added, which the live model (with
+/// MAI-Transcribe-2's 60) doesn't take: a dictation in one of them opens no
+/// live session, and the whole clip decides.
+pub(crate) const BATCH_ONLY_LANGUAGES: &[&str] = &["cy", "hr", "jv", "my", "sr"];
 /// Overrides the saved endpoint, under the name Microsoft's examples use.
 pub const ENDPOINT_ENVIRONMENT: &str = "AZURE_SPEECH_ENDPOINT";
 
@@ -188,6 +194,15 @@ impl MaiTranscriber {
         provisional: bool,
         drive: impl FnOnce(&mut dyn StreamFeed) -> R,
     ) -> Result<R, String> {
+        if let Some(language) = self
+            .locale()
+            .filter(|language| BATCH_ONLY_LANGUAGES.contains(language))
+        {
+            return Err(format!(
+                "{STREAMING_MODEL} doesn't take {}, so there is no live text",
+                crate::transcription::models::language_name(language)
+            ));
+        }
         let key = api_key::AZURE
             .current()
             .ok_or_else(|| Provider::Azure.error(Failure::MissingKey).to_string())?;
@@ -239,7 +254,7 @@ mod tests {
 
     fn transcriber(language: &str) -> MaiTranscriber {
         MaiTranscriber::new(TranscriptionSelection {
-            model: TranscriptionModelId::MaiTranscribe2,
+            model: TranscriptionModelId::MaiTranscribe,
             language: language.into(),
         })
     }
@@ -249,6 +264,24 @@ mod tests {
         assert_eq!(transcriber("de").locale(), Some("de"));
         assert_eq!(transcriber("no").locale(), Some("nb"));
         assert_eq!(transcriber("auto").locale(), None);
+    }
+
+    #[test]
+    fn a_language_only_the_batch_model_takes_opens_no_live_session() {
+        let error = transcriber("cy")
+            .with_stream(&CancelToken::new(), true, |_| ())
+            .unwrap_err();
+        assert!(
+            error.contains(STREAMING_MODEL) && error.contains("Welsh"),
+            "{error}"
+        );
+        // Every batch-only language is one the batch model takes.
+        let mai = crate::transcription::models::definition(TranscriptionModelId::MaiTranscribe);
+        assert!(
+            BATCH_ONLY_LANGUAGES
+                .iter()
+                .all(|code| mai.supports_language(code))
+        );
     }
 
     #[test]

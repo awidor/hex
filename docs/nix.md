@@ -3,7 +3,7 @@
 The flake packages this fork of Hex for Linux only, `x86_64-linux` and
 `aarch64-linux`; there is no macOS package. Both targets build from source.
 This fork transcribes only through a cloud API, ElevenLabs Scribe by default
-or MAI-Transcribe-2 on Azure: Hex needs a network connection and the selected
+or MAI-Transcribe-2.5 on Azure: Hex needs a network connection and the selected
 service's API key (see [API Key](#api-key); the Azure model is set up as in
 the [Linux guide](linux.md#model-and-language)), and audio is sent to that
 service on every transcription. What each desktop needs

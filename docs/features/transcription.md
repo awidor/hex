@@ -1,8 +1,8 @@
-# Transcription (ElevenLabs Scribe or MAI-Transcribe-2)
+# Transcription (ElevenLabs Scribe or MAI-Transcribe-2.5)
 
 Every transcript comes from a cloud service: ElevenLabs Scribe (`scribe_v3`,
-the default) or Microsoft's MAI-Transcribe-2 on the person's own Azure
-resource (`mai_transcribe_2`). The selected model decides which service
+the default) or Microsoft's MAI-Transcribe-2.5 on the person's own Azure
+resource (`mai_transcribe`). The selected model decides which service
 receives the audio, and audio leaves the computer for it on every dictation,
 meeting chunk, Annotate narration, History "Transcribe again", local-API
 request, `hex transcribe`, and `hex model transcribe`. Nothing is transcribed
@@ -13,8 +13,8 @@ Hex never falls back from one service to the other: audio goes only to the
 selected one.
 
 Most of this file describes Scribe, which every behavior below applies to
-unless it says otherwise; [MAI-Transcribe-2 On Azure](#mai-transcribe-2-on-azure)
-covers what differs for Azure. MAI-Transcribe-2 has only been exercised
+unless it says otherwise; [MAI-Transcribe-2.5 On Azure](#mai-transcribe-25-on-azure)
+covers what differs for Azure. MAI-Transcribe-2.5 has only been exercised
 against fake servers on loopback in unit tests: no request has ever been sent
 to a real Azure resource, and no dictation with it has run on any OS.
 
@@ -26,8 +26,8 @@ The batch and realtime request paths were verified against the real ElevenLabs s
 Transcription                                    // two models; every OS
 ├── Model                                        // transcribe.model
 │   ├── Settings › General › Transcription › Model:
-│   │   Scribe v3 · ElevenLabs (default) | MAI-Transcribe-2 · Microsoft
-│   ├── hex model use scribe_v3 | mai_transcribe_2 [--language <code|auto>]
+│   │   Scribe v3 · ElevenLabs (default) | MAI-Transcribe-2.5 · Microsoft
+│   ├── hex model use scribe_v3 | mai_transcribe [--language <code|auto>]
 │   └── Labs › Model switch shortcut swaps model and language together
 ├── API key                                      // transcribe.key, transcribe.mai-key
 │   ├── Settings › General › Transcription › ElevenLabs API key | Azure API key
@@ -383,10 +383,11 @@ Settings › General › Transcription › Language    // transcribe.language
 ├── A named language -> its ISO code is sent with every request and session
 ├── The list -> Auto first, then the languages Hex names (languages.rs)
 │   └── A saved code the list lacks (set from the CLI) shows as its own choice
-├── hex model use <scribe_v3|mai_transcribe_2> --language <code|auto>
+├── hex model use <scribe_v3|mai_transcribe> --language <code|auto>
 │   ├── Scribe: any ISO 639-1 or 639-3 code, two or three lowercase ASCII
 │   │   letters; whether Scribe knows it is ElevenLabs' to say
-│   ├── MAI-Transcribe-2: only its 60 languages (transcribe.mai-batch)
+│   ├── MAI-Transcribe-2.5: only its 65 languages (transcribe.mai-batch);
+│   │   cy, hr, jv, my, sr have no live text (transcribe.mai-live)
 │   ├── Anything else ("EN", "en-US", "english") -> refused
 │   ├── Running Hex -> applies to its next dictation; none running -> saved
 │   │   to settings.json here
@@ -399,7 +400,7 @@ Settings › General › Transcription › Language    // transcribe.language
 ├── Labs › keyboard-language and app switching change this language only
 │   (README.md#switch-language-with-keyboard-layout,
 │   README.md#switch-language-with-the-app-in-front)
-└── settings.json -> "transcription": {"model": "scribe_v3"|"mai_transcribe_2", "language": "<code>|auto"}
+└── settings.json -> "transcription": {"model": "scribe_v3"|"mai_transcribe", "language": "<code>|auto"}
     └── Written by upstream Hex -> any other saved model name loads as
         scribe_v3, the language is kept, removed keys are ignored
 ```
@@ -437,12 +438,12 @@ settings.json `scribe`                           // transcribe.settings
 ├── no_verbatim (false) -> General › Transcription › Leave out filler words
 │   ├── "Also drops false starts and sounds that aren't speech"
 │   ├── On -> no_verbatim=true on batch requests and live sessions
-│   └── Applies to MAI-Transcribe-2 too: transcribeStyle clean on its batch
+│   └── Applies to MAI-Transcribe-2.5 too: transcribeStyle clean on its batch
 │       requests; its live model has no clean style
 ├── numbers_format (auto) -> General › Transcription › Numbers: Auto | Digits | Words
 │   ├── Auto -> the field is not sent; Scribe chooses
 │   ├── Batch requests only
-│   └── Scribe only: the row is hidden while MAI-Transcribe-2 is selected
+│   └── Scribe only: the row is hidden while MAI-Transcribe-2.5 is selected
 ├── final_text (batch) -> General › Transcription › Final text, both models  // transcribe.final-text
 ├── hex settings get|set scribe.no_verbatim | scribe.numbers_format | scribe.final_text
 ├── Applied whenever settings load or save -> the next request uses them
@@ -493,7 +494,7 @@ Source: `keyterms` and `keyterms_of` in
 `keyterm_ok`, and `MAX_KEYTERMS` in
 [transcription/scribe/client.rs](../../src/transcription/scribe/client.rs);
 `url` in [transcription/scribe/live.rs](../../src/transcription/scribe/live.rs).
-MAI-Transcribe-2's batch requests get the same filtered terms as a phrase
+MAI-Transcribe-2.5's batch requests get the same filtered terms as a phrase
 list (transcribe.mai-batch); its live model takes none.
 
 Checks: `a_clip_is_uploaded_as_raw_pcm_with_its_options` in scribe/client.rs (fake
@@ -636,7 +637,7 @@ hex transcribe <file> [--language <code|auto>] [--json]   // transcribe.files
 ├── Through the running Hex's local API when it runs (a piece queues behind
 │   dictation there), or from this process when it doesn't; either way the
 │   saved language and Scribe settings apply unless --language is given
-├── --model takes scribe_v3 or mai_transcribe_2 (default: the selected
+├── --model takes scribe_v3 or mai_transcribe (default: the selected
 │   model); anything else is refused before an upload
 ├── No API key (or no Azure endpoint) for that model -> refused before
 │   anything is uploaded
@@ -707,17 +708,17 @@ Privacy
 `HEX_ELEVENLABS_URL` can point requests at an ElevenLabs data-residency host;
 it changes where audio goes, not how long it is kept.
 
-### MAI-Transcribe-2 On Azure
+### MAI-Transcribe-2.5 On Azure
 
 ```ts
-Choosing MAI-Transcribe-2                        // transcribe.mai
-├── Settings › General › Transcription › Model -> MAI-Transcribe-2 · Microsoft
+Choosing MAI-Transcribe-2.5                        // transcribe.mai
+├── Settings › General › Transcription › Model -> MAI-Transcribe-2.5 · Microsoft
 │   ├── Shows Azure endpoint, Azure API key, and Live deployment rows, and
 │   │   "Audio you dictate is sent to Microsoft for transcription"
 │   ├── Hides Numbers (Scribe only)
 │   └── Hex can't dictate until an Azure API key and endpoint are set; the
 │       listener waits, as it does without an ElevenLabs key
-├── hex model use mai_transcribe_2 [--language <code|auto>]
+├── hex model use mai_transcribe [--language <code|auto>]
 ├── A normal choice, not a lab; Scribe stays the default
 ├── The first run still asks only for an ElevenLabs key; it passes when the
 │   selected model is ready
@@ -761,11 +762,11 @@ Azure endpoint and live deployment               // transcribe.mai-endpoint
 └── The resource should be in Sweden Central or Southeast Asia, the regions
     that serve both the batch and the live model
 
-Whole clip -> MAI-Transcribe-2                   // transcribe.mai-batch
+Whole clip -> MAI-Transcribe-2.5                   // transcribe.mai-batch
 ├── POST <endpoint>/speechtotext/transcriptions:transcribe?api-version=2025-10-15,
 │   header Ocp-Apim-Subscription-Key
 ├── multipart/form-data
-│   ├── definition -> enhancedMode MAI-Transcribe-2; transcribeStyle clean
+│   ├── definition -> enhancedMode MAI-Transcribe-2.5; transcribeStyle clean
 │   │   (Leave out filler words on) or verbatim; timestamps word only for
 │   │   callers that need word times, else none; profanityFilterMode None;
 │   │   locales [<code>] unless Auto (Norwegian is sent as nb); phraseList
@@ -788,6 +789,10 @@ Live session -> MAI-Transcribe-2-Streaming       // transcribe.mai-live
 ├── Opened on the same conditions as Scribe's (transcribe.live): its text
 │   shown, or Final text Live, and the model ready, and an endpoint with a
 │   live address
+├── There is no 2.5 live model: MAI-Transcribe-2-Streaming takes 60 of the
+│   batch model's 65 languages. Welsh, Croatian, Javanese, Burmese, and
+│   Serbian open no session ("MAI-Transcribe-2-Streaming doesn't take
+│   Welsh…", logged); the whole clip decides, and no live text shows
 ├── WebSocket wss://<name>.services.ai.azure.com/mai/v1/realtime?intent=transcription,
 │   header api-key
 ├── Waits for session.created, sends session.update (16 kHz PCM, the
@@ -844,9 +849,9 @@ code, latency, and cost are all unconfirmed.
 [`scripts/mai-probe.py`](../../scripts/mai-probe.py) probes them with a real
 key (billed); [the plan](../plans/mai-transcribe.md) lists what to check.
 
-Microsoft's published prices (December 2026, introductory through
-2026-12-31): MAI-Transcribe-2 batch about $0.10 per hour of audio, the live
-model about $0.54 per hour. Microsoft says fast transcription keeps neither
+Microsoft's published prices (December 2026): MAI-Transcribe-2.5 batch about
+$0.10 per hour of audio, the live model about $0.54 per hour (introductory
+through 2026-12-31). Microsoft says fast transcription keeps neither
 the audio nor the transcript. Recording a meeting with this model sends the
 other participants' audio to Microsoft.
 
@@ -896,8 +901,8 @@ On 2026-11-11, on Linux, with a key restricted to Speech to Text:
   sent to its local API with the saved key
   (2.9 s of speech in about 0.45 to 0.5 s, 9.8 s in about 0.85 s, as its own
   log timed the requests).
-- Anything with MAI-Transcribe-2 against Azure: see
-  [MAI-Transcribe-2 On Azure](#mai-transcribe-2-on-azure).
+- Anything with MAI-Transcribe-2.5 against Azure: see
+  [MAI-Transcribe-2.5 On Azure](#mai-transcribe-25-on-azure).
 - What `no_verbatim`, `numbers_format`, and keyterms do to a transcript (they
   are accepted; their effect was not inspected), the real answers for spent
   quota and rate limits, and meetings, captures, and `/streams` against the

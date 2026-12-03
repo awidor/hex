@@ -7,7 +7,7 @@ This is a personal fork of [anomalyco/hex](https://github.com/anomalyco/hex)
 (MIT) on branch `dev`. Upstream Hex transcribes with speech models on the
 computer; this fork has none. Every transcript comes from a cloud service:
 the ElevenLabs Scribe API (`scribe_v3`, the default) or Microsoft's
-MAI-Transcribe-2 on the person's own Azure resource (`mai_transcribe_2`),
+MAI-Transcribe-2.5 on the person's own Azure resource (`mai_transcribe`),
 whichever model is selected. Audio leaves the computer for that service on
 every dictation, meeting chunk, capture narration, History "Transcribe
 again", local-API request, and `hex model transcribe`. Nothing is transcribed
@@ -60,7 +60,7 @@ or imply otherwise.
   it. `scripts/scribe-latency.py` times the batch and
   live paths with the requests Hex sends; it needs a key and every run is
   billed.
-- MAI-Transcribe-2 (batch and live) has only run against fake servers on
+- MAI-Transcribe (2.5 batch, 2-Streaming live) has only run against fake servers on
   loopback in unit tests: no request of any kind has reached a real Azure
   resource, and no dictation with it has run on any OS. The request shapes,
   the key check, and the realtime protocol are written from Microsoft's
@@ -68,14 +68,14 @@ or imply otherwise.
   checks them against a real resource (it needs `AZURE_SPEECH_API_KEY` and
   `AZURE_SPEECH_ENDPOINT`, and every run is billed).
 - In this fork a new feature need not land in Labs: it may be a normal
-  setting when the owner asks for that (MAI-Transcribe-2 is a normal choice in
+  setting when the owner asks for that (MAI-Transcribe-2.5 is a normal choice in
   Settings › General › Transcription, not a lab). The Labs rules below still
   hold for anything that does go into Labs.
 
 ## Purpose
 
 Build Hex as an observable voice dictation app whose transcription comes from
-a cloud API (ElevenLabs Scribe, or MAI-Transcribe-2 on Azure): Linux first (X11 and Wayland), with the macOS
+a cloud API (ElevenLabs Scribe, or MAI-Transcribe-2.5 on Azure): Linux first (X11 and Wayland), with the macOS
 and Windows (x64 and ARM64) code kept in the same tree. Keep the app native
 Rust and keep consequential behavior explicit. Deterministic personal transcript
 transformations live in the explicit TypeScript user config (`~/.config/hex/hex.config.ts`). User-facing
@@ -269,7 +269,7 @@ substitute for source inspection or a second roadmap.
   failures are retried at once (`retryable`), and which keep the clip for
   later (`worth_retrying_later`). It never carries the key, the audio, or
   the transcript. `scribe/error` and `mai/error` read each service's answers.
-- `transcription/mai`: MAI-Transcribe-2 on Azure. `MaiSettings` (the `mai`
+- `transcription/mai`: MAI-Transcribe-2.5 on Azure. `MaiSettings` (the `mai`
   object in `settings.json`: `endpoint`, `streaming_deployment`), the endpoint
   (`AZURE_SPEECH_ENDPOINT` wins), `MaiTranscriber`, and `check_key_at`.
   `mai/endpoint` turns a resource name or any of its Azure addresses into the
@@ -301,9 +301,9 @@ substitute for source inspection or a second roadmap.
   on macOS, and on Linux and Windows only the engine's dictation streams and
   finishes. `engine/streaming` drives a stream and caps the pauses it hears.
 - `transcription/models`, `transcription/languages`: what a transcription is
-  asked for: a model id (`scribe_v3` or `mai_transcribe_2`, each with its
+  asked for: a model id (`scribe_v3` or `mai_transcribe`, each with its
   `provider()`) and a language (`auto`, or an ISO 639-1 or 639-3 code; MAI
-  takes only its 60), whether the model is ready (`is_ready`, `unready`: a
+  takes only its 65), whether the model is ready (`is_ready`, `unready`: a
   key, and for Azure an endpoint), and the languages Settings names. There is
   nothing to download or install. The type and wire names stay stable so
   `settings.json`, the CLI, and the local API keep one vocabulary; any other
@@ -608,7 +608,7 @@ substitute for source inspection or a second roadmap.
   the hosts.
 - `rune_ui/general/transcription`, `rune_ui/api_key`, `rune_ui/speech_language`:
   Settings › General › Transcription: the Model (Scribe v3 · ElevenLabs or
-  MAI-Transcribe-2 · Microsoft), the selected service's API key (typed into a
+  MAI-Transcribe-2.5 · Microsoft), the selected service's API key (typed into a
   field, checked with that service off the UI thread, shown only by its last
   four characters), for Azure the endpoint (validated before it is saved) and
   the live deployment, the language dictation is transcribed in (the
@@ -842,7 +842,7 @@ CoreAudio formats, AppleScript details, or event serialization.
   whose absence restores a nonempty default, such as `paste_last_hotkey`.
 - Every transcript comes from the selected model's service, so the listener
   starts only once that model is ready (`transcription::models::is_ready`: its
-  service's API key, and for MAI-Transcribe-2 a usable Azure endpoint): until
+  service's API key, and for MAI-Transcribe-2.5 a usable Azure endpoint): until
   then its status is "API key required" on every OS, and it starts by itself
   when they appear, with no restart. Each key is read for each request from
   its environment variable (`ELEVENLABS_API_KEY`, `AZURE_SPEECH_API_KEY`),
@@ -1069,7 +1069,7 @@ CoreAudio formats, AppleScript details, or event serialization.
 - A programmatic dictation's owner cancels it through the API, and the lease
   ends an abandoned one. While one records, Hex claims no Escape at all.
 - There are two transcription models, `scribe_v3` (ElevenLabs, the default)
-  and `mai_transcribe_2` (Azure), and nothing to download, install, or
+  and `mai_transcribe` (Azure), and nothing to download, install, or
   verify. `transcription.model` in `settings.json`, the CLI's model
   arguments, and the local API's `model` parameter take only those ids. A
   settings file written by upstream Hex still loads: any other saved model
@@ -1089,7 +1089,7 @@ CoreAudio formats, AppleScript details, or event serialization.
   recordings, and `HEX_RETAIN_DICTATION_AUDIO`, dictation audio is never
   written to disk.
 - The vocabulary's terms are sent to Scribe as keyterms, or to
-  MAI-Transcribe-2's batch requests as a phrase list, only while Labs ›
+  MAI-Transcribe-2.5's batch requests as a phrase list, only while Labs ›
   Vocabulary biasing is on and the boost is not Off, because ElevenLabs bills
   keyterms extra. Scribe's limits apply to both (batch: 1,000 terms of at
   most 50 characters and 5 words; Scribe realtime: 50 terms of at most 20
@@ -1850,7 +1850,7 @@ seam once there are two real adapters or a current test requires substitution.
   real dictation in the app, a meeting chunk, and a failed-then-retried clip
   with an API key before relying on any of them, and record the latency with
   `scripts/scribe-latency.py`.
-- MAI-Transcribe-2 has never reached a real Azure resource. Before relying on
+- MAI-Transcribe-2.5 has never reached a real Azure resource. Before relying on
   it: run `scripts/mai-probe.py` against a resource in Sweden Central or
   Southeast Asia (key check, batch, live), fix what differs from
   Microsoft's documentation, then make a real dictation with it, with and

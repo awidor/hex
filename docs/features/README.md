@@ -56,7 +56,7 @@ Traditional Chinese is drafted from the Simplified strings by a character and
 Taiwan-usage phrase converter (`desktop/i18n/traditional_chinese.rs`), not yet
 reviewed by a native speaker.
 [Transcription](transcription.md) covers the two cloud services (ElevenLabs
-Scribe, the default, and MAI-Transcribe-2 on the user's Azure resource), their
+Scribe, the default, and MAI-Transcribe-2.5 on the user's Azure resource), their
 API keys, the batch and realtime models, failures, and what is sent where.
 The [vocabulary](vocabulary.md) biases transcription toward names you list.
 [Annotate](capture.md) (macOS, Linux,
@@ -68,7 +68,7 @@ The other capabilities stay here until they need their own verification recipe.
 ## Get Ready
 
 This fork is installed from a source checkout and transcribes through
-ElevenLabs by default (or MAI-Transcribe-2 on Azure, chosen in Settings), so
+ElevenLabs by default (or MAI-Transcribe-2.5 on Azure, chosen in Settings), so
 getting ready is: build and install, set an API key, grant what the desktop
 asks for, practice once. Upstream's maps of its website, installers,
 update adoption, model picker, model download, and per-model language rules
@@ -91,10 +91,10 @@ Set the API key                           // setup.api-key; transcription.md
 │   └── Skip for now -> setup goes on; dictation stays off until a key is set
 ├── Later -> Settings › General › Transcription, `hex key set`, or
 │   ELEVENLABS_API_KEY (which the systemd service does not inherit)
-├── MAI-Transcribe-2 instead -> Settings › General › Transcription › Model,
-│   then its Azure endpoint and key there, or `hex model use mai_transcribe_2`,
+├── MAI-Transcribe-2.5 instead -> Settings › General › Transcription › Model,
+│   then its Azure endpoint and key there, or `hex model use mai_transcribe`,
 │   `hex settings set mai.endpoint <name>`, `hex key set --provider azure`
-│   (transcription.md#mai-transcribe-2-on-azure); the first run asks only for
+│   (transcription.md#mai-transcribe-25-on-azure); the first run asks only for
 │   the ElevenLabs key
 └── No key -> the listener shows "API key required" and does not start; it
     starts by itself once a key is set

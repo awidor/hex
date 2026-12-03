@@ -50,10 +50,10 @@ Agent or terminal                                  // control.cli; every OS
 │   ├── Setup gates the listener -> not-ready
 │   └── Recording, a pending start, or a capture still finishing -> done,
 │       but the listener drops the job: no keys are sent and no state changes
-├── hex transcribe <file> [--model scribe_v3|mai_transcribe_2] [--language <code|auto>]
+├── hex transcribe <file> [--model scribe_v3|mai_transcribe] [--language <code|auto>]
 │   ├── Reads WAV, M4A/MP4/MOV (AAC, ALAC), CAF, AIFF, MP3, FLAC, Ogg and
 │   │   WebM, in pieces of at most 30 s; every piece is sent to the model's
-│   │   service (ElevenLabs, or Azure for mai_transcribe_2)
+│   │   service (ElevenLabs, or Azure for mai_transcribe)
 │   │   (transcription.md#file-transcription); always available, no lab gate
 │   ├── A file that is not media, or a truncated one -> refused before any
 │   │   transcription
@@ -77,15 +77,15 @@ Agent or terminal                                  // control.cli; every OS
 │   └── apply <file|-> -> a JSON object of key: value, all or none
 │       ├── Undeclared settings keep their values; dependent keys in any order
 │       ├── transcription.language -> the language Scribe is told to expect;
-│       │   transcription.model takes only scribe_v3 (both read-only to set)
+│       │   transcription.model takes scribe_v3 or mai_transcribe (both read-only to set)
 │       ├── Hex running -> SettingsApply: saved and adopted live, like set
 │       └── Hex stopped -> written to settings.json under the service lock
 │           (Linux); a Hex holding it is waited for (≤ 35 s) instead
-├── hex model list | use <scribe_v3|mai_transcribe_2> [--language <code|auto>]
+├── hex model list | use <scribe_v3|mai_transcribe> [--language <code|auto>]
 │   | switch | status | check | transcribe <wav> [--language <code|auto>]
 │   │                                                // alias: hex models
 │   ├── Two models: scribe_v3 (ElevenLabs Scribe, the default) and
-│   │   mai_transcribe_2 (MAI-Transcribe-2 on the user's Azure resource);
+│   │   mai_transcribe (MAI-Transcribe-2.5 on the user's Azure resource);
 │   │   nothing is downloaded or installed (transcription.md#language)
 │   ├── list -> the running Hex's answer (both models, which is selected,
 │   │   and each one's API key and service, as `provider`); none running ->
@@ -190,7 +190,7 @@ the quit refusal, printing stops, `model use`
 `linux::tests` parse the shared tree beside Linux's own commands;
 `rune_ui::platform::parity_tests` fail when a capability differs across OSes
 without a recorded reason; `settings_name_real_capabilities_and_keys` checks
-the settings-to-capability table; `control::cli::transcribe::tests` cover a file that is not media and a truncated file refused before any transcription, the selected model and language, only `scribe_v3` and `mai_transcribe_2` being nameable, each with its own languages, pieces joining with one space, a keyless run here refused before any upload, and no speech as exit 4.
+the settings-to-capability table; `control::cli::transcribe::tests` cover a file that is not media and a truncated file refused before any transcription, the selected model and language, only `scribe_v3` and `mai_transcribe` being nameable, each with its own languages, pieces joining with one space, a keyless run here refused before any upload, and no speech as exit 4.
 
 Observed upstream (Oct 30, apollo, an isolated data root and `hex service`
 without a display): vocabulary add/list/remove, history clear, window hide,

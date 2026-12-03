@@ -552,28 +552,28 @@ mod tests {
         let mai = prepare_job(
             &settings,
             &path,
-            Some("mai_transcribe_2".into()),
+            Some("mai_transcribe".into()),
             Some("de".into()),
         );
-        // Croatian is a language Scribe takes and MAI-Transcribe doesn't.
+        // Maltese is a language Scribe takes and MAI-Transcribe doesn't.
         let mai_refused = prepare_job(
             &settings,
             &path,
-            Some("mai_transcribe_2".into()),
-            Some("hr".into()),
+            Some("mai_transcribe".into()),
+            Some("mt".into()),
         );
         let unknown = prepare_job(&settings, &path, Some("parakeet_v3".into()), None);
         let language = prepare_job(&settings, &path, None, Some("cantonese".into()));
         let _ = std::fs::remove_file(&path);
         assert_eq!(named.unwrap().1.language, "yue");
         let mai = mai.unwrap().1;
-        assert_eq!(mai.model, TranscriptionModelId::MaiTranscribe2);
+        assert_eq!(mai.model, TranscriptionModelId::MaiTranscribe);
         assert_eq!(mai.language, "de");
         assert_eq!(error(mai_refused.unwrap_err()).0, "invalid-value");
         let (code, message) = error(unknown.unwrap_err());
         assert_eq!(code, "unknown-model");
         assert!(
-            message.contains("scribe_v3") && message.contains("mai_transcribe_2"),
+            message.contains("scribe_v3") && message.contains("mai_transcribe"),
             "{message}"
         );
         assert_eq!(error(language.unwrap_err()).0, "invalid-value");

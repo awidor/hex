@@ -333,11 +333,11 @@ pub(super) const SCENES: &[Scene] = &[
         ui.api_key.check =
             api_key::Check::Failed("ElevenLabs refused the API key; check it in Settings".into());
     }),
-    // The same section with MAI-Transcribe-2 chosen: the Azure endpoint, its
+    // The same section with MAI-Transcribe-2.5 chosen: the Azure endpoint, its
     // key, and the live deployment; then before an endpoint or key is saved.
     ("transcription-mai", |ui| {
         *ui = portal_fixture();
-        ui.settings.transcription.model = TranscriptionModelId::MaiTranscribe2;
+        ui.settings.transcription.model = TranscriptionModelId::MaiTranscribe;
         ui.settings.mai.endpoint = "hex-sweden".into();
         ui.azure_key.source = api_key::Source::Saved(crate::transcription::api_key::redacted(
             "az_fixture_0123456789abcdef",
@@ -345,7 +345,7 @@ pub(super) const SCENES: &[Scene] = &[
     }),
     ("transcription-mai-no-endpoint", |ui| {
         *ui = portal_fixture();
-        ui.settings.transcription.model = TranscriptionModelId::MaiTranscribe2;
+        ui.settings.transcription.model = TranscriptionModelId::MaiTranscribe;
     }),
     // The languages open below their row.
     ("language-menu", |ui| {

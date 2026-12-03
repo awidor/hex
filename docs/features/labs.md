@@ -44,7 +44,7 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 ├── ~~Release notes link~~ GRADUATED upstream in the 2026-12 merge: selecting the version in the sidebar reads a published build's notes; this fork publishes no builds
 ├── Live chapters   no    labs.live_chapters           (macOS)   chapters a meeting while it records, boundary pass after Stop
 ├── Vocabulary biasing no labs.vocabulary_biasing                the saved vocabulary terms go to ElevenLabs as Scribe keyterms, which it bills extra,
-│                                        or to Azure as MAI-Transcribe-2's phrase list; off, no request carries them
+│                                        or to Azure as MAI-Transcribe-2.5's phrase list; off, no request carries them
 │                                        (#452/#457; transcription.md#vocabulary-as-keyterms)
 ├── Switch language with keyboard layout  no  keyboard_model_switching.enabled  (macOS, Windows, X11; `hex labs` name keyboard-model-switching)
 │                                        the input source picks its mapped transcription language (#216); General shows the mappings while on

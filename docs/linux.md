@@ -1,8 +1,8 @@
 # Hex On Linux
 
 This fork of Hex transcribes only through a cloud API: ElevenLabs Scribe
-(`scribe_v3`, the default) or Microsoft's MAI-Transcribe-2 on your Azure
-resource (`mai_transcribe_2`). Every dictation's audio is sent to the selected
+(`scribe_v3`, the default) or Microsoft's MAI-Transcribe-2.5 on your Azure
+resource (`mai_transcribe`). Every dictation's audio is sent to the selected
 service and nothing is transcribed on the computer, so dictation needs a
 network connection and that service's API key (see [API Key](#api-key)).
 Below, "ElevenLabs" stands for whichever service is selected unless a line
@@ -369,7 +369,7 @@ The key then sits in a unit drop-in file, which is not owner-only by default.
 The same holds for `HEX_ELEVENLABS_URL`, which replaces ElevenLabs' base URL
 (for example with a data-residency host), and for the Azure variables below.
 
-With MAI-Transcribe-2 selected (see below), the key is the Azure resource's:
+With MAI-Transcribe-2.5 selected (see below), the key is the Azure resource's:
 `hex key set --provider azure` saves it to `azure-speech.key` (0600) beside
 the ElevenLabs one, `AZURE_SPEECH_API_KEY` overrides it, and every `hex key`
 subcommand takes `--provider azure`. The resource's endpoint is a setting,
@@ -384,7 +384,7 @@ chunk, Annotate narration, History's transcribe again, local-API request, and
 ### Model And Language
 
 There are two models, both in the cloud: `scribe_v3` (ElevenLabs Scribe, the
-default) and `mai_transcribe_2` (Microsoft's MAI-Transcribe-2 on your Azure
+default) and `mai_transcribe` (Microsoft's MAI-Transcribe-2.5 on your Azure
 resource). Nothing is downloaded or installed, and there is no speech-engine
 setting; Settings › General › Transcription › Model picks one, and the
 selected model decides where audio goes. The model commands show them, set the
@@ -394,14 +394,14 @@ model and language, and send a file:
 hex model list                           # both models, which is selected, whether each key is set
 hex model status                         # also the key in use and where audio is sent
 hex model use scribe_v3 --language de    # an ISO 639-1 or 639-3 code, or auto to detect
-hex model use mai_transcribe_2           # MAI-Transcribe-2; needs mai.endpoint and an Azure key
+hex model use mai_transcribe           # MAI-Transcribe-2.5; needs mai.endpoint and an Azure key
 hex model check                          # hex key check for the selected model's service
 hex model transcribe clip.wav            # send a WAV file to that service and print the text
 ```
 
-MAI-Transcribe-2 has only been tested against fake servers; no request has
+MAI-Transcribe-2.5 has only been tested against fake servers; no request has
 reached a real Azure resource yet
-([features/transcription.md](features/transcription.md#mai-transcribe-2-on-azure)).
+([features/transcription.md](features/transcription.md#mai-transcribe-25-on-azure)).
 
 ## Dictate
 

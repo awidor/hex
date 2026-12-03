@@ -27,7 +27,7 @@ injects a failed shortcut save yet.
 
 **Shortcut:** Option by default, once the macOS permissions are granted and the
 selected model's API key is set (an ElevenLabs key by default; an Azure key
-and endpoint for MAI-Transcribe-2); until then the listener reads "API key required"
+and endpoint for MAI-Transcribe-2.5); until then the listener reads "API key required"
 or "Waiting for setup" and starts by itself afterwards
 ([transcription.md](transcription.md#api-key)). Commands and OpenCode are not
 required. General > Dictation >

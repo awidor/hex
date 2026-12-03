@@ -71,7 +71,7 @@ mod tests {
         assert!(KeyGate::gated(|_| true).gate(scribe).is_ok());
         for (model, advice) in [
             (scribe, "hex key set"),
-            (TranscriptionModelId::MaiTranscribe2, "--provider azure"),
+            (TranscriptionModelId::MaiTranscribe, "--provider azure"),
         ] {
             let refusal = KeyGate::gated(|_| false).gate(model).unwrap_err();
             assert_eq!(refusal.status, 409);
@@ -85,6 +85,6 @@ mod tests {
     fn unit_tests_have_no_key() {
         let gate = KeyGate::default();
         assert!(!gate.is_set(TranscriptionModelId::ScribeV3));
-        assert!(!gate.is_set(TranscriptionModelId::MaiTranscribe2));
+        assert!(!gate.is_set(TranscriptionModelId::MaiTranscribe));
     }
 }

@@ -1,5 +1,5 @@
 //! First-run setup state. Every OS needs the selected model's API key (an
-//! ElevenLabs key unless MAI-Transcribe-2 on Azure is chosen) before Hex can
+//! ElevenLabs key unless MAI-Transcribe-2.5 on Azure is chosen) before Hex can
 //! transcribe. macOS also gates dictation on its privacy permissions.
 //! Windows has one switch that matters, "Let desktop apps access your
 //! microphone", which the tour shows only while it is off. Linux has no such

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Probe MAI-Transcribe-2 on an Azure resource with the requests Hex sends.
+"""Probe MAI-Transcribe-2.5 on an Azure resource with the requests Hex sends.
 
-Hex's MAI-Transcribe-2 support is written from Microsoft's documentation and
+Hex's MAI-Transcribe-2.5 support is written from Microsoft's documentation and
 has only been tested against fake servers. This script checks it against a
 real resource, step by step, printing what Azure answers:
 
@@ -29,7 +29,7 @@ Clips must be 16 kHz mono 16-bit WAV. Convert anything else with:
   ffmpeg -i in.m4a -ar 16000 -ac 1 -c:a pcm_s16le out.wav
 
 Every request with audio is billed by Microsoft (about $0.10 per audio hour
-batch and $0.54 live in December 2026, introductory prices). A default run
+batch and $0.54 live in December 2026; the live price is introductory). A default run
 of a 10 s clip costs well under one cent. Only the standard library is used.
 The key is never printed; answers are cut to 300 characters.
 """
@@ -53,7 +53,7 @@ import uuid
 import wave
 
 API_VERSION = "2025-10-15"
-BATCH_MODEL = "MAI-Transcribe-2"
+BATCH_MODEL = "MAI-Transcribe-2.5"
 LIVE_MODEL = "MAI-Transcribe-2-Streaming"
 RESOURCE_DOMAINS = (".cognitiveservices.azure.com", ".services.ai.azure.com", ".openai.azure.com")
 MIN_SAMPLES = 1_600  # Hex pads a clip to 100 ms

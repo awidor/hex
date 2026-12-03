@@ -7,7 +7,7 @@ segment per window, and the final text when the app finishes.
 
 Hex transcribes nothing itself. All audio pushed to `/streams` is sent on to
 the service of the model dictation holds, ElevenLabs Scribe (the default) or
-Microsoft's MAI-Transcribe-2 on the user's Azure resource, with the user's API
+Microsoft's MAI-Transcribe-2.5 on the user's Azure resource, with the user's API
 key and is billed to that key, so an app that pushes audio here is sending it
 to that service. Below, "ElevenLabs" and `scribe_v3_live` stand for the
 selected service and its live model (`MAI-Transcribe-2-Streaming` on Azure).
@@ -25,7 +25,7 @@ the shared session in `src/transcription/realtime.rs`.
 - The running Hex app on macOS, Linux, and Windows, while dictation's engine
   runs (on Linux and Windows, once the listener is on) and the selected
   model is ready: an ElevenLabs API key (`hex key set`, Settings › General, or
-  `ELEVENLABS_API_KEY`), or for MAI-Transcribe-2 an Azure key
+  `ELEVENLABS_API_KEY`), or for MAI-Transcribe-2.5 an Azure key
   (`hex key set --provider azure` or `AZURE_SPEECH_API_KEY`) and endpoint.
   This fork has only been run on Linux: its Windows code is type-checked by
   cross compilation only, and its macOS code was edited without being
@@ -36,7 +36,7 @@ the shared session in `src/transcription/realtime.rs`.
   `process=global` would run (Labs › Process API transcripts on, and the
   running app installed its processor).
 - A stream uses the model and language dictation holds (`scribe_v3` or
-  `mai_transcribe_2`) and never changes them. Without a key, creating a
+  `mai_transcribe`) and never changes them. Without a key, creating a
   stream answers `409 api-key-missing`; without a running engine,
   `503 engine-unavailable`.
 
@@ -259,7 +259,7 @@ has no body.
 | 400 | `invalid-request` | Create body isn't the JSON above, or `process` is not `global`, `true`, or `1` (or is repeated). |
 | 400 | `unsupported-sample-rate` | `sampleRate` isn't 16000. |
 | 400 | `unsupported-sample-format` | Not `f32le` or `s16le`. |
-| 400 | `unknown-model` | `model` isn't `scribe_v3` or `mai_transcribe_2` (with a `message`). |
+| 400 | `unknown-model` | `model` isn't `scribe_v3` or `mai_transcribe` (with a `message`). |
 | 400 | `invalid-audio` | Partial sample or non-finite float. |
 | 401 | (no body) | Missing or wrong bearer token. |
 | 403 | `processing-disabled` | `process` was asked for with a processor installed but Labs › Process API transcripts off. |

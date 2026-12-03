@@ -837,7 +837,7 @@ mod tests {
             models[0].provider,
             crate::transcription::provider::Provider::ElevenLabs
         );
-        assert_eq!(models[1].id, "mai_transcribe_2");
+        assert_eq!(models[1].id, "mai_transcribe");
         assert!(!models[1].selected);
         assert_eq!(
             models[1].provider,

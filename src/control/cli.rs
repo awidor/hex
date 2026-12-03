@@ -112,7 +112,7 @@ pub enum ControlCli {
     Transcribe {
         /// The recording to transcribe.
         file: std::path::PathBuf,
-        /// The model id, `scribe_v3` or `mai_transcribe_2` (default: the
+        /// The model id, `scribe_v3` or `mai_transcribe` (default: the
         /// selected model).
         #[arg(long)]
         model: Option<String>,
@@ -137,7 +137,7 @@ pub enum ControlCli {
         #[command(subcommand)]
         command: SettingsCommand,
     },
-    /// Show the transcription models (ElevenLabs Scribe, MAI-Transcribe-2 on
+    /// Show the transcription models (ElevenLabs Scribe, MAI-Transcribe-2.5 on
     /// Azure), choose one and its language, and check that it can be reached.
     #[command(visible_alias = "models")]
     Model {
@@ -1215,8 +1215,8 @@ mod tests {
              Audio you dictate is sent to ElevenLabs for transcription.\n"
         );
         let azure = human_model(&ModelInfo {
-            id: "mai_transcribe_2".into(),
-            name: "MAI-Transcribe-2".into(),
+            id: "mai_transcribe".into(),
+            name: "MAI-Transcribe-2.5".into(),
             provider: crate::transcription::provider::Provider::Azure,
             live: "MAI-Transcribe-2-Streaming".into(),
             selected: true,
@@ -1226,7 +1226,7 @@ mod tests {
         });
         assert_eq!(
             azure,
-            "Model: MAI-Transcribe-2 (mai_transcribe_2; live: MAI-Transcribe-2-Streaming)\n\
+            "Model: MAI-Transcribe-2.5 (mai_transcribe; live: MAI-Transcribe-2-Streaming)\n\
              Language: auto (MAI-Transcribe detects it)\n\
              API key: not set — run `hex key set --provider azure`\n\
              API: no Azure endpoint — run `hex settings set mai.endpoint <url>`\n\

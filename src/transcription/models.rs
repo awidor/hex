@@ -1,6 +1,6 @@
 //! What a transcription is asked for: a model and a language.
 //!
-//! There are two cloud models, Scribe (the default) and MAI-Transcribe-2,
+//! There are two cloud models, Scribe (the default) and MAI-Transcribe-2.5,
 //! and nothing to download or install. The type names and wire names stay
 //! stable so `settings.json`, the CLI, and the local API keep one
 //! vocabulary; a setting saved by upstream Hex (which named a local model
@@ -15,12 +15,12 @@ pub use super::languages::{LANGUAGES, language_name};
 use super::provider::Provider;
 
 /// The model a transcript comes from. Saved as its wire name (`scribe_v3`,
-/// `mai_transcribe_2`).
+/// `mai_transcribe`).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TranscriptionModelId {
     #[default]
     ScribeV3,
-    MaiTranscribe2,
+    MaiTranscribe,
 }
 
 impl Serialize for TranscriptionModelId {
@@ -44,7 +44,7 @@ impl TranscriptionModelId {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::ScribeV3 => "scribe_v3",
-            Self::MaiTranscribe2 => "mai_transcribe_2",
+            Self::MaiTranscribe => "mai_transcribe",
         }
     }
 
@@ -52,7 +52,7 @@ impl TranscriptionModelId {
     pub const fn provider(self) -> Provider {
         match self {
             Self::ScribeV3 => Provider::ElevenLabs,
-            Self::MaiTranscribe2 => Provider::Azure,
+            Self::MaiTranscribe => Provider::Azure,
         }
     }
 }
@@ -69,7 +69,7 @@ impl FromStr for TranscriptionModelId {
     fn from_str(value: &str) -> Result<Self> {
         match value {
             "scribe_v3" => Ok(Self::ScribeV3),
-            "mai_transcribe_2" => Ok(Self::MaiTranscribe2),
+            "mai_transcribe" => Ok(Self::MaiTranscribe),
             _ => Err(eyre!("unknown transcription model: {value}")),
         }
     }
@@ -154,30 +154,32 @@ pub const SCRIBE_V3: ModelDefinition = ModelDefinition {
     languages: None,
 };
 
-pub const MAI_TRANSCRIBE_2: ModelDefinition = ModelDefinition {
-    id: TranscriptionModelId::MaiTranscribe2,
-    name: "MAI-Transcribe-2",
+pub const MAI_TRANSCRIBE: ModelDefinition = ModelDefinition {
+    id: TranscriptionModelId::MaiTranscribe,
+    name: crate::transcription::mai::MODEL,
     live: crate::transcription::mai::STREAMING_MODEL,
     languages: Some(MAI_LANGUAGES),
 };
 
-/// The 60 languages Microsoft documents for MAI-Transcribe-2, and `no`,
-/// which is sent as its `nb`.
+/// The 65 languages Microsoft documents for MAI-Transcribe-2.5, and `no`,
+/// which is sent as its `nb`. Five of them have no live text
+/// (`mai::BATCH_ONLY_LANGUAGES`).
 const MAI_LANGUAGES: &[&str] = &[
-    "af", "ar", "as", "az", "bg", "bn", "bs", "ca", "cs", "da", "de", "el", "en", "es", "et", "fa",
-    "fi", "fil", "fr", "gl", "gu", "he", "hi", "hu", "hy", "id", "is", "it", "ja", "kk", "kn",
-    "ko", "lt", "lv", "mk", "ml", "mr", "ms", "nb", "ne", "nl", "no", "or", "pa", "pl", "pt", "ro",
-    "ru", "sk", "sl", "sv", "sw", "ta", "te", "th", "tr", "uk", "ur", "vi", "yue", "zh",
+    "af", "ar", "as", "az", "bg", "bn", "bs", "ca", "cs", "cy", "da", "de", "el", "en", "es", "et",
+    "fa", "fi", "fil", "fr", "gl", "gu", "he", "hi", "hr", "hu", "hy", "id", "is", "it", "ja",
+    "jv", "kk", "kn", "ko", "lt", "lv", "mk", "ml", "mr", "ms", "my", "nb", "ne", "nl", "no", "or",
+    "pa", "pl", "pt", "ro", "ru", "sk", "sl", "sr", "sv", "sw", "ta", "te", "th", "tr", "uk", "ur",
+    "vi", "yue", "zh",
 ];
 
-pub const MODELS: &[ModelDefinition] = &[SCRIBE_V3, MAI_TRANSCRIBE_2];
+pub const MODELS: &[ModelDefinition] = &[SCRIBE_V3, MAI_TRANSCRIBE];
 
 pub const AUTO_LANGUAGE: &str = "auto";
 
 pub fn definition(id: TranscriptionModelId) -> &'static ModelDefinition {
     match id {
         TranscriptionModelId::ScribeV3 => &MODELS[0],
-        TranscriptionModelId::MaiTranscribe2 => &MODELS[1],
+        TranscriptionModelId::MaiTranscribe => &MODELS[1],
     }
 }
 
@@ -253,13 +255,13 @@ mod tests {
     #[test]
     fn mai_transcribe_saves_and_loads_by_its_wire_name() {
         let selection = TranscriptionSelection {
-            model: TranscriptionModelId::MaiTranscribe2,
+            model: TranscriptionModelId::MaiTranscribe,
             language: "de".into(),
         };
         let saved = serde_json::to_value(&selection).unwrap();
         assert_eq!(
             saved,
-            serde_json::json!({"model": "mai_transcribe_2", "language": "de"})
+            serde_json::json!({"model": "mai_transcribe", "language": "de"})
         );
         assert_eq!(
             serde_json::from_value::<TranscriptionSelection>(saved).unwrap(),
@@ -275,19 +277,20 @@ mod tests {
     #[test]
     fn each_model_takes_its_own_languages() {
         let scribe = definition(TranscriptionModelId::ScribeV3);
-        let mai = definition(TranscriptionModelId::MaiTranscribe2);
-        for language in ["auto", "en", "no", "yue", "fil"] {
+        let mai = definition(TranscriptionModelId::MaiTranscribe);
+        // MAI-Transcribe-2.5 added cy, hr, jv, my, and sr.
+        for language in ["auto", "en", "no", "yue", "fil", "hr", "cy", "sr"] {
             assert!(mai.supports_language(language), "{language}");
         }
-        for language in ["hr", "mt", "km", "cy", "EN", ""] {
+        for language in ["mt", "km", "lb", "EN", ""] {
             assert!(!mai.supports_language(language), "{language:?}");
         }
-        assert!(scribe.supports_language("hr"));
-        assert_eq!(mai.language_for("hr"), AUTO_LANGUAGE);
+        assert!(scribe.supports_language("mt"));
+        assert_eq!(mai.language_for("mt"), AUTO_LANGUAGE);
         let choices = mai.language_choices();
         assert_eq!(choices[0], AUTO_LANGUAGE);
-        assert!(choices.contains(&"no") && !choices.contains(&"hr"));
-        assert_eq!(MAI_LANGUAGES.len(), 61, "60 documented languages and no");
+        assert!(choices.contains(&"no") && choices.contains(&"hr") && !choices.contains(&"mt"));
+        assert_eq!(MAI_LANGUAGES.len(), 66, "65 documented languages and no");
     }
 
     #[test]

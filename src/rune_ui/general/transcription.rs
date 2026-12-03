@@ -1,5 +1,5 @@
 //! Settings › General › Transcription: the model and the service it runs at
-//! (ElevenLabs Scribe, or MAI-Transcribe-2 on an Azure resource), that
+//! (ElevenLabs Scribe, or MAI-Transcribe-2.5 on an Azure resource), that
 //! service's API key (and Azure's endpoint), the language dictation is
 //! transcribed in, which text a dictation pastes, and how the transcript is
 //! written.

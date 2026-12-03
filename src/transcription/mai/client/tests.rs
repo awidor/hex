@@ -65,7 +65,7 @@ fn a_clip_is_uploaded_as_a_wav_with_its_definition() {
         serde_json::json!({
             "enhancedMode": {
                 "enabled": true,
-                "model": "MAI-Transcribe-2",
+                "model": "MAI-Transcribe-2.5",
                 "modelOptions": {"transcribeStyle": "clean", "timestamps": "word"},
             },
             "profanityFilterMode": "None",

@@ -49,7 +49,7 @@ hex
 │   ├── get <key|prefix>           one setting, or every key under a prefix (`meetings`)
 │   └── set <key> <value>
 ├── model
-│   ├── list                       both models (scribe_v3, mai_transcribe_2), which is selected, and each key's state
+│   ├── list                       both models (scribe_v3, mai_transcribe), which is selected, and each key's state
 │   ├── use <model> [--language L]  choose the model and its language (an ISO 639 code, or auto)
 │   ├── switch                     swap model and language with the saved other ones, as the Labs shortcut does
 │   ├── status                     model, language, API key, and where audio goes; runs in this process
@@ -161,14 +161,14 @@ memory. It never pastes, records History, or runs mode processing. With
 uses.
 
 `hex models` is an alias for `hex model`. There are two models: `scribe_v3`
-(ElevenLabs Scribe, the default) and `mai_transcribe_2` (Microsoft's
-MAI-Transcribe-2 on your own Azure resource); any other id answers
+(ElevenLabs Scribe, the default) and `mai_transcribe` (Microsoft's
+MAI-Transcribe-2.5 on your own Azure resource); any other id answers
 `unknown-model`. The selected model decides which service receives the audio;
 Hex never falls back from one to the other. `model use` sets the model and the
 language it is told to expect, and `auto` lets it detect the language; a
 language the model doesn't take is refused. Nothing is downloaded or
 installed, and every transcription sends audio to the selected service.
-MAI-Transcribe-2 also needs the Azure resource's endpoint:
+MAI-Transcribe-2.5 also needs the Azure resource's endpoint:
 `hex settings set mai.endpoint <name-or-url>` (or `AZURE_SPEECH_ENDPOINT`),
 and live text uses the resource's deployment named by
 `mai.streaming_deployment` (empty means `MAI-Transcribe-2-Streaming`).
@@ -409,7 +409,7 @@ invalid-value          the value doesn't parse or is out of range
 confirmation-required  clears history; pass --yes
 shortcut-in-use        another Hex shortcut already uses that binding
 not-found              no such capture, or it has no scrawl.json yet
-unknown-model          any model id but `scribe_v3` and `mai_transcribe_2`
+unknown-model          any model id but `scribe_v3` and `mai_transcribe`
 api-key-missing        the selected service has no API key (`hex key set [--provider azure]`)
 api-key-invalid        the service does not know the key
 api-key-permission     the key is real but lacks access (Speech to Text; the Azure resource)
@@ -517,14 +517,14 @@ support this lab.
 - `updates.channel` is kept from upstream and has no effect: this fork has
   no update channel and never checks for, downloads, or installs an update.
 - `transcription.language` takes an ISO 639-1 or 639-3 code, or `auto`;
-  `transcription.model` takes `scribe_v3` or `mai_transcribe_2`.
+  `transcription.model` takes `scribe_v3` or `mai_transcribe`.
 - `scribe.final_text` takes `batch` (the whole clip is transcribed by the
   selected model at release; the default) or `live` (the realtime session's
   text is pasted, with the whole clip as the fallback); it applies to both
   models. `scribe.no_verbatim` (`on`/`off`) has the service leave out filler
   words and false starts (both models' batch requests). `scribe.numbers_format`
   takes `auto`, `digits`, or `words` (Scribe only).
-- `mai.endpoint` is the Azure resource MAI-Transcribe-2 runs on: its name
+- `mai.endpoint` is the Azure resource MAI-Transcribe-2.5 runs on: its name
   (`hex-sweden`) or an endpoint such as
   `https://hex-sweden.cognitiveservices.azure.com`; an address Hex can't send
   the key to (not `https://`, or with a user name) is refused, and an empty

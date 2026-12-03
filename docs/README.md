@@ -1,6 +1,6 @@
 # Project Documentation
 
-This fork of Hex transcribes through a cloud API: ElevenLabs Scribe by default, or MAI-Transcribe-2 on Azure. Start
+This fork of Hex transcribes through a cloud API: ElevenLabs Scribe by default, or MAI-Transcribe-2.5 on Azure. Start
 with the document for your task. Plans do not override current behavior.
 
 ## User Guides

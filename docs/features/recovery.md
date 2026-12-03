@@ -657,7 +657,7 @@ cross-thread or native event ordering.
 ### Degrade Only The Failing Dependency
 
 Every transcript is a request to the selected model's service (ElevenLabs, or
-Azure for MAI-Transcribe-2), so the network, the account, and the API key (and
+Azure for MAI-Transcribe-2.5), so the network, the account, and the API key (and
 Azure's endpoint) are dependencies of each dictation. Hex never retries a
 failed request at the other service. A request that fails fails
 that dictation alone: its message names the cause

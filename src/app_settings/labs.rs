@@ -116,7 +116,7 @@ pub struct LabsSettings {
     pub live_typing: bool,
     pub live_chapters: bool,
     /// Send the vocabulary with each transcription: ElevenLabs keyterms, which
-    /// it bills extra, or MAI-Transcribe-2's phrase list.
+    /// it bills extra, or MAI-Transcribe-2.5's phrase list.
     pub vocabulary_biasing: bool,
     /// Labs › Model switch shortcut: one shortcut that swaps the dictation
     /// language with the saved other one, and back.

@@ -1,11 +1,11 @@
-# MAI-Transcribe-2 On Azure
+# MAI-Transcribe-2.5 On Azure
 
 A second transcription service beside ElevenLabs Scribe: Microsoft's
-MAI-Transcribe-2 (batch) and MAI-Transcribe-2-Streaming (live), on the
+MAI-Transcribe-2.5 (batch) and MAI-Transcribe-2-Streaming (live), on the
 person's own Azure resource. Built in December 2026. This file records the
 design as built, what each Hex feature maps to, and what is still unverified.
 The user-facing behavior is mapped in
-[features/transcription.md](../features/transcription.md#mai-transcribe-2-on-azure).
+[features/transcription.md](../features/transcription.md#mai-transcribe-25-on-azure).
 
 **Status: implemented, never run against Azure.** Every request shape below
 is written from Microsoft's public-preview documentation and exercised only
@@ -15,8 +15,15 @@ real Azure resource, and no dictation with this model has run on any OS.
 ## Decisions
 
 - **A normal choice, not a lab.** Settings › General › Transcription › Model
-  offers Scribe v3 · ElevenLabs (the default) and MAI-Transcribe-2 ·
+  offers Scribe v3 · ElevenLabs (the default) and MAI-Transcribe-2.5 ·
   Microsoft. In this fork new features need not land in Labs (`AGENTS.md`).
+- **The newest batch model, no version switch.** Built on MAI-Transcribe-2
+  and moved to MAI-Transcribe-2.5 the day it shipped (2026-12-03): fewer
+  errors in every language Microsoft measured, five more languages, the
+  same price and request. Azure has no "latest" alias, so Hex names the
+  version in one constant (`mai::MODEL`); the wire id `mai_transcribe`
+  carries no version, so the next model changes only that constant and the
+  language list. The live model is still MAI-Transcribe-2-Streaming.
 - **No fallback.** Audio goes only to the selected model's service; a failed
   Azure request is never retried at ElevenLabs, nor the reverse.
 - **Straight to Azure.** An endpoint and a key, not a relay such as
@@ -34,7 +41,7 @@ real Azure resource, and no dictation with this model has run on any OS.
 
 ```ts
 TranscriptionSelection { model, language }       // unchanged shape
-├── TranscriptionModelId::ScribeV3 | MaiTranscribe2 -> .provider()
+├── TranscriptionModelId::ScribeV3 | MaiTranscribe -> .provider()
 ├── Provider::ElevenLabs | Azure                  // provider.rs
 │   ├── name ("Azure"), company ("Microsoft"), keys(), key_flag()
 │   └── wire: elevenlabs | azure (additive `provider` in control replies)
@@ -74,7 +81,7 @@ model; empty means `MAI-Transcribe-2-Streaming`.
 header `Ocp-Apim-Subscription-Key`, multipart:
 
 - `definition`:
-  `{"enhancedMode":{"enabled":true,"model":"MAI-Transcribe-2","modelOptions":{"transcribeStyle":"verbatim"|"clean","timestamps":"word"|"none"}},"profanityFilterMode":"None","locales":["<code>"],"phraseList":{"phrases":[…]}}`;
+  `{"enhancedMode":{"enabled":true,"model":"MAI-Transcribe-2.5","modelOptions":{"transcribeStyle":"verbatim"|"clean","timestamps":"word"|"none"}},"profanityFilterMode":"None","locales":["<code>"],"phraseList":{"phrases":[…]}}`;
   `locales` only when a language is chosen (`no` is sent as `nb`),
   `phraseList` only with vocabulary biasing on.
 - `audio`: a 16 kHz mono 16-bit WAV built in memory (MAI takes no raw PCM),
@@ -115,13 +122,15 @@ practice field, /dictations partials, /streams
 Leave out filler words (scribe.no_verbatim)        -> transcribeStyle clean (batch only)
 Numbers (scribe.numbers_format)                    -> no equivalent; row hidden
 Vocabulary biasing                                 -> phraseList (batch only; the live model takes none)
-Languages                                          -> MAI's 60; Hex's hr, mt, km and others not offered
+Languages                                          -> MAI-Transcribe-2.5's 65; Hex's mt, km and others not offered
+Live text in cy, hr, jv, my, sr                    -> no session (the live model has MAI-Transcribe-2's 60); batch decides
 Failed clips                                       -> kept for the same causes, plus a missing endpoint
 Local API                                          -> default model = the selected one; per-model key gate
 ```
 
-Cost (Microsoft, December 2026, introductory through 2026-12-31): about
-$0.10 per audio hour batch and $0.54 per hour live. Microsoft says fast
+Cost (Microsoft, December 2026): about $0.10 per audio hour batch
+(MAI-Transcribe-2.5) and $0.54 per hour live (introductory through
+2026-12-31). Microsoft says fast
 transcription stores neither audio nor transcript.
 
 ## Set Up A Resource
@@ -137,9 +146,9 @@ transcription stores neither audio nor transcript.
 2. For live text, deploy `MAI-Transcribe-2-Streaming` in the Foundry portal;
    if the deployment gets another name, save it as
    `hex settings set mai.streaming_deployment <name>`.
-3. In Hex: Settings › General › Transcription › Model → MAI-Transcribe-2,
+3. In Hex: Settings › General › Transcription › Model → MAI-Transcribe-2.5,
    then the endpoint and key; or
-   `hex model use mai_transcribe_2`, `hex settings set mai.endpoint <name>`,
+   `hex model use mai_transcribe`, `hex settings set mai.endpoint <name>`,
    `hex key set --provider azure`, `hex key check --provider azure`.
 
 ## Verify With A Real Resource

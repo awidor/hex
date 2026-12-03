@@ -807,7 +807,7 @@ pub struct WindowReport {
 /// ElevenLabs or MAI-Transcribe on Azure, each over HTTPS.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ModelInfo {
-    /// `scribe_v3` or `mai_transcribe_2`, the id `hex model use` and the
+    /// `scribe_v3` or `mai_transcribe`, the id `hex model use` and the
     /// local API take.
     pub id: String,
     pub name: String,
@@ -1532,13 +1532,13 @@ mod tests {
         }
         // MAI-Transcribe takes its own languages; one it can't be told is
         // refused when asked for and detected when only saved.
-        let mai = pick("mai_transcribe_2", None).unwrap();
+        let mai = pick("mai_transcribe", None).unwrap();
         assert_eq!(
             (mai.model, mai.language.as_str()),
-            (Id::MaiTranscribe2, "de")
+            (Id::MaiTranscribe, "de")
         );
         assert_eq!(
-            pick("mai_transcribe_2", Some("hr")).unwrap_err().code,
+            pick("mai_transcribe", Some("mt")).unwrap_err().code,
             "invalid-value"
         );
         // A model Hex used to run on this computer is named as unknown, with
@@ -1547,8 +1547,7 @@ mod tests {
             let error = pick(model, None).unwrap_err();
             assert_eq!(error.code, "unknown-model", "{model:?}");
             assert!(
-                error.message.contains("`scribe_v3`")
-                    && error.message.contains("`mai_transcribe_2`"),
+                error.message.contains("`scribe_v3`") && error.message.contains("`mai_transcribe`"),
                 "{}",
                 error.message
             );
@@ -1563,11 +1562,11 @@ mod tests {
         let selection = model_selection(&settings, "scribe_v3", None).unwrap();
         assert_eq!(selection.language, "auto");
         assert_eq!(model_infos(&settings)[0].language, "auto");
-        settings.transcription.language = "hr".into();
-        let selection = model_selection(&settings, "mai_transcribe_2", None).unwrap();
+        settings.transcription.language = "mt".into();
+        let selection = model_selection(&settings, "mai_transcribe", None).unwrap();
         assert_eq!(
             (selection.model, selection.language.as_str()),
-            (Id::MaiTranscribe2, "auto")
+            (Id::MaiTranscribe, "auto")
         );
     }
 
@@ -1592,7 +1591,7 @@ mod tests {
         assert!(scribe.api_url.starts_with("http"), "{}", scribe.api_url);
         assert_eq!(
             (mai.id.as_str(), mai.provider, mai.language.as_str()),
-            ("mai_transcribe_2", Provider::Azure, "pl")
+            ("mai_transcribe", Provider::Azure, "pl")
         );
         assert_eq!(mai.api_url, "", "no Azure endpoint is saved");
         settings.mai.endpoint = "my-hex".into();

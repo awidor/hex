@@ -17,7 +17,7 @@ transformations.
 
 Every transcript comes from a cloud service: Hex sends the audio of each
 dictation to the selected model's API (ElevenLabs Scribe by default, or
-MAI-Transcribe-2 on your Azure resource) with your API key. Nothing is transcribed on the PC,
+MAI-Transcribe-2.5 on your Azure resource) with your API key. Nothing is transcribed on the PC,
 and nothing works without a network connection. See
 [Transcription and the API key](#transcription-and-the-api-key).
 
@@ -44,8 +44,8 @@ the selected model's API key (an ElevenLabs key by default) is not set.
 ## Transcription and the API key
 
 - There are two models, both in the cloud: `scribe_v3` (ElevenLabs, the
-  default) and `mai_transcribe_2` (MAI-Transcribe-2 on your Azure resource;
-  see [features/transcription.md](features/transcription.md#mai-transcribe-2-on-azure)).
+  default) and `mai_transcribe` (MAI-Transcribe-2.5 on your Azure resource;
+  see [features/transcription.md](features/transcription.md#mai-transcribe-25-on-azure)).
   There is no speech model on the PC and nothing to download.
 - Audio is sent to the selected model's service on every transcription: each dictation, each
   meeting chunk (the other participants' voices included), an Annotate

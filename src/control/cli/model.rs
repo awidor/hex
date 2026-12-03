@@ -1,5 +1,5 @@
 //! `hex model`: the two transcription models, ElevenLabs Scribe (the
-//! default) and MAI-Transcribe-2 on Microsoft Azure. Nothing is downloaded
+//! default) and MAI-Transcribe-2.5 on Microsoft Azure. Nothing is downloaded
 //! or installed; a model command shows or chooses the model and the
 //! language it is told to expect, or checks that its service can be reached.
 //!
@@ -17,7 +17,7 @@ use crate::control::{ControlCommand, ControlError, ControlReply};
 #[derive(Subcommand, Debug)]
 pub enum ModelCommand {
     /// The transcription models with their language and whether an API key
-    /// is set: Scribe v3, which runs at ElevenLabs, and MAI-Transcribe-2,
+    /// is set: Scribe v3, which runs at ElevenLabs, and MAI-Transcribe-2.5,
     /// which runs on your Azure resource.
     List {
         #[command(flatten)]
@@ -26,7 +26,7 @@ pub enum ModelCommand {
     /// Choose the model dictation uses and the language it is told to
     /// expect. Audio goes only to the chosen model's service.
     Use {
-        /// The model id: `scribe_v3` or `mai_transcribe_2`.
+        /// The model id: `scribe_v3` or `mai_transcribe`.
         model: String,
         /// An ISO 639-1 or 639-3 code such as `en`, `de`, or `yue`, or
         /// `auto` to let the model detect the language (default: the saved

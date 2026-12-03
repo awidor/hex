@@ -1866,11 +1866,11 @@ mod tests {
         let directory = temp_directory();
         let (_service, azure_only) = context(
             &directory,
-            KeyGate::gated(|model| model == TranscriptionModelId::MaiTranscribe2),
+            KeyGate::gated(|model| model == TranscriptionModelId::MaiTranscribe),
         );
         let action = handle_request(
             upload(
-                "/transcriptions?model=mai_transcribe_2&language=de",
+                "/transcriptions?model=mai_transcribe&language=de",
                 "audio/wav",
                 1024,
             ),
@@ -1879,7 +1879,7 @@ mod tests {
         let RequestAction::Transcribe { selection, .. } = action else {
             panic!("MAI-Transcribe is set up, so its request is admitted");
         };
-        assert_eq!(selection.model, TranscriptionModelId::MaiTranscribe2);
+        assert_eq!(selection.model, TranscriptionModelId::MaiTranscribe);
         let action = handle_request(
             upload("/transcriptions?model=scribe_v3", "audio/wav", 1024),
             &azure_only,
@@ -1890,7 +1890,7 @@ mod tests {
         assert_eq!(refusal(response).1["code"], "api-key-missing");
         // A language MAI-Transcribe can't be told is refused as such.
         let (status, body) = refusal(
-            transcription_selection("/transcriptions?model=mai_transcribe_2&language=hr")
+            transcription_selection("/transcriptions?model=mai_transcribe&language=mt")
                 .unwrap_err(),
         );
         assert_eq!(

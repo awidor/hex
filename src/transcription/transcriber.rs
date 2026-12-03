@@ -206,7 +206,7 @@ mod tests {
         assert!(transcriber.matches_selection(&english));
         assert!(!transcriber.matches_selection(&selection(TranscriptionModelId::ScribeV3, "de")));
 
-        let mai = selection(TranscriptionModelId::MaiTranscribe2, "en");
+        let mai = selection(TranscriptionModelId::MaiTranscribe, "en");
         assert!(!transcriber.matches_selection(&mai));
         transcriber.activate(&mai).unwrap();
         assert!(matches!(transcriber, Transcriber::Mai(_)));
@@ -215,7 +215,7 @@ mod tests {
 
     #[test]
     fn a_language_a_model_cannot_be_told_does_not_load() {
-        assert!(Transcriber::load(&selection(TranscriptionModelId::ScribeV3, "hr")).is_ok());
-        assert!(Transcriber::load(&selection(TranscriptionModelId::MaiTranscribe2, "hr")).is_err());
+        assert!(Transcriber::load(&selection(TranscriptionModelId::ScribeV3, "mt")).is_ok());
+        assert!(Transcriber::load(&selection(TranscriptionModelId::MaiTranscribe, "mt")).is_err());
     }
 }

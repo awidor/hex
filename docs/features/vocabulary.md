@@ -17,10 +17,10 @@ General › Vocabulary   // vocabulary.settings; in the basics card, after the s
 │   │   Labs › Vocabulary biasing on; rewriting and search always do"
 │   ├── On, and the service takes fewer terms than the list holds ->
 │   │   "Transcription uses 40 of 41 terms; ElevenLabs doesn't take the rest"
-│   │   (MAI-Transcribe-2 selected: "…; the rest are too long to send")
+│   │   (MAI-Transcribe-2.5 selected: "…; the rest are too long to send")
 │   │   (ModelDefinition::vocabulary_terms_read, the same count a request takes)
 │   └── Else -> "Sends these terms to ElevenLabs with each dictation so it favors them"
-│       (MAI-Transcribe-2 selected: "…to Microsoft…"; its batch requests carry
+│       (MAI-Transcribe-2.5 selected: "…to Microsoft…"; its batch requests carry
 │       them as a phrase list, its live sessions none)
 ├── Sheet rows -> Term | Sounds like (comma-separated) | ×; scroll past 8
 ├── Empty list -> Opens with one blank row focused; opening never animates rows

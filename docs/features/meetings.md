@@ -2,7 +2,7 @@
 
 Record a call: Hex captures the other participants (system audio) and you
 (microphone) as separate tracks, sends the speech on both tracks to the
-selected model's service, ElevenLabs Scribe by default or MAI-Transcribe-2 on
+selected model's service, ElevenLabs Scribe by default or MAI-Transcribe-2.5 on
 Azure ([Transcribe](#transcribe); below, "ElevenLabs" stands for whichever is
 selected), and saves a Markdown transcript with `You` and `Them` turns.
 Recording a meeting therefore sends the other participants' audio to that
