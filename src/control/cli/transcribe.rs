@@ -21,9 +21,9 @@ use serde::Deserialize;
 use super::{Output, key, print, progress};
 use crate::control::{ControlReply, model_selection};
 use crate::local_api::{Discovered, Endpoint};
+use crate::meeting::subtitles::SubtitleFormat;
 use crate::transcription::models::TranscriptionSelection;
 use crate::transcription::pieces::{PieceError, Pieces};
-use crate::transcription::service::AudioError;
 
 /// One piece waits out a dictation ahead of it and for its own transcription.
 const TIMEOUT: Duration = Duration::from_secs(600);
@@ -104,53 +104,12 @@ fn prepare_job(
 /// The refusal for a file Hex cannot read, before any transcription runs, or
 /// for one that stopped reading partway.
 fn refused(file: &Path, error: PieceError) -> ControlReply {
-    let name = file.display();
-    match error {
-        PieceError::Io(error) => {
-            ControlReply::error("failed", format!("couldn't read {name}: {error}"))
-        }
-        PieceError::Changed { at_ms } => ControlReply::error(
-            "failed",
-            format!(
-                "couldn't read {name} past {}; it changed or could no longer be read",
-                minute_second(at_ms)
-            ),
-        ),
-        PieceError::Damaged { at_ms } => ControlReply::error(
-            "unsupported",
-            format!(
-                "{name} is damaged at {}; Hex couldn't decode its audio past there",
-                minute_second(at_ms)
-            ),
-        ),
-        PieceError::Empty => ControlReply::error(
-            "no-speech",
-            format!("{name} has no audio; nothing to transcribe"),
-        ),
-        PieceError::Incomplete => ControlReply::error(
-            "unsupported",
-            format!("{name} is truncated or corrupt; Hex couldn't read all of its audio"),
-        ),
-        PieceError::NotMedia => ControlReply::error(
-            "unsupported",
-            format!("{name} isn't an audio or video file Hex can read"),
-        ),
-        PieceError::NoAudioTrack => {
-            ControlReply::error("unsupported", format!("{name} has no audio track"))
-        }
-        PieceError::UnsupportedCodec(codec) => ControlReply::error(
-            "unsupported",
-            format!("{name}'s audio is {codec}, which Hex can't decode"),
-        ),
-        PieceError::Audio(AudioError::Unsupported) => ControlReply::error(
-            "unsupported",
-            format!("{name} is a WAV whose sample rate or channels Hex can't decode"),
-        ),
-        PieceError::Audio(_) => ControlReply::error(
-            "unsupported",
-            format!("{name} isn't a WAV file Hex can read"),
-        ),
-    }
+    let code = match error {
+        PieceError::Io(_) | PieceError::Changed { .. } => "failed",
+        PieceError::Empty => "no-speech",
+        _ => "unsupported",
+    };
+    ControlReply::error(code, error.describe(&file.display().to_string()))
 }
 
 /// A duration as `m:ss`.
@@ -203,6 +162,68 @@ fn in_running_hex(
         }
     }
     joined(texts)
+}
+
+/// `hex transcribe <file> --srt|--vtt [--embed]`: the file diarized whole in
+/// this process (Speaker 1, Speaker 2, …), with no meeting record; its
+/// subtitles are printed, or with `embed` muxed into a copy of the video.
+pub(super) fn run_subtitles(
+    file: &Path,
+    model: Option<String>,
+    language: Option<String>,
+    format: SubtitleFormat,
+    embed: bool,
+    output: Output,
+) -> u8 {
+    let reply = subtitles(file, model, language, format, embed);
+    progress::clear();
+    print(reply, output)
+}
+
+fn subtitles(
+    file: &Path,
+    model: Option<String>,
+    language: Option<String>,
+    format: SubtitleFormat,
+    embed: bool,
+) -> ControlReply {
+    let settings = match settings() {
+        Ok(settings) => settings,
+        Err(reply) => return reply,
+    };
+    let selection = match prepare_job(&settings, file, model, language) {
+        Ok((_, selection)) => selection,
+        Err(reply) => return reply,
+    };
+    crate::transcription::settings::apply(settings.transcript);
+    crate::transcription::mai::apply(&settings.mai);
+    if let Some(error) = crate::transcription::models::unready(selection.model) {
+        return match error.failure {
+            crate::transcription::error::Failure::MissingKey => {
+                ControlReply::error("api-key-missing", key::missing_key_message())
+            }
+            _ => ControlReply::error(key::error_code(&error), error.to_string()),
+        };
+    }
+    progress::show(&format!("Transcribing {}…", name_of(file)));
+    let format = if embed { SubtitleFormat::Srt } else { format };
+    let (text, locale) =
+        match crate::meeting::subtitles::render_file(file, &selection.language, format) {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                return ControlReply::error("failed", format!("couldn't transcribe it: {error:#}"));
+            }
+        };
+    if text.trim().is_empty() || text.trim() == "WEBVTT" {
+        return ControlReply::error("no-speech", "no speech was heard; nothing to subtitle");
+    }
+    if !embed {
+        return ControlReply::Transcript { text };
+    }
+    match crate::meeting::video_subtitles::embed(file, &text, locale.as_deref()) {
+        Ok(copy) => ControlReply::done(format!("Saved {}", copy.display())),
+        Err(error) => ControlReply::error("failed", format!("{error:#}")),
+    }
 }
 
 /// Sends each piece to the selection's service from this process, with the

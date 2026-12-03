@@ -59,7 +59,6 @@ impl Feature {
             Self::AnnotatePointerScreen => "Record the screen under the pointer",
             Self::Screenshots => "Screenshots",
             Self::AnnotateReplay => "Annotate last 15 seconds",
-            Self::MeetingImport => "Import audio",
             Self::TranscriptEdits => "Delete transcript lines",
             Self::CapsLockDictation => "Caps Lock dictation",
             Self::OpenCodeInWsl => "OpenCode in WSL",
@@ -256,9 +255,6 @@ impl Feature {
             }
             Self::AnnotateReplay => {
                 "Save the last 15 seconds of your screen. macOS shows the screen-recording dot the whole time it's on"
-            }
-            Self::MeetingImport => {
-                "Add an audio file to Meetings and turn it into text on this Mac"
             }
             Self::TranscriptEdits => {
                 "Select lines in a saved meeting transcript and delete them. Summaries, copies, and the Markdown file use what's left"

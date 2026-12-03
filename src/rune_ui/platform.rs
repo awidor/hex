@@ -630,7 +630,7 @@ impl PlatformState {
 pub(super) enum MeetingRequest {
     Start,
     Stop,
-    /// Import a local audio file as a meeting (macOS; Labs › Import audio).
+    /// Import a local audio or video file as a meeting.
     Import(PathBuf),
     /// Delete selected lines from a saved meeting's transcript
     /// (Labs › Delete transcript lines).

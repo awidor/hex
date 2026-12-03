@@ -137,7 +137,7 @@ fn live_typing_note() -> Option<&'static str> {
 
 /// The feature `name` names, if this OS has it and `reaches` admits it.
 /// Features that left Labs: `hex labs` still knows their names.
-const GRADUATED: [(&str, &str); 27] = [
+const GRADUATED: [(&str, &str); 28] = [
     (
         "meetings",
         "meetings graduated: turn on Meetings in the Meetings pane, or hex settings set meetings.enabled true",
@@ -173,6 +173,10 @@ const GRADUATED: [(&str, &str); 27] = [
     (
         "meeting-finished-event",
         "meeting-finished-event graduated: the local API's GET /meetings/events is always available now",
+    ),
+    (
+        "meeting-import",
+        "meeting-import graduated: Import audio or video… in the Meetings pane and hex import <file> are always available now",
     ),
     (
         "subtitle-export",

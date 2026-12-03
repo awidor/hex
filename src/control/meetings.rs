@@ -55,6 +55,43 @@ pub(crate) fn plan(
     }
 }
 
+/// What `hex import <file>` asks the recorder for `state`: an import, once
+/// nothing records and the file reads; otherwise the refusal.
+pub(crate) fn import_plan(
+    state: &MeetingMenuState,
+    path: &std::path::Path,
+) -> Result<MeetingRequest, ControlReply> {
+    if matches!(
+        state,
+        MeetingMenuState::Recording { .. } | MeetingMenuState::Starting { .. }
+    ) {
+        return Err(ControlReply::error(
+            "busy",
+            "a meeting is recording; import the file once it stops",
+        ));
+    }
+    if !path.is_absolute() {
+        return Err(ControlReply::error(
+            "invalid",
+            format!("{} isn't an absolute path", path.display()),
+        ));
+    }
+    crate::meeting::import::check(path)
+        .map_err(|error| ControlReply::error("unsupported", format!("{error:#}")))?;
+    Ok(MeetingRequest::Import(path.to_path_buf()))
+}
+
+/// The reply once an import was handed to the recorder.
+pub(crate) fn importing(path: &std::path::Path) -> ControlReply {
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    ControlReply::done(format!(
+        "Importing {name}; it shows in Meetings and `hex meetings list` once transcribed"
+    ))
+}
+
 /// `record` while the recorder finishes with the last meeting.
 fn stopping_busy() -> ControlReply {
     ControlReply::error(

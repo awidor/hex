@@ -72,6 +72,7 @@ pub(super) fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
     changed |= ui.modes.poll(ui.live());
     changed |= modes::poll_chooser(ui);
     changed |= meetings::poll_import(ui);
+    changed |= meetings::poll_embedding(ui);
     changed |= meetings::poll_subtitles(ui);
     // General and the first run show the key, so they follow one set or
     // removed outside the window.

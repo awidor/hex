@@ -1374,8 +1374,11 @@ fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     // included.
     layer.extend(drop_transcribe::overlay(ui, p));
     let root = rune_kit::root(window, layer).on_window_focus(window_focused);
-    // The lab off leaves the window with no drop target at all.
-    if drop_transcribe::on(ui) {
+    // On the recordings list a file imports as a meeting; elsewhere the lab
+    // off leaves the window with no drop target at all.
+    if ui.pane == Pane::Meetings && meetings::takes_drops(ui) {
+        meetings::drop_target(root)
+    } else if drop_transcribe::on(ui) {
         drop_transcribe::drop_target(root)
     } else {
         root

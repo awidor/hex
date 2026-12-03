@@ -705,9 +705,6 @@ fn rows(ui: &Ui) -> Vec<Row> {
             // macOS's Meetings settings draw the Calendars row's bulk button.
             rows.push(row(Feature::CalendarSelectAll, Some(&CALENDAR)));
         }
-        if Feature::MeetingImport.on_this_os() {
-            rows.push(row(Feature::MeetingImport, None));
-        }
         // macOS and Windows place a capsule on a native display; a native
         // Wayland capsule has no display to measure at all.
         if Feature::MeetingIndicatorDisplay.on_this_os() {
@@ -1059,7 +1056,6 @@ fn row_key(lab: Lab) -> &'static str {
         Feature::AnnotateLastSession => "lab-annotate-last-session",
         Feature::AnnotateRepeatSend => "lab-annotate-repeat-send",
         Feature::AnnotateArrowSuggestions => "lab-annotate-arrow-suggestions",
-        Feature::MeetingImport => "lab-meeting-import",
         Feature::TranscriptEdits => "lab-transcript-edits",
         Feature::OpenCodeInWsl => "lab-opencode-in-wsl",
         Feature::YoloMode => "lab-yolo-mode",

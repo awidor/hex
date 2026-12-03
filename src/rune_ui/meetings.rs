@@ -122,9 +122,11 @@ pub(super) struct Meeting {
     pub(super) microphone_warning: Option<crate::meeting::TrackWarning>,
     pub(super) transcript: Transcript,
     pub(super) chapters: Vec<Chapter>,
-    /// Imported from an audio file (Labs › Import audio): its one track is
-    /// labelled Speaker.
+    /// Imported from an audio or video file: its one track's voices are
+    /// numbered, with no You.
     pub(super) imported: bool,
+    /// Imported from a video, so its subtitles can go into a copy of it.
+    pub(super) video: bool,
     /// The voices the final pass told apart, in the order they first speak.
     pub(super) speakers: Vec<Speaker>,
     /// The final pass or Identify speakers is telling the voices apart now.
@@ -204,12 +206,17 @@ pub(super) struct MeetingsPane {
     error: Option<String>,
     /// The last recording that could not start or finish.
     pub(super) runtime_error: Option<String>,
-    /// The last audio file that could not be imported (Labs › Import audio).
+    /// The last file that could not be imported.
     pub(super) import_error: Option<String>,
     /// The audio file dialog while it is open.
     import_chooser: Option<Pending>,
     /// Save subtitles…'s dialog while it is open, with its meeting.
     subtitles_chooser: Option<(String, Pending)>,
+    /// Add subtitles to video's ffmpeg run, with its meeting, while it runs.
+    embedding: Option<(
+        String,
+        std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>,
+    )>,
     pub(super) search: TextEdit,
     pub(super) selected: Option<String>,
     pub(super) renaming: Option<String>,
@@ -535,7 +542,7 @@ fn recording_action(ui: &Ui, p: Paint) -> El {
         ),
     };
     // Importing is a second way in, never a competing main action.
-    if crate::labs::meeting_import() && active.is_none() && !pane.start_pending {
+    if active.is_none() && !pane.start_pending {
         return row()
             .key("meeting-actions")
             .gap(8.0)
@@ -543,7 +550,7 @@ fn recording_action(ui: &Ui, p: Paint) -> El {
             .child(button(
                 p,
                 "import-meeting",
-                tr("Import audio…"),
+                tr("Import audio or video…"),
                 ButtonKind::Secondary,
                 |ui: &mut Ui, _| choose_import(ui),
             ))
@@ -575,7 +582,30 @@ fn mute_control(p: Paint) -> Option<El> {
     })
 }
 
-/// The Labs › Import audio file dialog: one supported audio file.
+/// Whether a file dropped on the window imports as a meeting: the
+/// recordings list shows and nothing records or starts, as when the header
+/// offers Import audio or video….
+pub(super) fn takes_drops(ui: &Ui) -> bool {
+    available(ui)
+        && ui.meetings.view == View::Recordings
+        && ui.meetings.active().is_none()
+        && !ui.meetings.start_pending
+}
+
+/// The window's drop target while [`takes_drops`]: the first file this
+/// build reads becomes a meeting, as one chosen in the dialog does.
+pub(super) fn drop_target(root: El) -> El {
+    root.on_drop_files(|ui: &mut Ui, files, _| {
+        if let Some(path) = files.first() {
+            ui.meetings.import_error = None;
+            ask(ui, MeetingRequest::Import(path.clone()));
+        }
+    })
+    .accepts_extensions(crate::meeting::import::EXTENSIONS)
+}
+
+/// The Import audio or video… file dialog: one file the pieces reader
+/// decodes.
 fn choose_import(ui: &mut Ui) {
     if ui.meetings.import_chooser.is_some() {
         return;
@@ -589,12 +619,12 @@ fn choose_import(ui: &mut Ui) {
     };
     ui.meetings.import_chooser = Some(crate::desktop::file_dialog::open(
         Dialog {
-            title: tr("Import audio").into(),
+            title: tr("Import audio or video").into(),
             target: Target::File(vec![Filter {
-                label: tr("Audio files").into(),
-                extensions: &["wav", "m4a", "mp3", "aiff", "aif", "caf"],
+                label: tr("Audio and video files").into(),
+                extensions: crate::meeting::import::EXTENSIONS,
             }]),
-            directory: dirs::audio_dir(),
+            directory: crate::app_paths::audio_dir(),
         },
         wake,
     ));
@@ -642,6 +672,66 @@ fn choose_subtitles(ui: &mut Ui, id: String) {
         wake,
     );
     ui.meetings.subtitles_chooser = Some((id, pending));
+}
+
+/// Add subtitles to video: muxes the meeting's subtitles into a copy of the
+/// video it was imported from, off the UI thread.
+pub(super) fn embed_subtitles(ui: &mut Ui, id: String) {
+    ui.open = None;
+    if ui.meetings.embedding.is_some() {
+        return;
+    }
+    ui.meetings.action_error = None;
+    let waker = ui.modes.waker.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let meeting = id.clone();
+    let started = std::thread::Builder::new()
+        .name("meeting-video-subtitles".into())
+        .spawn(move || {
+            let answer = crate::meeting::video_subtitles::embed_in_meeting_video(&meeting)
+                .map_err(|error| format!("{error:#}"));
+            let _ = sender.send(answer);
+            if let Some(waker) = &waker {
+                waker();
+            }
+        });
+    match started {
+        Ok(_) => ui.meetings.embedding = Some((id, receiver)),
+        Err(error) => ui.meetings.action_error = Some(error.to_string()),
+    }
+}
+
+/// Whether Add subtitles to video runs for meeting `id`.
+pub(super) fn embedding(ui: &Ui, id: &str) -> bool {
+    ui.meetings
+        .embedding
+        .as_ref()
+        .is_some_and(|(running, _)| running == id)
+}
+
+/// Add subtitles to video's answer: the copy is shown in its folder, or the
+/// pane says why there is none. True when the answer changed what it shows.
+pub(super) fn poll_embedding(ui: &mut Ui) -> bool {
+    let Some(answer) =
+        ui.meetings
+            .embedding
+            .as_ref()
+            .and_then(|(_, receiver)| match receiver.try_recv() {
+                Ok(answer) => Some(answer),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("adding the subtitles stopped".into()))
+                }
+            })
+    else {
+        return false;
+    };
+    ui.meetings.embedding = None;
+    match answer {
+        Ok(copy) => crate::meeting::reveal(&copy),
+        Err(error) => ui.meetings.action_error = Some(error),
+    }
+    true
 }
 
 /// Save subtitles…'s answer: a chosen file is written where meetings are

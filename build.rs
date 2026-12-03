@@ -40,7 +40,6 @@ fn main() {
     println!("cargo:rustc-link-lib=framework=AVFAudio");
     println!("cargo:rustc-link-lib=framework=Speech");
     // AVFoundation decodes an imported meeting's audio into a 16 kHz WAV.
-    compile_swift_bridge("meeting_import", "HEXMeetingImportBridge", &[], None);
     println!("cargo:rustc-link-lib=framework=AudioToolbox");
     // Labs › Voice isolation runs dictation's microphone through Apple's
     // voice processing, an AVAudioEngine duplex unit on the chosen device.

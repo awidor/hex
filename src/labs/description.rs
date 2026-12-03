@@ -157,9 +157,6 @@ impl Feature {
             Self::AnnotateReplay => {
                 "Save the last 15 seconds of your screen with hex capture replay or capture.replay_hotkey; macOS shows the screen-recording dot the whole time it's on (macOS 27+)"
             }
-            Self::MeetingImport => {
-                "Add an audio file to Meetings and turn it into text on this Mac"
-            }
             Self::TranscriptEdits => {
                 "Select lines in a saved meeting transcript and delete them; summaries, copies, and the Markdown file use what's left"
             }

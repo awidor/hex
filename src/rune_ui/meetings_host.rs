@@ -41,7 +41,9 @@ impl LocalMeetings {
                 crate::meeting::runtime::request(Controller::Start { title: None })
             }
             MeetingRequest::Stop => crate::meeting::runtime::request(Controller::Stop),
-            MeetingRequest::Import(_) => Err("Importing audio is only available on macOS.".into()),
+            MeetingRequest::Import(path) => {
+                crate::meeting::runtime::request(Controller::Import(path))
+            }
             MeetingRequest::DeleteTranscript { id, entries } => {
                 crate::meeting::runtime::request(Controller::DeleteTranscript { id, entries })
             }
@@ -208,6 +210,10 @@ fn pane_meeting(
         microphone_warning: manifest.microphone.warning,
         transcript,
         imported: manifest.imported,
+        video: manifest
+            .source_media
+            .as_ref()
+            .is_some_and(|media| media.kind == crate::meeting::import::MediaKind::Video),
         speakers: speakers(meeting),
         identifying: manifest.diarization == crate::meeting::Diarization::Running
             && meeting.in_progress,

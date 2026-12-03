@@ -39,6 +39,14 @@ hex
 ├── paste-last                     paste the last dictation (Option-Shift-V); refused while recording
 ├── typed-text                     Labs › Transform typed text (Linux): replace the focused field's text
 ├── transcribe <file> [--model <id>] [--language L]  print an audio or video file's transcript
+│   ├── --srt | --vtt              diarize the whole file in this process and print subtitles
+│   │                              naming each speaker (Speaker 1, …); no meeting record
+│   └── --embed                    add those subtitles as a soft track to a copy of the video,
+│                                  <name>.subtitled.<ext> beside it (needs ffmpeg); prints its path
+├── import <file>                  import an audio or video file as a meeting in the running Hex,
+│                                  as Meetings' Import audio or video… does; needs meetings.enabled;
+│                                  replies once the import starts (the file is checked first),
+│                                  refused (busy) while a meeting records
 ├── meetings
 │   ├── record [--title T]         as the menu bar's Record Meeting; needs meetings.enabled
 │   ├── stop                       Stop & Transcribe

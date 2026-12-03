@@ -90,6 +90,7 @@ impl MeetingsPane {
                 transcript: Transcript::Loaded(Vec::new()),
                 chapters: Vec::new(),
                 imported: false,
+                video: false,
                 speakers: Vec::new(),
                 identifying: false,
                 speakers_error: None,

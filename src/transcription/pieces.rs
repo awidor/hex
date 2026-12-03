@@ -102,6 +102,37 @@ pub(crate) enum PieceError {
     Damaged { at_ms: u64 },
 }
 
+impl PieceError {
+    /// Why `name` can't be read, in words a person can act on.
+    pub(crate) fn describe(&self, name: &str) -> String {
+        let at = |at_ms: u64| format!("{}:{:02}", at_ms / 60_000, at_ms / 1_000 % 60);
+        match self {
+            Self::Io(error) => format!("couldn't read {name}: {error}"),
+            Self::Changed { at_ms } => format!(
+                "couldn't read {name} past {}; it changed or could no longer be read",
+                at(*at_ms)
+            ),
+            Self::Damaged { at_ms } => format!(
+                "{name} is damaged at {}; Hex couldn't decode its audio past there",
+                at(*at_ms)
+            ),
+            Self::Empty => format!("{name} has no audio; nothing to transcribe"),
+            Self::Incomplete => {
+                format!("{name} is truncated or corrupt; Hex couldn't read all of its audio")
+            }
+            Self::NotMedia => format!("{name} isn't an audio or video file Hex can read"),
+            Self::NoAudioTrack => format!("{name} has no audio track"),
+            Self::UnsupportedCodec(codec) => {
+                format!("{name}'s audio is {codec}, which Hex can't decode")
+            }
+            Self::Audio(AudioError::Unsupported) => {
+                format!("{name} is a WAV whose sample rate or channels Hex can't decode")
+            }
+            Self::Audio(_) => format!("{name} isn't a WAV file Hex can read"),
+        }
+    }
+}
+
 /// The 16 kHz samples of one recording, one piece at a time.
 pub(crate) struct Pieces {
     source: Source,

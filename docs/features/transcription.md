@@ -253,7 +253,9 @@ Whole clip -> MAI-Transcribe-2.5                 // transcribe.batch
     ├── Annotate narration (capture.md)
     ├── History › Transcribe again (Labs › Keep recordings)
     ├── Local API POST /transcriptions, and /streams windows
-    ├── hex transcribe <file> (audio or video files, piece by piece)
+    ├── hex transcribe <file> (audio or video files, piece by piece; with
+    │   --srt, --vtt, or --embed the whole file with diarization, from this
+    │   process)
     └── hex model transcribe <wav>, from the CLI's own process
 
 Live session -> MAI-Transcribe-2-Streaming       // transcribe.live

@@ -81,6 +81,7 @@ pub mod subtitles;
 pub(crate) mod sweep;
 mod transcript;
 mod turn;
+pub mod video_subtitles;
 mod warning;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) mod watcher;
@@ -191,7 +192,7 @@ pub enum MeetingRequest {
     Stop,
     /// Regenerate Apple Intelligence notes for a completed meeting.
     Summarize(String),
-    /// Import a local audio file as a meeting (macOS; Labs › Import audio).
+    /// Import a local audio or video file as a meeting.
     Import(PathBuf),
     /// Delete selected lines from a saved meeting's transcript
     /// (Labs › Delete transcript lines).
@@ -290,6 +291,14 @@ pub struct MeetingManifest {
     /// Whether the final pass told the voices apart.
     #[serde(default, skip_serializing_if = "Diarization::is_not_run")]
     pub diarization: Diarization,
+    /// The file an imported meeting was decoded from: referenced, never
+    /// copied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_media: Option<import::SourceMedia>,
+    /// The language MAI heard most in the diarized pass (`en-US`): the
+    /// subtitle track's language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
 }
 
 impl MeetingManifest {
@@ -523,6 +532,8 @@ pub fn record(
         imported: false,
         speakers: Vec::new(),
         diarization: Default::default(),
+        source_media: None,
+        locale: None,
     };
     set_title_source(&mut manifest, title_source);
     write_manifest(&meeting_dir, &manifest)?;
@@ -966,6 +977,7 @@ fn transcribe(
     manifest.echo_suppressed_utterances = pass.echo_suppressed;
     manifest.speakers = pass.speakers;
     manifest.diarization = pass.diarization;
+    manifest.locale = pass.locale;
     let transcript = pass.entries;
     // Transcription takes a while; the headings use a rename made meanwhile.
     keep_rename(directory, manifest);

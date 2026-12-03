@@ -180,6 +180,7 @@ fn command(host: &dyn Host, command: ControlCommand) -> ControlReply {
             Err(error) => ControlReply::error("failed", format!("couldn't copy it: {error}")),
         },
         ControlCommand::MeetingDelete { id } => super::meeting_deleted(crate::meeting::delete(&id)),
+        ControlCommand::MeetingImport { path } => import(&path),
         ControlCommand::SettingsGet { key } => reply(load().and_then(|settings| {
             Ok(ControlReply::Settings {
                 settings: match key {
@@ -266,6 +267,20 @@ fn dictation_message(action: CaptureAction) -> &'static str {
 /// What the meeting recorder is doing (`meeting_runtime`).
 fn meeting_report() -> MeetingReport {
     super::meetings::report(&crate::meeting::runtime::state())
+}
+
+/// `hex import <file>`, as the Meetings pane's Import audio or video… does.
+fn import(path: &std::path::Path) -> ControlReply {
+    if !crate::app_settings::meetings_enabled() {
+        return ControlReply::error("feature-off", crate::app_settings::meetings_off_reason());
+    }
+    match super::meetings::import_plan(&crate::meeting::runtime::state(), path) {
+        Ok(request) => match crate::meeting::runtime::request(request) {
+            Ok(()) => super::meetings::importing(path),
+            Err(error) => ControlReply::error("unavailable", error),
+        },
+        Err(reply) => reply,
+    }
 }
 
 /// `hex meetings record|stop`, as the tray's items do; waits a moment for

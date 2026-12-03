@@ -101,6 +101,24 @@ Subtitles -> hex meetings show <id> --srt | --vtt, or Save subtitles… in a
                  split the same way by length, their span shared by length
              (meeting/subtitles.rs; checks in meeting/subtitles/tests.rs;
              docs/transcript-cli.md)
+Video subtitles -> an imported video's ⋯ menu: Add subtitles to video
+             (every OS; needs ffmpeg)                  // meetings.video-subtitles
+             ├── ffmpeg muxes the SubRip cues as a soft track into
+             │   <stem>.subtitled.<ext> beside the original ((2), (3), … when
+             │   taken; never overwrites); every picture, sound, and existing
+             │   subtitle stream copied, nothing re-encoded
+             ├── MP4/MOV/M4V -> mov_text, MKV -> SubRip, WebM -> WebVTT;
+             │   others refused; language from the pass's locale (ISO 639-2)
+             ├── off the UI thread ("Adding subtitles…"), killed when Hex quits
+             │   or after 30 min; done -> the copy is shown in its folder
+             ├── ffmpeg from PATH, else (macOS) /opt/homebrew/bin,
+             │   /usr/local/bin, /opt/local/bin; missing -> refused naming it
+             └── the original moved or deleted -> refused
+             hex transcribe <video> --srt|--vtt [--embed]: the same cues for a
+             file with no meeting record (docs/cli.md)
+             (meeting/video_subtitles.rs; check
+             a_soft_subtitle_track_joins_a_copy_of_each_video runs where ffmpeg
+             and ffprobe are installed: ran on macOS 2026-12-03, MP4, MKV, WebM)
 Apps -> GET /meetings/events on the local API      // always available
         since the 2026-12 merge (Labs › Meeting finished event graduated)
         one SSE event per meeting once its final transcript is written:
@@ -113,14 +131,10 @@ Recordings list icons                               // always on (#1290; graduat
         (platform_icon in rune_ui/meetings.rs; CallProvider::from_meeting_app in
         calendar.rs; check: platform_icons_fall_back_to_a_neutral_one; goldens
         meetings light/dark show Zoom, FaceTime, and the neutral icon)
-Import audio                                        // Labs › Import audio, off by default (macOS)
-        Meetings header -> Import audio… beside Start recording; only while
-        the lab is on and nothing records
-        ├── While an import runs the button stays visible; choosing another
-        │   file is refused until it finishes
-        ├── Native picker filters WAV, M4A, MP3, AIFF, AIF, and CAF
-        ├── Off -> no button, dialog, decoder, or watcher command
-        └── see Import Audio (Labs) below
+Import audio or video                               // always available (every OS)
+        Meetings header -> Import audio or video… beside Start recording, or
+        drop a file on the recordings list, or hex import <file>; see
+        Import Audio Or Video below
 Live transcript scrolling                           // always on since the
         2026-12 merge (Labs › Follow live transcript graduated upstream)
         while the selected meeting is Starting or Recording (no Stop
@@ -744,55 +758,74 @@ Stop when the call ends (permanent Meetings setting since the 2026-12
   radios in Meetings settings (calls.rs), not a Labs card.
 ```
 
-### Import Audio (Labs)
+### Import Audio Or Video
 
 ```ts
-Meetings > Import audio… (macOS; Labs › Import audio, off by default) // meetings.import
-├── Only while the lab is on and no recording runs
+Meetings > Import audio or video… (every OS; a normal feature)  // meetings.import
+├── Or drop a file on the recordings list; or hex import <file> (docs/cli.md)
+├── Only while no recording runs or starts
 │   ├── While an import runs the button stays visible; another choice is
 │   │   refused (Audio could not be imported) until it finishes
-│   └── Labs off -> the button hides; the watcher also refuses an import
-│       before spawning a worker
-├── Pick a WAV, M4A, MP3, AIFF, AIF, or CAF file
-├── AVFoundation downmixes and streams it to 16 kHz mono 32-bit float WAV in
-│   bounded blocks (src/meeting_import.swift; no whole file in memory)
+│   └── Meetings off -> no pane; the watcher and hex import refuse it too
+├── Any file hex transcribe reads: WAV, MP3, AAC, M4A, MP4, MOV, AIFF, CAF,
+│   FLAC, OGG, Opus, WebM, or MKV (transcription/pieces: Symphonia, WAV
+│   through Hound; decoded piece by piece, no whole file in memory)
+│   ├── A codec it can't decode (AC-3, E-AC-3, DTS, …) -> refused, naming the
+│   │   codec when Symphonia knows it ("an unrecognized codec" for AC-3)
+│   └── No audio track (a silent screen recording) -> refused
 ├── New owner-only Application Support/meetings/<created_ms>-<pid> folder,
 │   active.lock held
 │   ├── import.pending written under the lock before decode; removed only
 │   │   once final.pending is on disk
-│   ├── system.wav = the decoded audio; microphone.wav = an empty 16 kHz track
+│   ├── system.wav = the decoded audio (16 kHz mono float, owner-only);
+│   │   microphone.wav = an empty 16 kHz track
 │   ├── manifest: Transcribing, title = file name, samples/sample_rate/
-│   │   duration/created_at/ended_at, retention_applies, imported: true
-│   └── final.pending, then the same final pass a recording uses:
-│       transcript.ndjson + transcript.md, the user Markdown export, the
-│       finished event, and Complete
-├── Turns say "Speaker" in the pane and the user Markdown export, never You/Them
-│   └── CLI/MCP query output, chapter prompts, notes input, the internal
-│       transcript.md, and Copy Last Transcript still say You/Them
+│   │   duration/created_at/ended_at, retention_applies, imported: true,
+│   │   source_media { path, kind: audio | video, duration_ms }: the
+│   │   original is referenced, never copied
+│   └── final.pending, then the same final pass a recording uses: diarized
+│       (#speakers), transcript.ndjson + transcript.md, words.ndjson, the
+│       user Markdown export, the finished event, and Complete
+├── Voices: Speaker 1, Speaker 2, … in every printer; there is no You
+│   (an import has no microphone); without diarization the turns say Speaker
 ├── Notes/summary follow exactly as after a recording (the meetings Summaries
 │   setting; Apple Intelligence or OpenCode)
 ├── A request while recording or importing is refused; the failure shows in
 │   Meetings as Audio could not be imported
 └── Quitting mid-import
-    ├── Before final.pending -> a normal quit cancels decode and removes the
-    │   folder; a crash or a quit past the 5 s drain leaves import.pending and
-    │   no manifest, and the next launch's sweep removes that folder once its
-    │   lock is free
+    ├── Before final.pending -> a normal quit stops decoding between pieces
+    │   and removes the folder; a crash or a quit past the 5 s drain leaves
+    │   import.pending and no manifest, and the next launch's sweep removes
+    │   that folder once its lock is free
     ├── After final.pending -> next launch finishes it (the pending-finals
     │   thread), exactly like a recording Hex quit during
     └── During the final pass -> Interrupted with final.pending kept, so the
         next launch finishes it
 ```
 
-Proof limits: the decoder now has macOS-only unit tests through
-`hex_meeting_import_decode` (stereo 44.1 kHz float and 16-bit PCM in, mono
-16 kHz float out), but no automated end-to-end run on a real Mac: the native
-picker is not exercised headlessly, and quitting at each mid-import moment is
-reasoned from the shared cleanup scope and `final.pending` rather than observed.
-The manifest flag, the empty microphone track, the Speaker label, and the lab
-default are unit-checked on every OS that can run them. An import is
-transcribed like a stopped recording: its audio is sent to Azure in the
-same chunks ([Transcribe](#transcribe)), and it is refused without an API key.
+Sources: [meeting/import.rs](../../src/meeting/import.rs),
+[meeting/watcher/import.rs](../../src/meeting/watcher/import.rs),
+`import_plan` in [control/meetings.rs](../../src/control/meetings.rs).
+Checks: `audio_and_video_files_decode_to_the_16_khz_track` (MP4/AAC,
+MKV/H.264+AAC, WebM/VP8+Opus, WebM/Opus, M4A, MP3 fixtures in
+`tests/fixtures/media`, owner-only output) and
+`a_codec_hex_can_t_decode_is_refused_by_name` (AC-3, and an MP4 with no
+audio). Until 2026-12 this was Labs › Import audio on macOS only, decoded by
+AVFoundation; that bridge is gone. Proof limits: the native picker and the
+drop are not exercised headlessly, and quitting at each mid-import moment is
+reasoned from the shared cleanup scope and `final.pending` rather than
+observed. An import is transcribed like a stopped recording: its audio is
+sent to Azure for the diarized pass ([Speakers](#speakers)), and it is
+refused without an API key.
+
+Observed 2026-12-03 on macOS against the real Azure resource: a 69 s MP4
+(H.264 + AAC, three `say` voices) imported through the debug `hex meeting
+import` in 5.5 s with three voices told apart and every line right; the
+debug `hex meeting subtitle-video` then wrote `Team sync.subtitled.mp4` with
+a mov_text track tagged `eng`, and `hex transcribe call.mp4 --vtt` / `--embed`
+did the same without a meeting record. The pane's Import, drop, and Add
+subtitles to video were not driven in a window, and `hex import` was not run
+against a running app.
 
 Capture sources of a recording ([Record](#record)):
 

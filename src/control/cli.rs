@@ -6,6 +6,7 @@
 //! isn't running, and 4 when `dictation stop --print` or `hex transcribe`
 //! heard no speech. Nothing here launches Hex except `start` and `restart`.
 
+use crate::meeting::subtitles::SubtitleFormat;
 use std::io::Write;
 pub(crate) mod annotate_read;
 mod completions;
@@ -108,7 +109,10 @@ pub enum ControlCli {
     /// Reads WAV, M4A/MP4/MOV (AAC, ALAC), CAF, AIFF, MP3, FLAC, Ogg and
     /// WebM (Vorbis, Opus); the audio is sent to MAI-Transcribe on your Azure
     /// resource. Works with Hex stopped. Nothing is pasted, saved to History,
-    /// or processed.
+    /// or processed. With --srt or --vtt the file is sent whole with
+    /// diarization and its subtitles are printed, each cue naming its
+    /// speaker; --embed adds them as a soft subtitle track to a copy of the
+    /// video (`<name>.subtitled.<ext>`, needs ffmpeg) and prints its path.
     Transcribe {
         /// The recording to transcribe.
         file: std::path::PathBuf,
@@ -119,6 +123,27 @@ pub enum ControlCli {
         /// `auto` (default: the saved language).
         #[arg(long)]
         language: Option<String>,
+        /// Print SubRip subtitles instead of the text.
+        #[arg(long, conflicts_with = "vtt")]
+        srt: bool,
+        /// Print WebVTT subtitles instead of the text.
+        #[arg(long)]
+        vtt: bool,
+        /// Add the subtitles to a copy of the video beside it instead of
+        /// printing them (MP4, MOV, M4V, MKV, or WebM; needs ffmpeg).
+        #[arg(long)]
+        embed: bool,
+        #[command(flatten)]
+        output: Output,
+    },
+    /// Import an audio or video file as a meeting in the running Hex.
+    ///
+    /// Reads the same files as `hex transcribe`; the audio is diarized by
+    /// MAI-Transcribe on your Azure resource like a recording, and the file
+    /// is referenced, never copied. Needs Meetings on.
+    Import {
+        /// The audio or video file to import.
+        file: std::path::PathBuf,
         #[command(flatten)]
         output: Output,
     },
@@ -406,8 +431,26 @@ pub fn run(command: ControlCli, top_level: impl FnOnce() -> clap::Command) -> u8
             file,
             model,
             language,
+            srt,
+            vtt,
+            embed,
             output,
-        } => transcribe::run(file, model, language, output),
+        } => match SubtitleFormat::from_flags(srt, vtt) {
+            Some(format) => {
+                transcribe::run_subtitles(&file, model, language, format, embed, output)
+            }
+            None if embed => {
+                transcribe::run_subtitles(&file, model, language, SubtitleFormat::Srt, true, output)
+            }
+            None => transcribe::run(file, model, language, output),
+        },
+        ControlCli::Import { file, output } => match std::path::absolute(&file) {
+            Ok(path) => send(ControlCommand::MeetingImport { path }, output),
+            Err(error) => {
+                eprintln!("hex: couldn't resolve {}: {error}", file.display());
+                2
+            }
+        },
         ControlCli::Screenshot { pick, output } => {
             send(ControlCommand::Screenshot { pick }, output)
         }

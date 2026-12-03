@@ -17,6 +17,11 @@ pub(super) const TRANSLATIONS: &[(&str, [&str; 6])] = &[
     ("Save subtitles…", ["Zapisz napisy…", "保存字幕…", "字幕を保存…", "Untertitel sichern…", "Guardar subtítulos…", "Зберегти субтитри…"]),
     ("SubRip subtitles", ["Napisy SubRip", "SubRip 字幕", "SubRip 字幕", "SubRip-Untertitel", "Subtítulos SubRip", "Субтитри SubRip"]),
     ("WebVTT subtitles", ["Napisy WebVTT", "WebVTT 字幕", "WebVTT 字幕", "WebVTT-Untertitel", "Subtítulos WebVTT", "Субтитри WebVTT"]),
+    ("Import audio or video…", ["Importuj audio lub wideo…", "导入音频或视频…", "音声またはビデオを読み込む…", "Audio oder Video importieren…", "Importar audio o vídeo…", "Імпортувати аудіо або відео…"]),
+    ("Import audio or video", ["Importuj audio lub wideo", "导入音频或视频", "音声またはビデオを読み込む", "Audio oder Video importieren", "Importar audio o vídeo", "Імпортувати аудіо або відео"]),
+    ("Audio and video files", ["Pliki audio i wideo", "音频和视频文件", "音声ファイルとビデオファイル", "Audio- und Videodateien", "Archivos de audio y vídeo", "Аудіо- та відеофайли"]),
+    ("Add subtitles to video", ["Dodaj napisy do wideo", "为视频添加字幕", "ビデオに字幕を追加", "Untertitel zum Video hinzufügen", "Añadir subtítulos al vídeo", "Додати субтитри до відео"]),
+    ("Adding subtitles…", ["Dodawanie napisów…", "正在添加字幕…", "字幕を追加中…", "Untertitel werden hinzugefügt…", "Añadiendo subtítulos…", "Додавання субтитрів…"]),
 ];
 
 #[rustfmt::skip]
@@ -32,6 +37,11 @@ pub(super) const FRENCH: &[(&str, &str)] = &[
     ("Save subtitles…", "Enregistrer les sous-titres…"),
     ("SubRip subtitles", "Sous-titres SubRip"),
     ("WebVTT subtitles", "Sous-titres WebVTT"),
+    ("Import audio or video…", "Importer un audio ou une vidéo…"),
+    ("Import audio or video", "Importer un audio ou une vidéo"),
+    ("Audio and video files", "Fichiers audio et vidéo"),
+    ("Add subtitles to video", "Ajouter des sous-titres à la vidéo"),
+    ("Adding subtitles…", "Ajout des sous-titres…"),
 ];
 
 #[rustfmt::skip]
@@ -47,6 +57,11 @@ pub(super) const PORTUGUESE: &[(&str, &str)] = &[
     ("Save subtitles…", "Salvar legendas…"),
     ("SubRip subtitles", "Legendas SubRip"),
     ("WebVTT subtitles", "Legendas WebVTT"),
+    ("Import audio or video…", "Importar áudio ou vídeo…"),
+    ("Import audio or video", "Importar áudio ou vídeo"),
+    ("Audio and video files", "Arquivos de áudio e vídeo"),
+    ("Add subtitles to video", "Adicionar legendas ao vídeo"),
+    ("Adding subtitles…", "Adicionando legendas…"),
 ];
 
 #[rustfmt::skip]
@@ -62,6 +77,11 @@ pub(super) const RUSSIAN: &[(&str, &str)] = &[
     ("Save subtitles…", "Сохранить субтитры…"),
     ("SubRip subtitles", "Субтитры SubRip"),
     ("WebVTT subtitles", "Субтитры WebVTT"),
+    ("Import audio or video…", "Импортировать аудио или видео…"),
+    ("Import audio or video", "Импортировать аудио или видео"),
+    ("Audio and video files", "Аудио- и видеофайлы"),
+    ("Add subtitles to video", "Добавить субтитры к видео"),
+    ("Adding subtitles…", "Добавление субтитров…"),
 ];
 
 #[rustfmt::skip]
@@ -77,6 +97,11 @@ pub(super) const HUNGARIAN: &[(&str, &str)] = &[
     ("Save subtitles…", "Feliratok mentése…"),
     ("SubRip subtitles", "SubRip-feliratok"),
     ("WebVTT subtitles", "WebVTT-feliratok"),
+    ("Import audio or video…", "Hang vagy videó importálása…"),
+    ("Import audio or video", "Hang vagy videó importálása"),
+    ("Audio and video files", "Hang- és videófájlok"),
+    ("Add subtitles to video", "Feliratok hozzáadása a videóhoz"),
+    ("Adding subtitles…", "Feliratok hozzáadása…"),
 ];
 
 #[rustfmt::skip]
@@ -92,4 +117,9 @@ pub(super) const TURKISH: &[(&str, &str)] = &[
     ("Save subtitles…", "Altyazıları kaydet…"),
     ("SubRip subtitles", "SubRip altyazıları"),
     ("WebVTT subtitles", "WebVTT altyazıları"),
+    ("Import audio or video…", "Ses veya video içe aktar…"),
+    ("Import audio or video", "Ses veya video içe aktar"),
+    ("Audio and video files", "Ses ve video dosyaları"),
+    ("Add subtitles to video", "Videoya altyazı ekle"),
+    ("Adding subtitles…", "Altyazılar ekleniyor…"),
 ];

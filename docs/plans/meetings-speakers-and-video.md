@@ -2,9 +2,9 @@
 
 Plan, December 2026. Phases 1 (Scribe removed), 2 (diarization in the
 client), 3 (speakers in the meeting model), 4 (the diarized final pass), 5
-(word-timed subtitles), and 8's naming (rename, This is me, calendar hints,
-suggestions from the notes pass) are built; 6 (import) and 7 (video subtitles)
-are not yet.
+(word-timed subtitles), 6 (import on every OS), 7 (video subtitles), and 8
+(naming: rename, This is me, calendar hints, suggestions from the notes
+pass) are built. See `docs/features/meetings.md` for what ran against Azure.
 The owner's decisions
 (2026-12-03): MAI-Transcribe-2.5 becomes the only transcription model and
 Scribe v3 is removed now. Meetings diarize both tracks. Video gets subtitles as a soft track

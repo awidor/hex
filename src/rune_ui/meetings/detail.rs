@@ -397,6 +397,17 @@ pub(super) fn overflow(ui: &Ui, p: Paint, meeting: &Meeting, layer: &mut Vec<El>
                 .on_select(move |ui: &mut Ui| choose_subtitles(ui, id.clone())),
         );
         items += 1;
+        if meeting.video && super::embedding(ui, &meeting.id) {
+            menu = menu.item(MenuItem::new(tr("Adding subtitles…")).disabled(true));
+            items += 1;
+        } else if meeting.video {
+            let id = meeting.id.clone();
+            menu = menu.item(
+                MenuItem::new(tr("Add subtitles to video"))
+                    .on_select(move |ui: &mut Ui| super::embed_subtitles(ui, id.clone())),
+            );
+            items += 1;
+        }
     }
     if meeting.status == Status::Complete && notes_available(ui) {
         if meeting.notes_running {

@@ -460,7 +460,7 @@ fn sentence_groups(words: &[TranscriptSegment]) -> Vec<std::ops::Range<usize>> {
 
 mod diarized;
 pub(super) use diarized::{
-    TimedWord, final_pass, publish_words, read_words, rediarize, remove_saved,
+    TimedWord, diarize_file, final_pass, publish_words, read_words, rediarize, remove_saved,
 };
 
 mod seam;

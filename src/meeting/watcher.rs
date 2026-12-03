@@ -48,7 +48,7 @@ pub(crate) enum ControllerCommand {
     /// Discard from the recording capsule's ✕: stop capture, skip the final
     /// transcript, and move the recording to the Trash.
     Discard,
-    /// Import a local audio file as a meeting (macOS; Labs › Import audio).
+    /// Import a local audio or video file as a meeting.
     Import(PathBuf),
     /// Delete selected lines from a saved meeting's transcript
     /// (Labs › Delete transcript lines).
@@ -462,12 +462,6 @@ fn handle_command(
         }
         ControllerCommand::Import(_) if !enabled => {
             tracing::warn!("ignored an audio import while meetings are off");
-        }
-        ControllerCommand::Import(_) if !crate::labs::meeting_import() => {
-            tracing::warn!("ignored an audio import while Labs › Import audio is off");
-            let _ = events.send(ControllerEvent::ImportFailed {
-                error: "Labs › Import audio is off".into(),
-            });
         }
         ControllerCommand::Import(path) => start_import(recording, importing, path, events),
         ControllerCommand::DeleteTranscript { .. } if !enabled => {

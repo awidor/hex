@@ -676,6 +676,17 @@ substitute for source inspection or a second roadmap.
   lines of 42 columns, 7 s at most, 1 s at least, breaks at sentence ends,
   600 ms pauses, and speaker changes), else from the lines; `hex meetings
   show --srt|--vtt` and Save subtitles….
+- `meeting/import`: an audio or video file as a meeting on every OS (the
+  pane's Import audio or video…, a drop on the recordings list, `hex import`):
+  decoded through `transcription/pieces` (Symphonia; WAV through Hound) into
+  the owner-only 16 kHz system track, referenced in the manifest
+  (`source_media`), never copied, then the recording's final pass.
+- `meeting/video_subtitles`: an imported video's subtitles muxed by ffmpeg
+  (a child through `desktop/background_process`, found on PATH or, on
+  macOS, Homebrew's and MacPorts' folders) as a soft track into
+  `<stem>.subtitled.<ext>` beside it: streams copied, never re-encoded or
+  overwritten, killed when Hex quits. Add subtitles to video and
+  `hex transcribe <video> --embed`.
 - `meeting/echo`: 20 ms energy envelopes of both tracks and the signal-level
   bleed/local classification of microphone segments.
 - `meeting/notes`: a bounded provisional title while recording, then one

@@ -236,6 +236,12 @@ enum MeetingCommand {
     Probe,
     /// Transcribe a meeting's recorded WAV tracks and publish its transcript.
     Transcribe { id: String },
+    /// Import an audio or video file as a meeting in this process, as the
+    /// pane's Import audio or video… does in the app.
+    Import { file: PathBuf },
+    /// Add a finished imported video meeting's subtitles to a copy of the
+    /// video, as the pane's Add subtitles to video does.
+    SubtitleVideo { id: String },
     /// Write an Apple Intelligence title and summary for a meeting id, or
     /// time the provisional title and the final title and summary for a
     /// transcript Markdown file without saving them.
@@ -480,6 +486,27 @@ fn main() -> Result<()> {
             }
             if let Some(error) = manifest.export_error {
                 println!("{error}");
+            }
+            Ok(())
+        }
+        #[cfg(debug_assertions)]
+        Command::Meeting {
+            command: MeetingCommand::SubtitleVideo { id },
+        } => {
+            app_settings::AppSettings::load()?;
+            let copy = meeting::video_subtitles::embed_in_meeting_video(&id)?;
+            println!("{}", copy.display());
+            Ok(())
+        }
+        #[cfg(debug_assertions)]
+        Command::Meeting {
+            command: MeetingCommand::Import { file },
+        } => {
+            app_settings::AppSettings::load()?;
+            let manifest = meeting::import::import(&file)?;
+            println!("{} {}", manifest.id, meeting::display_title(&manifest));
+            if let Some(path) = manifest.export_path {
+                println!("{}", path.display());
             }
             Ok(())
         }

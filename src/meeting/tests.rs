@@ -185,6 +185,8 @@ fn capture_failures_are_persisted_instead_of_looking_interrupted() {
         imported: false,
         speakers: Vec::new(),
         diarization: Default::default(),
+        source_media: None,
+        locale: None,
     };
     write_manifest(&directory, &manifest).unwrap();
 
@@ -238,6 +240,8 @@ fn mid_meeting_capture_loss_proceeds_to_transcription_when_audio_was_recorded() 
         imported: false,
         speakers: Vec::new(),
         diarization: Default::default(),
+        source_media: None,
+        locale: None,
     };
     let (sender, receiver) = mpsc::sync_channel(4);
 
@@ -1104,6 +1108,8 @@ pub(in crate::meeting) fn retention_manifest(
         imported: false,
         speakers: Vec::new(),
         diarization: Default::default(),
+        source_media: None,
+        locale: None,
     }
 }
 

@@ -325,6 +325,21 @@ pub fn render_meeting(
     )
 }
 
+/// The subtitles of an audio or video file diarized with no meeting record
+/// (`hex transcribe --srt|--vtt`), and the language MAI heard most.
+pub fn render_file(
+    file: &Path,
+    language: &str,
+    format: SubtitleFormat,
+) -> Result<(String, Option<String>)> {
+    let diarized = super::transcript::diarize_file(file, language)?;
+    let labels = Labels::diarized(super::entry::Tracks::Imported, &diarized.speakers);
+    Ok((
+        render(&cues(&diarized.entries, &diarized.words, &labels), format),
+        diarized.locale,
+    ))
+}
+
 /// Saves finished meeting `id`'s subtitles at `path`, WebVTT for a `.vtt`
 /// file and SubRip otherwise (Save subtitles… on the detail card).
 pub fn save(id: &str, path: &Path) -> Result<()> {

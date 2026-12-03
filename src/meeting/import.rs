@@ -1,92 +1,105 @@
-//! Import a local audio file as a meeting (macOS; Labs › Import audio).
+//! Import a local audio or video file as a meeting, on every OS.
 //!
-//! The native bridge decodes the file to 16 kHz mono float WAV in bounded
-//! blocks, then the meeting is written exactly as a recording's would be:
-//! its audio is the system track, the microphone track is empty, and the
-//! existing final pass transcribes, exports, and publishes it.
+//! The shared pieces reader (Symphonia; WAV through Hound) decodes the
+//! file's audio to 16 kHz mono in pieces of at most 30 s, written as the
+//! system track; the microphone track is empty. The meeting is then written
+//! exactly as a recording's would be, and the final pass diarizes it
+//! (Speaker 1, Speaker 2, …), exports, and publishes it. The original file
+//! is referenced in the manifest (`source_media`), never copied.
 
-use std::ffi::{CStr, CString, c_char, c_int};
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
-use std::ptr;
+use std::path::{Path, PathBuf};
 
 use color_eyre::eyre::{Result, WrapErr, eyre};
+use hound::{SampleFormat, WavSpec, WavWriter};
+use serde::{Deserialize, Serialize};
 
 use super::{
     ActiveMeeting, FINAL_PENDING_FILE, IMPORT_PENDING_FILE, MeetingManifest, MeetingStatus,
     SAMPLE_RATE, TrackManifest, create_empty_track, finish::finish_transcription, now_ms, root,
     set_owner_only, sync_directory, sync_file, write_manifest,
 };
+pub(crate) use crate::transcription::file_transcript::EXTENSIONS;
+use crate::transcription::pieces::Pieces;
 
-/// The extensions the picker offers and the native decoder reads.
-const EXTENSIONS: &[&str] = &["wav", "m4a", "mp3", "aiff", "aif", "caf"];
+/// The extensions read as video: the containers that usually hold a
+/// picture, so "Add subtitles to video" is offered for them.
+const VIDEO_EXTENSIONS: &[&str] = &["mp4", "m4v", "3gp", "mov", "webm", "mkv"];
 
-unsafe extern "C" {
-    /// Converts `input` to a 16 kHz mono float WAV at `output`, answering 0
-    /// on success and a message in `error` otherwise. `cancelled` is asked
-    /// between decode blocks; a nonzero answer stops the conversion.
-    fn hex_meeting_import_decode(
-        input: *const c_char,
-        output: *const c_char,
-        cancelled: extern "C" fn() -> c_int,
-        error: *mut *mut c_char,
-    ) -> i32;
-    fn hex_meeting_import_free_string(string: *mut c_char);
+/// The file a meeting was imported from: referenced, never copied.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SourceMedia {
+    pub path: PathBuf,
+    pub kind: MediaKind,
+    pub duration_ms: u64,
 }
 
-/// Imports `source` as a finished meeting. Runs on its own worker thread;
-/// the folder lock is held until its transcript is published.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaKind {
+    Audio,
+    Video,
+}
+
+impl MediaKind {
+    fn of(path: &Path) -> Self {
+        let video = path
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|extension| {
+                VIDEO_EXTENSIONS
+                    .iter()
+                    .any(|known| extension.eq_ignore_ascii_case(known))
+            });
+        if video { Self::Video } else { Self::Audio }
+    }
+}
+
+/// Whether `source` can be imported: it opens, its audio is found, and its
+/// first block decodes. Nothing is sent.
+pub(crate) fn check(source: &Path) -> Result<()> {
+    open(source).map(drop)
+}
+
+fn open(source: &Path) -> Result<Pieces> {
+    let name = source.display().to_string();
+    let mut pieces = Pieces::open(source).map_err(|error| eyre!(error.describe(&name)))?;
+    pieces
+        .validate()
+        .map_err(|error| eyre!(error.describe(&name)))?;
+    Ok(pieces)
+}
+
 pub(crate) fn import(source: &Path) -> Result<MeetingManifest> {
-    if !crate::labs::meeting_import() {
-        return Err(eyre!("Labs › Import audio is off"));
-    }
-    if !is_supported(source) {
-        return Err(eyre!(
-            "{} is not a supported audio file; choose a WAV, M4A, MP3, AIFF, or CAF file",
-            source.display()
-        ));
-    }
+    let pieces = open(source)?;
     let (_, selection) = crate::app_settings::transcription_selection();
     crate::transcription::models::validate(&selection)?;
     super::require_api_key()?;
+    let source = std::path::absolute(source).unwrap_or_else(|_| source.to_path_buf());
 
     let created_at_ms = now_ms();
     let id = format!("{created_at_ms}-{}", std::process::id());
     let directory = root()?.join(&id);
 
-    // Every failure before final.pending exists leaves no entry to recover,
-    // so the folder, its lock, the decode, and the manifest share one
-    // cleanup scope.
     let prepared = (|| -> Result<(ActiveMeeting, MeetingManifest, u64)> {
         fs::create_dir_all(&directory).wrap_err("could not create meeting directory")?;
         set_owner_only(&directory, true)?;
         let active = ActiveMeeting::acquire(&directory)?;
-        // The marker exists from before decode until final.pending is safely
-        // on disk: a crash leaves a folder the launch sweep can identify.
         let marker = directory.join(IMPORT_PENDING_FILE);
         fs::write(&marker, b"")?;
         set_owner_only(&marker, false)?;
         sync_file(&marker)?;
         sync_directory(&directory)?;
-        if crate::desktop::process_exit::quitting() {
-            return Err(eyre!("Hex is quitting; the audio was not imported"));
-        }
         let decoded = directory.join("system.importing.wav");
-        decode(source, &decoded)?;
-        set_owner_only(&decoded, false)?;
-        sync_file(&decoded)?;
+        let samples = decode(pieces, &source, &decoded)?;
         create_empty_track(directory.join("microphone.wav"))?;
         sync_directory(&directory)?;
 
-        // Everything fallible happens while the staging file still exists;
-        // after the rename, the manifest write is the very next step.
-        let samples = wav_samples(&decoded)?;
         let duration_ms = samples.saturating_mul(1_000) / u64::from(SAMPLE_RATE);
         let manifest = MeetingManifest {
             schema_version: 1,
             id: id.clone(),
-            title: title_for(source),
+            title: title_for(&source),
             status: MeetingStatus::Transcribing,
             created_at_ms,
             ended_at_ms: Some(now_ms()),
@@ -129,12 +142,17 @@ pub(crate) fn import(source: &Path) -> Result<MeetingManifest> {
             imported: true,
             speakers: Vec::new(),
             diarization: Default::default(),
+            source_media: Some(SourceMedia {
+                kind: MediaKind::of(&source),
+                path: source.clone(),
+                duration_ms,
+            }),
+            locale: None,
         };
         let system_path = directory.join("system.wav");
         fs::rename(&decoded, &system_path).wrap_err("could not keep the imported audio")?;
         write_manifest(&directory, &manifest)?;
         fs::write(directory.join(FINAL_PENDING_FILE), b"")?;
-        // final.pending is durable before the import marker disappears.
         sync_directory(&directory)?;
         fs::remove_file(&marker)?;
         sync_directory(&directory)?;
@@ -149,9 +167,9 @@ pub(crate) fn import(source: &Path) -> Result<MeetingManifest> {
     };
     tracing::info!(
         meeting = id,
-        source = %source.display(),
         duration_ms,
-        "importing an audio file as a meeting"
+        kind = ?MediaKind::of(&source),
+        "importing a file as a meeting"
     );
 
     if crate::desktop::process_exit::quitting() {
@@ -166,18 +184,39 @@ pub(crate) fn import(source: &Path) -> Result<MeetingManifest> {
     finish_transcription(&directory, manifest, &selection)
 }
 
-/// Whether the picker could have offered this file.
-fn is_supported(path: &Path) -> bool {
-    path.extension()
-        .and_then(std::ffi::OsStr::to_str)
-        .is_some_and(|extension| {
-            EXTENSIONS
-                .iter()
-                .any(|known| extension.eq_ignore_ascii_case(known))
-        })
+/// Writes `pieces` as the owner-only 16 kHz mono float track at `output`,
+/// answering its sample count. Stops between pieces once Hex is quitting.
+fn decode(mut pieces: Pieces, source: &Path, output: &Path) -> Result<u64> {
+    let name = source.display().to_string();
+    let mut writer = WavWriter::create(
+        output,
+        WavSpec {
+            channels: 1,
+            sample_rate: SAMPLE_RATE,
+            bits_per_sample: 32,
+            sample_format: SampleFormat::Float,
+        },
+    )
+    .wrap_err("could not write the imported audio")?;
+    set_owner_only(output, false)?;
+    let mut samples = 0_u64;
+    while let Some(piece) = pieces
+        .next()
+        .map_err(|error| eyre!(error.describe(&name)))?
+    {
+        if crate::desktop::process_exit::quitting() {
+            return Err(eyre!("Hex is quitting; the file was not imported"));
+        }
+        for sample in &piece {
+            writer.write_sample(*sample)?;
+        }
+        samples += piece.len() as u64;
+    }
+    writer.finalize()?;
+    sync_file(output)?;
+    Ok(samples)
 }
 
-/// The file name without its extension, as the meeting's title.
 fn title_for(source: &Path) -> String {
     source
         .file_stem()
@@ -186,68 +225,14 @@ fn title_for(source: &Path) -> String {
         .unwrap_or_else(|| "Imported audio".into())
 }
 
-/// The decoded WAV's frames, which its manifest records.
-fn wav_samples(path: &Path) -> Result<u64> {
-    let reader = hound::WavReader::open(path)
-        .wrap_err_with(|| format!("could not read {}", path.display()))?;
-    Ok(u64::from(reader.duration()))
-}
-
-fn decode(input: &Path, output: &Path) -> Result<()> {
-    let input = CString::new(input.as_os_str().as_bytes())?;
-    let output = CString::new(output.as_os_str().as_bytes())?;
-    let mut error = ptr::null_mut();
-    // SAFETY: both paths are NUL-terminated strings that outlive the call;
-    // the bridge writes only the output file and, on failure, an owned
-    // message into `error`. The cancellation callback reads Hex's quit flag
-    // and captures nothing.
-    let status = unsafe {
-        hex_meeting_import_decode(input.as_ptr(), output.as_ptr(), hex_is_quitting, &mut error)
-    };
-    if status == 0 {
-        return Ok(());
-    }
-    Err(take_error(error))
-}
-
-/// The bridge's cancellation check: Hex's own quit flag.
-extern "C" fn hex_is_quitting() -> c_int {
-    if crate::desktop::process_exit::quitting() {
-        1
-    } else {
-        0
-    }
-}
-
-fn take_error(error: *mut c_char) -> color_eyre::Report {
-    if error.is_null() {
-        return eyre!("Hex could not read this audio file");
-    }
-    // SAFETY: the bridge answers a NUL-terminated string it allocated.
-    let message = unsafe { CStr::from_ptr(error) }
-        .to_string_lossy()
-        .into_owned();
-    // SAFETY: the same pointer, freed once through the bridge's own
-    // allocator pairing.
-    unsafe { hex_meeting_import_free_string(error) };
-    eyre!(message)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_the_listed_audio_files_are_imported() {
-        for extension in EXTENSIONS {
-            assert!(is_supported(Path::new(&format!("call.{extension}"))));
-            assert!(is_supported(Path::new(&format!(
-                "call.{}",
-                extension.to_uppercase()
-            ))));
-        }
-        assert!(!is_supported(Path::new("call.mp4")));
-        assert!(!is_supported(Path::new("call")));
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/media")
+            .join(name)
     }
 
     #[test]
@@ -256,98 +241,70 @@ mod tests {
         assert_eq!(title_for(Path::new("/")), "Imported audio");
     }
 
-    /// A 1 s stereo 44.1 kHz WAV with a different tone on each channel.
-    #[cfg(target_os = "macos")]
-    fn write_stereo_wav(path: &Path, bits: u16, format: hound::SampleFormat) {
-        let mut writer = hound::WavWriter::create(
-            path,
-            hound::WavSpec {
-                channels: 2,
-                sample_rate: 44_100,
-                bits_per_sample: bits,
-                sample_format: format,
-            },
-        )
-        .unwrap();
-        for frame in 0..44_100 {
-            let time = frame as f32 / 44_100.0;
-            // Silence on the left makes a lost downmix fail the test: the
-            // right channel is the only tone.
-            let left = 0.0_f32;
-            let right = (time * 660.0 * std::f32::consts::TAU).sin() * 0.4;
-            match format {
-                hound::SampleFormat::Float => {
-                    writer.write_sample(left).unwrap();
-                    writer.write_sample(right).unwrap();
-                }
-                hound::SampleFormat::Int => {
-                    writer
-                        .write_sample((left * f32::from(i16::MAX)) as i16)
-                        .unwrap();
-                    writer
-                        .write_sample((right * f32::from(i16::MAX)) as i16)
-                        .unwrap();
-                }
+    #[test]
+    fn video_containers_read_as_video() {
+        assert_eq!(MediaKind::of(Path::new("call.MKV")), MediaKind::Video);
+        assert_eq!(MediaKind::of(Path::new("call.webm")), MediaKind::Video);
+        assert_eq!(MediaKind::of(Path::new("call.m4a")), MediaKind::Audio);
+        assert_eq!(MediaKind::of(Path::new("call")), MediaKind::Audio);
+    }
+
+    /// Every container Hex imports decodes to a 16 kHz mono float track of
+    /// its own length, with the tone in it.
+    #[test]
+    fn audio_and_video_files_decode_to_the_16_khz_track() {
+        let directory = std::env::temp_dir().join(format!(
+            "hex-meeting-import-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        for (name, seconds) in [
+            ("sine-video.mp4", 0.5),
+            ("sine-video.mkv", 2.0),
+            ("sine-video.webm", 2.0),
+            ("sine-opus.webm", 0.5),
+            ("sine-aac.m4a", 0.5),
+            ("sine.mp3", 0.5),
+        ] {
+            let source = fixture(name);
+            let output = directory.join(format!("{name}.wav"));
+            let samples = decode(open(&source).unwrap(), &source, &output)
+                .unwrap_or_else(|error| panic!("{name}: {error:#}"));
+            // Matroska carries no AAC priming trim, so its decoder's 1,024
+            // priming and trailing padding samples stay: about 0.11 s here.
+            let expected = seconds * f64::from(SAMPLE_RATE);
+            assert!(
+                (samples as f64 - expected).abs() < 0.15 * f64::from(SAMPLE_RATE),
+                "{name}: {samples} samples for {seconds} s"
+            );
+            let mut reader = hound::WavReader::open(&output).unwrap();
+            let spec = reader.spec();
+            assert_eq!(
+                (spec.channels, spec.sample_rate, spec.sample_format),
+                (1, SAMPLE_RATE, SampleFormat::Float),
+                "{name}"
+            );
+            let peak = reader
+                .samples::<f32>()
+                .map(|sample| sample.unwrap().abs())
+                .fold(0.0, f32::max);
+            assert!(peak > 0.05, "{name}: silent, peak {peak}");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = fs::metadata(&output).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o600, "{name}: owner-only");
             }
         }
-        writer.finalize().unwrap();
+        let _ = fs::remove_dir_all(directory);
     }
 
-    #[cfg(target_os = "macos")]
-    fn test_directory(name: &str) -> std::path::PathBuf {
-        let directory =
-            std::env::temp_dir().join(format!("hex-meeting-import-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&directory);
-        fs::create_dir_all(&directory).unwrap();
-        directory
-    }
-
-    #[cfg(target_os = "macos")]
-    fn assert_decoded(input: &Path, output: &Path) {
-        decode(input, output).expect("decoding a stereo test WAV");
-        let mut reader = hound::WavReader::open(output).unwrap();
-        let spec = reader.spec();
-        assert_eq!(spec.channels, 1, "mono output");
-        assert_eq!(spec.sample_rate, 16_000, "16 kHz output");
-        assert_eq!(spec.bits_per_sample, 32, "32-bit output");
-        assert_eq!(
-            spec.sample_format,
-            hound::SampleFormat::Float,
-            "float output"
-        );
-        let mut frames = 0_u64;
-        let mut peak = 0.0_f32;
-        for sample in reader.samples::<f32>() {
-            let sample = sample.unwrap();
-            peak = peak.max(sample.abs());
-            frames += 1;
-        }
-        assert!(
-            (15_800..=16_200).contains(&frames),
-            "decoded {frames} frames from one second of audio"
-        );
-        assert!(peak > 0.01, "decoded audio is silent (peak {peak})");
-    }
-
-    #[cfg(target_os = "macos")]
     #[test]
-    fn decodes_a_stereo_float_wav_to_mono_16_khz() {
-        let directory = test_directory("float");
-        let input = directory.join("input.wav");
-        let output = directory.join("output.wav");
-        write_stereo_wav(&input, 32, hound::SampleFormat::Float);
-        assert_decoded(&input, &output);
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn decodes_a_stereo_16_bit_wav_to_mono_16_khz() {
-        let directory = test_directory("int16");
-        let input = directory.join("input.wav");
-        let output = directory.join("output.wav");
-        write_stereo_wav(&input, 16, hound::SampleFormat::Int);
-        assert_decoded(&input, &output);
-        fs::remove_dir_all(directory).unwrap();
+    fn a_codec_hex_can_t_decode_is_refused_by_name() {
+        let error = check(&fixture("sine-ac3.mka")).unwrap_err().to_string();
+        assert!(error.contains("which Hex can't decode"), "{error}");
+        let error = check(&fixture("rgbw.mp4")).unwrap_err().to_string();
+        assert!(error.ends_with("has no audio track"), "{error}");
     }
 }

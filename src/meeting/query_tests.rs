@@ -923,6 +923,8 @@ fn imported_meetings_render_speaker_consistently_across_export_query_chapters_an
         imported: true,
         speakers: Vec::new(),
         diarization: Default::default(),
+        source_media: None,
+        locale: None,
     };
     let entries = vec![
         TranscriptEntry {

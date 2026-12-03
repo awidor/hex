@@ -184,6 +184,7 @@ pub fn identify_speakers(id: &str) -> Result<MeetingManifest> {
         Ok(diarized) => {
             manifest.speakers = diarized.speakers;
             manifest.diarization = Diarization::Done;
+            manifest.locale = diarized.locale;
             manifest.echo_suppressed_utterances = diarized.echo_suppressed;
             transcript::publish_words(&directory, &diarized.words)?;
             republish(&directory, manifest, &diarized.entries)

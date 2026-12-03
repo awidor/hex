@@ -125,6 +125,12 @@ pub enum ControlCommand {
         /// The exact id `hex meetings list --json` prints.
         id: String,
     },
+    /// Import an audio or video file as a meeting, as the Meetings pane's
+    /// Import audio or video… does.
+    MeetingImport {
+        /// An absolute path the running Hex can read.
+        path: std::path::PathBuf,
+    },
     SettingsGet {
         #[serde(default)]
         key: Option<String>,
@@ -1148,6 +1154,9 @@ mod tests {
             ControlCommand::MeetingCopyLast,
             ControlCommand::MeetingDelete {
                 id: "1790000500000-1002".into(),
+            },
+            ControlCommand::MeetingImport {
+                path: "/tmp/Design sync.mp4".into(),
             },
             ControlCommand::SettingsGet { key: None },
             ControlCommand::SettingsSet {

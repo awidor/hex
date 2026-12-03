@@ -623,6 +623,8 @@ mod tests {
             imported: false,
             speakers: Vec::new(),
             diarization: Default::default(),
+            source_media: None,
+            locale: None,
         }
     }
 

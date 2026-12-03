@@ -176,6 +176,7 @@ impl Pump {
             ControlCommand::MeetingDelete { id } => {
                 Some(control::meeting_deleted(crate::meeting::delete(&id)))
             }
+            ControlCommand::MeetingImport { path } => Some(self.import(&path)),
             ControlCommand::MeetingCopyLast => Some(
                 crate::meeting::latest_transcript_markdown()
                     .and_then(|markdown| {
@@ -339,6 +340,21 @@ impl Pump {
             deadline: Instant::now() + CONFIRM_WAIT,
         });
         None
+    }
+
+    /// `hex import <file>`, as the Meetings pane's Import audio or video…
+    /// does.
+    fn import(&mut self, path: &std::path::Path) -> ControlReply {
+        if !crate::app_settings::meetings_enabled() {
+            return ControlReply::error("feature-off", crate::app_settings::meetings_off_reason());
+        }
+        match control::meetings::import_plan(&self.meeting_state, path) {
+            Ok(request) => match self.runtime.meeting(request) {
+                Ok(()) => control::meetings::importing(path),
+                Err(error) => ControlReply::error("unavailable", error),
+            },
+            Err(reply) => reply,
+        }
     }
 
     /// Confirms waiting `meetings record|stop` commands from the

@@ -1,6 +1,6 @@
-//! Turning a chosen audio file into a finished meeting on its own worker
-//! thread (macOS; Labs › Import audio). The controller starts one, polls it,
-//! and reports its failure in the Meetings pane.
+//! Turning a chosen audio or video file into a finished meeting on its own
+//! worker thread. The controller starts one, polls it, and reports its
+//! failure in the Meetings pane.
 use std::path::PathBuf;
 use std::sync::mpsc::SyncSender;
 use std::thread::JoinHandle;
@@ -36,29 +36,19 @@ pub(super) fn start_import(
         });
         return;
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = path;
-        let _ = events.send(ControllerEvent::ImportFailed {
-            error: "Importing audio is only available on macOS".into(),
-        });
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let file = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        let started = std::thread::Builder::new()
-            .name("meeting-import".into())
-            .spawn(move || meeting::import::import(&path));
-        match started {
-            Ok(worker) => *importing = Some(ImportWorker { worker, file }),
-            Err(error) => {
-                let _ = events.send(ControllerEvent::ImportFailed {
-                    error: error.to_string(),
-                });
-            }
+    let file = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let started = std::thread::Builder::new()
+        .name("meeting-import".into())
+        .spawn(move || meeting::import::import(&path));
+    match started {
+        Ok(worker) => *importing = Some(ImportWorker { worker, file }),
+        Err(error) => {
+            let _ = events.send(ControllerEvent::ImportFailed {
+                error: error.to_string(),
+            });
         }
     }
 }

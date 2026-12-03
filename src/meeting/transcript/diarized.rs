@@ -52,6 +52,9 @@ pub(in crate::meeting) struct Diarized {
     pub echo_suppressed: u64,
     pub speakers: Vec<MeetingSpeaker>,
     pub words: Vec<TimedWord>,
+    /// The language MAI heard most (`en-US`), from the track with the most
+    /// speech.
+    pub locale: Option<String>,
 }
 
 /// One window request: the track it is from, its span, and its 16 kHz PCM.
@@ -65,6 +68,7 @@ pub(in crate::meeting) struct FinalTranscript {
     pub speakers: Vec<MeetingSpeaker>,
     pub diarization: Diarization,
     pub words: Vec<TimedWord>,
+    pub locale: Option<String>,
 }
 
 /// The final pass: diarized when Azure answers, else the chunked transcript
@@ -93,6 +97,7 @@ pub(in crate::meeting) fn final_pass(
                 speakers: diarized.speakers,
                 diarization: Diarization::Done,
                 words: diarized.words,
+                locale: diarized.locale,
             })
         }
         Err(error) if crate::desktop::process_exit::quitting() => Err(error),
@@ -112,6 +117,7 @@ pub(in crate::meeting) fn final_pass(
                     error: format!("{error:#}"),
                 },
                 words: Vec::new(),
+                locale: None,
             })
         }
     }
@@ -182,6 +188,7 @@ pub(in crate::meeting) fn diarize(
     let mut envelope = EchoEnvelope::default();
     let mut entries = Vec::new();
     let mut words = Vec::new();
+    let mut locale: Option<(String, u64)> = None;
     for (source, track) in [
         (MeetingSource::System, &manifest.system),
         (MeetingSource::Microphone, &manifest.microphone),
@@ -201,6 +208,16 @@ pub(in crate::meeting) fn diarize(
         let transcript = long_audio::transcribe(blocks, layout, Some(saved), |window, pcm| {
             send(source, window, pcm)
         })?;
+        let heard = transcript
+            .segments
+            .iter()
+            .map(|segment| (segment.end_ms - segment.start_ms).max(0) as u64)
+            .sum::<u64>();
+        if let Some(track_locale) = transcript.locale.clone()
+            && locale.as_ref().is_none_or(|(_, most)| heard > *most)
+        {
+            locale = Some((track_locale, heard));
+        }
         let (track_entries, track_words) = lines(source, origin_ms, transcript);
         entries.extend(track_entries);
         words.extend(track_words);
@@ -234,6 +251,39 @@ pub(in crate::meeting) fn diarize(
         echo_suppressed,
         speakers,
         words,
+        locale: locale.map(|(locale, _)| locale),
+    })
+}
+
+/// An audio or video file diarized as one track, with no meeting record:
+/// its lines, words, and numbered voices for `hex transcribe --srt|--vtt`.
+/// The file's audio is decoded here and sent to Azure whole (110-minute
+/// windows past that).
+pub(crate) fn diarize_file(file: &Path, language: &str) -> Result<Diarized> {
+    let name = file.display().to_string();
+    let mut pieces = crate::transcription::pieces::Pieces::open(file)
+        .map_err(|error| eyre!(error.describe(&name)))?;
+    pieces
+        .validate()
+        .map_err(|error| eyre!(error.describe(&name)))?;
+    let diarizer = Diarizer::new(language, None, &[]).map_err(|error| eyre!(error))?;
+    let blocks = std::iter::from_fn(move || {
+        pieces
+            .next()
+            .map_err(|error| eyre!(error.describe(&name)))
+            .transpose()
+    });
+    let transcript =
+        long_audio::transcribe(blocks, Layout::AZURE, None, |_, pcm| diarizer.send(pcm))?;
+    let locale = transcript.locale.clone();
+    let (mut entries, mut words) = lines(MeetingSource::System, 0, transcript);
+    let speakers = number_voices(&mut entries, &mut words);
+    Ok(Diarized {
+        entries,
+        echo_suppressed: 0,
+        speakers,
+        words,
+        locale,
     })
 }
 

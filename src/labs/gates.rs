@@ -485,13 +485,6 @@ pub fn annotate_replay() -> bool {
     feature_on(Feature::AnnotateReplay)
 }
 
-/// Audio files may be imported as meetings (macOS; read where the Meetings
-/// pane offers Import audio and where an import starts).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn meeting_import() -> bool {
-    feature_on(Feature::MeetingImport)
-}
-
 /// A saved meeting's transcript lines may be deleted (read where the pane
 /// offers selection and where the controller starts an edit).
 pub fn transcript_edits() -> bool {

@@ -740,8 +740,6 @@ pub(super) const TRANSLATIONS: &[(&str, [&str; 6])] = &[
     ("No meetings match", ["Brak pasujących spotkań", "没有匹配的会议", "一致する会議はありません", "Keine passenden Besprechungen", "No hay reuniones que coincidan", "Відповідних зустрічей немає"]),
     ("No meetings yet", ["Brak spotkań", "暂无会议", "会議はまだありません", "Noch keine Besprechungen", "Aún no hay reuniones", "Зустрічей ще немає"]),
     ("Meetings could not be loaded.", ["Nie udało się wczytać spotkań.", "无法加载会议。", "会議を読み込めませんでした。", "Besprechungen konnten nicht geladen werden.", "No se pudieron cargar las reuniones.", "Не вдалося завантажити зустрічі."]),
-    ("Import audio…", ["Importuj dźwięk…", "导入音频…", "音声を読み込む…", "Audio importieren…", "Importar audio…", "Імпортувати аудіо…"]),
-    ("Import audio", ["Importuj dźwięk", "导入音频", "音声を読み込む", "Audio importieren", "Importar audio", "Імпортувати аудіо"]),
     ("Audio files", ["Pliki dźwiękowe", "音频文件", "音声ファイル", "Audiodateien", "Archivos de audio", "Аудіофайли"]),
     ("Audio could not be imported.", ["Nie udało się zaimportować dźwięku.", "无法导入音频。", "音声を読み込めませんでした。", "Audio konnte nicht importiert werden.", "No se pudo importar el audio.", "Не вдалося імпортувати аудіо."]),
     ("Speaker", ["Mówca", "说话人", "話者", "Sprecher", "Interlocutor", "Спікер"]),
