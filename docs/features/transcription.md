@@ -246,7 +246,8 @@ Whole clip -> MAI-Transcribe-2.5                 // transcribe.batch
 └── Who sends one
     ├── A dictation's finish (shortcut, hex dictation, local API /dictations)
     ├── Each meeting chunk that reaches speech level (meetings.md#transcribe)
-    ├── A meeting's final pass: each track's whole WAV (110-min windows past
+    ├── A meeting's final pass (recordings, and files brought in with Import
+    │   audio or video… or hex import): each track's whole WAV (110-min windows past
     │   that) with diarization ({"enabled": true, "maxSpeakers"} from a calendar
     │   meeting's attendees) and word times, on its own agent rather than the
     │   dictation engine; also Identify speakers (meetings.md#speakers)

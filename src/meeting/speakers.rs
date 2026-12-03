@@ -265,6 +265,11 @@ mod tests {
             },
         ];
         manifest.diarization = Diarization::Done;
+        // The Markdown copy Hex wrote, untouched since.
+        let export = root.join(format!("{name}.md"));
+        std::fs::write(&export, "# Weekly sync\n").unwrap();
+        manifest.export_sha256 = super::super::file_sha256(&export);
+        manifest.export_path = Some(export);
         super::super::write_manifest(&directory, &manifest).unwrap();
         let entries: Vec<TranscriptEntry> =
             super::super::read_ndjson::<TranscriptEntry>(&directory.join("transcript.ndjson"))
@@ -298,6 +303,12 @@ mod tests {
         assert_eq!(manifest.speakers[0].name.as_deref(), Some("Dax"));
         assert!(markdown().contains("Dax**  Hey Kit"), "{}", markdown());
         assert!(markdown().contains("You**  Sure."), "{}", markdown());
+        let export = manifest.export_path.clone().unwrap();
+        let copy = std::fs::read_to_string(&export).unwrap();
+        assert!(copy.contains("Dax"), "the copy Hex wrote follows: {copy}");
+
+        // An edited copy stays as the user left it.
+        std::fs::write(&export, "my notes").unwrap();
 
         edit_in(&root, &id, |speakers| {
             voice(speakers, 0)?;
@@ -308,6 +319,7 @@ mod tests {
         })
         .unwrap();
         assert!(markdown().contains("Speaker 1**  Sure."), "{}", markdown());
+        assert_eq!(std::fs::read_to_string(&export).unwrap(), "my notes");
         assert!(edit_in(&root, &id, |speakers| voice(speakers, 9).map(|_| ())).is_err());
         let _ = std::fs::remove_dir_all(root);
     }
