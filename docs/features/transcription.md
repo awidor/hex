@@ -422,7 +422,7 @@ Checks: `the_model_saves_as_its_wire_name`,
 `a_selection_is_a_language_and_auto_sends_none` in scribe.rs;
 `settings_saved_by_upstream_hex_load_as_scribe_with_their_language` and
 `automatic_language_selection_round_trips_explicitly` in app_settings.rs;
-`only_scribe_can_be_named_and_the_language_can_be_given` in
+`only_known_models_can_be_named_and_each_takes_its_languages` in
 control/cli/transcribe.rs. Not verified against ElevenLabs: that Scribe
 accepts each code the list names, what it answers for a code it does not
 know, and Auto's detection.
@@ -664,7 +664,7 @@ Checks: `a_file_that_is_not_media_is_refused_before_any_transcription`,
 `a_truncated_file_is_refused_before_any_transcription`,
 `every_piece_hearing_nothing_is_no_speech`,
 `pieces_join_with_one_space_in_order`,
-`only_scribe_can_be_named_and_the_language_can_be_given`, and
+`only_known_models_can_be_named_and_each_takes_its_languages`, and
 `transcribing_here_without_a_key_is_refused_before_any_upload` in
 control/cli/transcribe.rs (piece transcription is stubbed; nothing reaches
 ElevenLabs). Not verified: a real media file end to end (the pre-merge verification transcribed WAV speech clips only), the compressed

@@ -105,7 +105,7 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 │                                        POST /transcriptions, which that Hex uploads with its API key, keyterms, and Scribe settings, giving way to dictation; Hex stopped,
 │                                        this `hex` process uploads it with the saved Scribe settings, and a missing key is refused before any upload; no paste, History, or processing
 │                                        // checks: a_file_that_is_not_media_is_refused_before_any_transcription, a_wav_uses_the_selected_model_and_language,
-│                                        // an_empty_transcript_is_no_speech, only_scribe_can_be_named_and_the_language_can_be_given,
+│                                        // an_empty_transcript_is_no_speech, only_known_models_can_be_named_and_each_takes_its_languages,
 │                                        // transcribing_here_without_a_key_is_refused_before_any_upload, a_refusal_follows_hexs_code_rather_than_its_status
 │                                        // (control/cli/transcribe.rs); no transcript answer was observed on a media file, and nothing ran on macOS or Windows
 ├── Keep recordings no    labs.keep_recordings         History entries keep their dictation audio; Play hears it, and Transcribe again sends it to the selected model's service

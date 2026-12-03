@@ -403,6 +403,7 @@ fn no_speech() -> ControlReply {
 mod tests {
     use super::*;
     use crate::app_settings::AppSettings;
+    use crate::transcription::models::TranscriptionModelId;
 
     /// A temp WAV path unique to this module: tests in other modules run in
     /// parallel in one process and share `TMPDIR`.
@@ -538,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn only_scribe_can_be_named_and_the_language_can_be_given() {
+    fn only_known_models_can_be_named_and_each_takes_its_languages() {
         let settings = AppSettings::default();
         let path = temp("language");
         std::fs::write(&path, wav()).unwrap();
@@ -548,13 +549,33 @@ mod tests {
             Some("scribe_v3".into()),
             Some("yue".into()),
         );
+        let mai = prepare_job(
+            &settings,
+            &path,
+            Some("mai_transcribe_2".into()),
+            Some("de".into()),
+        );
+        // Croatian is a language Scribe takes and MAI-Transcribe doesn't.
+        let mai_refused = prepare_job(
+            &settings,
+            &path,
+            Some("mai_transcribe_2".into()),
+            Some("hr".into()),
+        );
         let unknown = prepare_job(&settings, &path, Some("parakeet_v3".into()), None);
         let language = prepare_job(&settings, &path, None, Some("cantonese".into()));
         let _ = std::fs::remove_file(&path);
         assert_eq!(named.unwrap().1.language, "yue");
+        let mai = mai.unwrap().1;
+        assert_eq!(mai.model, TranscriptionModelId::MaiTranscribe2);
+        assert_eq!(mai.language, "de");
+        assert_eq!(error(mai_refused.unwrap_err()).0, "invalid-value");
         let (code, message) = error(unknown.unwrap_err());
         assert_eq!(code, "unknown-model");
-        assert!(message.contains("scribe_v3"), "{message}");
+        assert!(
+            message.contains("scribe_v3") && message.contains("mai_transcribe_2"),
+            "{message}"
+        );
         assert_eq!(error(language.unwrap_err()).0, "invalid-value");
     }
 

@@ -39,17 +39,19 @@ when nothing records; it does not stop for them.
 
 The Settings card reads **Enabled** when the shortcut works system-wide in
 every app, **Disabled** when it does nothing, and **API key required** while
-no ElevenLabs API key is set.
+the selected model's API key (an ElevenLabs key by default) is not set.
 
 ## Transcription and the API key
 
-- There is one model, `scribe_v3`, and it runs at ElevenLabs. There is no
-  speech model on the PC and nothing to download.
-- Audio is sent to ElevenLabs on every transcription: each dictation, each
+- There are two models, both in the cloud: `scribe_v3` (ElevenLabs, the
+  default) and `mai_transcribe_2` (MAI-Transcribe-2 on your Azure resource;
+  see [features/transcription.md](features/transcription.md#mai-transcribe-2-on-azure)).
+  There is no speech model on the PC and nothing to download.
+- Audio is sent to the selected model's service on every transcription: each dictation, each
   meeting chunk (the other participants' voices included), an Annotate
   recording's narration, `hex record`, `hex model transcribe`, and every
-  local API request that carries audio. ElevenLabs handles that audio and its
-  text under its own retention policy.
+  local API request that carries audio. The service handles that audio and
+  its text under its own retention policy.
 - An API key is required. Save one with `hex key set` (it reads the key from
   standard input) or in Settings › General › Transcription, or put it in the
   environment variable `ELEVENLABS_API_KEY`, which wins over a saved key. Hex

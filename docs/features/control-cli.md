@@ -190,7 +190,7 @@ the quit refusal, printing stops, `model use`
 `linux::tests` parse the shared tree beside Linux's own commands;
 `rune_ui::platform::parity_tests` fail when a capability differs across OSes
 without a recorded reason; `settings_name_real_capabilities_and_keys` checks
-the settings-to-capability table; `control::cli::transcribe::tests` cover a file that is not media and a truncated file refused before any transcription, the selected model and language, only `scribe_v3` being nameable, pieces joining with one space, a keyless run here refused before any upload, and no speech as exit 4.
+the settings-to-capability table; `control::cli::transcribe::tests` cover a file that is not media and a truncated file refused before any transcription, the selected model and language, only `scribe_v3` and `mai_transcribe_2` being nameable, each with its own languages, pieces joining with one space, a keyless run here refused before any upload, and no speech as exit 4.
 
 Observed upstream (Oct 30, apollo, an isolated data root and `hex service`
 without a display): vocabulary add/list/remove, history clear, window hide,
