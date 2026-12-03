@@ -142,7 +142,7 @@ impl Fixture {
     /// A choice made by hand, as the window's language menu sends it.
     fn choose(&mut self, language: &str) {
         self.runtime.handle(Request::ChooseModel {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: language.into(),
         });
     }
@@ -155,14 +155,14 @@ impl Fixture {
 
 fn selection(language: &str) -> TranscriptionSelection {
     TranscriptionSelection {
-        model: TranscriptionModelId::ScribeV3,
+        model: TranscriptionModelId::MaiTranscribe,
         language: language.into(),
     }
 }
 
 fn choice(language: &str) -> KeyboardModelChoice {
     KeyboardModelChoice {
-        model: TranscriptionModelId::ScribeV3,
+        model: TranscriptionModelId::MaiTranscribe,
         language: language.into(),
     }
 }

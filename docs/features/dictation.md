@@ -1,10 +1,10 @@
 # Dictation
 
 Hold the configured shortcut, speak, and release. Hex sends the recording to
-ElevenLabs Scribe ([transcription.md](transcription.md)) and inserts the
-returned text at the current focus. Nothing is transcribed on this computer:
-a dictation needs a network connection and an
-[API key](transcription.md#api-key). New captures do not cancel accepted
+MAI-Transcribe-2.5 on the user's Azure resource
+([transcription.md](transcription.md)) and inserts the returned text at the
+current focus. Nothing is transcribed on this computer: a dictation needs a
+network connection, an [API key, and an endpoint](transcription.md#api-key-and-endpoint). New captures do not cancel accepted
 work. Only Toggle mode has a cancel: its cancel shortcut, Escape by default,
 discards the recording (#786, #1022); every other intentional dictation
 finishes and pastes. The exception is a Labs › Caps Lock dictation capture on
@@ -16,7 +16,7 @@ every timing, input, or recovery guarantee; see the
 [platform map](README.md#other-platforms-and-consumers). This is a map, not a
 verified end-to-end driver. Linked checks are locators. In this fork Linux is
 compiled and unit-tested, Windows is type-checked by cross compilation only
-and never run, and macOS code is not compiled. The Scribe batch and realtime request paths were verified against the real ElevenLabs service once before the merge (2026-11-11), but no end-to-end dictation — key press to pasted text — has run in this fork ([transcription.md](transcription.md#not-verified)). **The 2026-12 upstream merge is unverified: the full test suite is still being fixed, goldens need regeneration on Linux, and nothing was runtime-tested after the merge.** Dated observations below come from upstream Hex builds and were not repeated in this fork.
+and never run, and macOS code compiles but was never run. MAI's batch requests were probed against a real Azure resource (2026-12-03), but no end-to-end dictation — key press to pasted text — has run in this fork ([transcription.md](transcription.md#not-verified)). **The 2026-12 upstream merge is unverified: the full test suite is still being fixed, goldens need regeneration on Linux, and nothing was runtime-tested after the merge.** Dated observations below come from upstream Hex builds and were not repeated in this fork.
 
 ## How To Get To It
 
@@ -26,10 +26,9 @@ The GPUI regression that injected this failure went with GPUI; no Rune test
 injects a failed shortcut save yet.
 
 **Shortcut:** Option by default, once the macOS permissions are granted and the
-selected model's API key is set (an ElevenLabs key by default; an Azure key
-and endpoint for MAI-Transcribe-2.5); until then the listener reads "API key required"
-or "Waiting for setup" and starts by itself afterwards
-([transcription.md](transcription.md#api-key)). Commands and OpenCode are not
+Azure key and endpoint are set; until then the listener reads "API key
+required" or "Waiting for setup" and starts by itself afterwards
+([transcription.md](transcription.md#api-key-and-endpoint)). Commands and OpenCode are not
 required. General > Dictation >
 Shortcut accepts modifier-only, modifier-plus-key, standalone Fn/Globe, and
 standalone function-key bindings. On Windows and Linux/X11 it also accepts mouse buttons, and on
@@ -560,7 +559,7 @@ Output wording steps, dictation only              // Labs, processing; labs.md
 ├── Spoken symbols (every OS) -> "comma", "colon", "hashtag", "underscore"
 │   and similar words become the symbols, joined to their words
 ├── Remove filler words (every OS) -> um, uh, and the like drop out of the
-│   transcript without an AI model (unlike Scribe's no_verbatim, a Hex-side step)
+│   transcript without an AI model (unlike transcript.clean, a Hex-side step)
 ├── Dictation style (every OS) -> Polished, Casual, Notes, or Verbatim,
 │   after corrections and the rewrite and before transformations
 └── Smart spacing (macOS), Signature, Clipboard phrase, YOLO mode, Rewrite
@@ -579,7 +578,7 @@ HUD additions (macOS)                             // indicator labs; labs.md
 ### Skip Long Pauses (Labs, Linux and Windows)
 
 A dictation's batch request uploads the whole clip
-([transcription.md](transcription.md#what-is-sent-where)), and ElevenLabs
+([transcription.md](transcription.md#what-is-sent-where)), and Azure
 bills silence like speech
 ([transcription.md](transcription.md#cost-and-privacy)). With Labs › Skip
 long pauses on (`labs.skip_pauses`, off by default, issue 899):
@@ -711,9 +710,9 @@ Release -> Process the final text -> Finish
 The input method exists from that intentional start until Finish or Cancel,
 which includes post-release processing; a short tap or chord that never
 becomes intentional creates none. The preedit words are the live model's
-(`scribe_v3_live`); the committed text is the batch model's unless Final text
+(MAI-Transcribe-2-Streaming); the committed text is the batch model's unless Final text
 is Live ([transcription.md](transcription.md#final-text)). Each Live typing
-capture opens a live session, which ElevenLabs bills for all it hears
+capture opens a live session, which Azure bills for all it hears
 ([transcription.md](transcription.md#cost-and-privacy)). The input method
 does not need the session: when it cannot connect or fails, no provisional
 words show, but the finished text still goes in through the input method
@@ -767,7 +766,7 @@ enforce the serial today). Checks (unit tests only):
 `the_plate_follows_the_decision_made_when_the_stream_opened` in
 [dictation.rs](../../src/dictation.rs). **Not verified on
 a real compositor**: no GTK/Qt field or Sway/Hyprland run, and no live
-session against ElevenLabs has fed a preedit; KWin and Mutter fall back to
+session against Azure has fed a preedit; KWin and Mutter fall back to
 paste by design.
 
 **Fixed November 3, 2026 (issue 1158):** on Linux with PipeWire, Hex's
@@ -1191,7 +1190,7 @@ speaker playing the tone.
 
 ```ts
 Hotkey capture, API key set                            // dictate.streaming
-  A live session (scribe_v3_live) opens only when its text is used: a session
+  A live session (MAI-Transcribe-2-Streaming) opens only when its text is used: a session
   is billed for all it hears             // transcription.md#what-is-sent-where
   ├── Shown -> Labs › Live text, the first run's practice page, Labs › Live
   │   typing (Linux Wayland), or a /dictations client that asked for partials
@@ -1251,13 +1250,14 @@ Hotkey capture, API key set                            // dictate.streaming
 ```
 
 Source: [transcription/engine.rs](../../src/transcription/engine.rs) (one thread
-owns the Scribe transcriber on every OS; live sessions, finishes, whole-clip
+owns the transcriber on every OS; live sessions, finishes, whole-clip
 requests, and language reloads share its FIFO, so requests never overlap), the
 pause cap and `finish_stream` in
 [transcription/engine/streaming.rs](../../src/transcription/engine/streaming.rs),
-`stream_wanted`, `warm`, and `with_stream` in
-[transcription/scribe.rs](../../src/transcription/scribe.rs), the session in
-[transcription/scribe/live.rs](../../src/transcription/scribe/live.rs), and
+`stream_wanted` and `warm` in
+[transcription/transcriber.rs](../../src/transcription/transcriber.rs), the
+session in [transcription/realtime.rs](../../src/transcription/realtime.rs)
+and [transcription/mai/live.rs](../../src/transcription/mai/live.rs), and
 `begin_stream` in [dictation.rs](../../src/dictation.rs): the capture owns its
 stream, feeds it as audio arrives, cancels it with the recording, and hands it
 to the finished clip. macOS streams hotkey captures from the audio owner in
@@ -1268,12 +1268,12 @@ opens one, and the job then waits for its text in order. Linux
 ([linux/dictation.rs](../../src/linux/dictation.rs)) and Windows
 ([windows/dictation.rs](../../src/windows/dictation.rs)) drive the same engine
 from their capture loops and reload its language only while idle with no job
-pending. The wire side of both requests (models, endpoints, keyterms, timeouts,
+pending. The wire side of both requests (models, endpoints, phrases, timeouts,
 the one retry) is in [transcription.md](transcription.md#what-is-sent-where).
 
 The engine's "offline" path and `source=offline` name the complete clip sent in
-one batch request (`scribe_v3`), not work done without a network: every path
-sends the audio to ElevenLabs. With Final text Batch and a session open, the
+one batch request (MAI-Transcribe-2.5), not work done without a network: every
+path sends the audio to Azure. With Final text Batch and a session open, the
 audio is sent twice, to the session while recording and whole at release. The
 warm-up reuses the agent the batch request is sent on, so the upload at release
 need not wait for DNS and TLS; it is skipped without a key, and what it saves
@@ -1298,22 +1298,22 @@ whose transcriber is never asked for a request)
 `a_finish_without_a_stream_transcribes_the_clip_offline`,
 `an_unusable_stream_falls_back_to_the_complete_clip`,
 `work_runs_in_order_and_failures_reach_the_caller`, and
-`dropping_the_engine_stops_despite_an_open_stream` in transcription/engine.rs;
-`settings_reach_the_next_request` in transcription/scribe.rs (Final text
-reaching the engine). These use synthetic audio, fake streams, and recorded
+`dropping_the_engine_stops_despite_an_open_stream` in transcription/engine.rs.
+These use synthetic audio, fake streams, and recorded
 engine commands. The session and the batch request themselves are unit-tested
 against a fake server on loopback only
 ([transcription.md](transcription.md#not-verified)). No test covers which
 captures open a session (`stream_wanted`: unit tests have no key), and nothing
-here was run against ElevenLabs: release-to-text latency of either path, the
+here was run against Azure: release-to-text latency of either path, the
 1.5 s finish deadline against a real commit, and a physical microphone are
-unmeasured. macOS: not compiled in this fork; Windows: type-checked by cross
-compilation only; Linux: compiled and unit-tested.
+unmeasured. macOS: compiles, never run in this fork; Windows: type-checked by
+cross compilation only; Linux: compiled and unit-tested.
 
 [`scripts/test-linux-dictation.sh`](../../scripts/test-linux-dictation.sh)
 replays speech through a virtual microphone under a held shortcut and expects
 the transcript pasted into a GTK window beside Hex's own. It sends the clip to
-ElevenLabs (`ELEVENLABS_API_KEY` required; each run bills one short clip), no
+Azure (`AZURE_SPEECH_API_KEY` and `AZURE_SPEECH_ENDPOINT` required; each run
+bills one short clip), no
 workflow runs it, and it has not been run in this fork. The hidden Windows
 `hex stream-bench <wav> [--speed N] [--language CODE]` replays a WAV into a
 live session as capture would and prints the release latency and word
@@ -1353,7 +1353,7 @@ under the HUD and grew with the words; three dictations in a row reappeared
 with no trace of the previous text; a dictation released before its first
 words never showed the line and one released just after hid it; with the HUD
 at the Bottom the line sat above it, and with the HUD hidden it took the HUD's
-place at the top. The plate's code is unchanged in this fork; what a Scribe
+place at the top. The plate's code is unchanged in this fork; what a MAI live
 session feeds it has not been observed. Not observed: a second display, Dot
 scope placements, Linux, Windows.
 
@@ -1393,7 +1393,7 @@ Finish
   ├── Near-silent capture -> Discard, nothing sent    // dictate.silence-gate
   │       // loudest 30 ms window (DC removed) below -50 dBFS; no paste,
   │       // History, or last-result update; process.log records the level
-  ├── Capacity available -> Accepted job -> Transcription (ElevenLabs Scribe)
+  ├── Capacity available -> Accepted job -> Transcription (MAI-Transcribe-2.5)
   │    -> Mode processing
   │    -> Paste successful nonempty output once, at current focus
   │       // Labs › Return to app (macOS): when the app in front now isn't the
@@ -1429,7 +1429,7 @@ host-audio transcription are deliberately left ungated. The threshold is
 conservative, so speech is not dropped; a noisy room, the start tone, or a key
 click can lift a capture above it, and that capture is sent. Level is the only
 gate: nothing on this computer judges whether a capture holds speech, and what
-Scribe returns for a loud capture without speech has not been observed.
+MAI returns for a loud capture without speech has not been observed.
 `silence_gate_discards_only_near_silent_captures` in
 [dictation.rs](../../src/dictation.rs) checks the policy on synthetic samples.
 Key resolution: [keyboard.rs](../../src/keyboard.rs); non-Latin layout
@@ -1551,7 +1551,7 @@ Record -> Release -> Transcribing/processing/paste -> Finished // dictate.feedba
         -> clears once a later dictation completes
         -> a known microphone cause explains itself; other failures keep their wording
         -> a failed transcription names its cause (no key, refused key, quota,
-           rate limit, ElevenLabs unreachable or failing) and, when the clip
+           rate limit, Azure unreachable or failing) and, when the clip
            was kept, its file and `hex model transcribe <file>`
            // transcription.md#retry-and-failures, #kept-failed-clips
      -> Labs › Failure notices: why beside the HUD for ~6 s  // dictate.failure-notice, off by default
@@ -2040,7 +2040,7 @@ or an installed-app update, and nothing built from this fork.
   while Keep ready is idle is expected, not proof of recording.
 - **Streaming:** `dictate.streaming` has synthetic evidence only: engine tests
   with fake streams and recorded commands, and session and batch-request tests
-  against a fake server on loopback. The realtime session itself was verified against ElevenLabs once before the merge (2026-11-11, including its latency), but never inside a capture: a live session fed by a real dictation, real microphones, room noise, Bluetooth inputs, and a physical shortcut remain unobserved, and nothing was re-verified after the 2026-12 merge
+  against a fake server on loopback. The realtime session was never run against Azure, nor inside a capture: a live session fed by a real dictation, real microphones, room noise, Bluetooth inputs, and a physical shortcut remain unobserved, and nothing was re-verified after the 2026-12 merge
   ([transcription.md](transcription.md#not-verified)).
 - **Paste consumption:** current paste policy waits a fixed interval rather than
   acknowledging target consumption. Internal ordering does not establish

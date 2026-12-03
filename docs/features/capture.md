@@ -16,9 +16,8 @@ PipeWire (`capture.linux`), on Windows Windows.Graphics.Capture
 (`capture.windows`), (or a cabled iPhone through `scrawl-helper`'s
 mirror) and narration from Hex's microphone, takes ink and clicks (Shift on
 macOS and Windows, or the Annotate key held or the pen), sends the narration
-audio to the selected model's service (ElevenLabs Scribe by default, or
-MAI-Transcribe-2.5 on Azure; below, "ElevenLabs" stands for whichever is
-selected) for its words and their timestamps
+audio to MAI-Transcribe-2.5 on the user's Azure resource for its words and
+their timestamps
 ([what is sent](transcription.md#what-is-sent-where),
 [cost and privacy](transcription.md#cost-and-privacy)), writes a Scrawl bundle
 into Scrawl's captures folder, copies it to the clipboard, and sends it to an
@@ -170,7 +169,7 @@ On Linux                                 // capture.linux
 │   stream anchored to the monotonic clock); released-while-idle microphones
 │   open for the capture
 ├── Words -> one foreground request on the listener's engine: the whole
-│   narration to ElevenLabs, in the listener's language (capture.stop)
+│   narration to Azure, in the listener's language (capture.stop)
 ├── Copy -> the summary text through Hex's Linux clipboard (wl-copy or the
 │   X11 clipboard), as the Mac copies it
 ├── Paste -> as the Mac: the contact sheet (image/png), then the summary,
@@ -222,7 +221,7 @@ On Windows                               // capture.windows
 ├── Narration -> the listener's microphone through ListenerTimeline, fed by
 │   windows/dictation; released-while-idle microphones open for the capture
 ├── Words -> one foreground request on the listener's engine: the whole
-│   narration to ElevenLabs, in the listener's language (capture.stop)
+│   narration to Azure, in the listener's language (capture.stop)
 ├── Input -> windows/input's low-level hooks: the Annotate key (F9; tap to
 │   start and stop, hold to draw), Escape while drawing, and while a capture
 │   records every pointer move, click, wheel turn, and modifier change
@@ -267,11 +266,11 @@ Settings › Annotate                      // capture.pane
 │       capture). Check: rune_ui::scrawl tests
 ├── Show in screen recordings (capture.show_overlays_in_recordings, default
 │   off) -> see capture.own-windows; applies at once, to open windows and a recording capture
-├── Transcription is always ElevenLabs Scribe, as dictation uses it; there
-│   is no transcriber setting. A capture's narration is sent to ElevenLabs
+├── Transcription is always MAI-Transcribe-2.5, as dictation uses it; there
+│   is no transcriber setting. A capture's narration is sent to Azure
 │   like any other audio. (Upstream's `apple` SpeechAnalyzer fallback —
 │   on-device transcription through Apple's speech recognizer — violated
-│   this fork's everything-through-ElevenLabs invariant and was removed
+│   this fork's everything-through-the-cloud invariant and was removed
 │   outright in the 2026-12 merge: the `capture.transcriber` setting, its
 │   pane row, and the dispatch are all gone.)
 ├── Captures folder (capture.folder, default Scrawl's) -> Reveal | choose another
@@ -359,7 +358,7 @@ A cabled iPhone                          // capture.phone
 │   └── Pointer and pen input -> normalized to the mirror's picture
 ├── Narration -> Hex's timeline, as for the screen, moved onto the movie's clock
 │   (its first frame, measured from the capture's start) and transcribed
-│   through ElevenLabs by Hex, not Scrawl's
+│   through Azure by Hex, not Scrawl's
 ├── Stop -> as any capture; keyframes decoded from the phone's own video
 └── The mirror ends on its own (unplugged, no phone in 12 s, camera denied) ->
     the listener finishes the capture: written if it recorded, else `failed`
@@ -724,8 +723,8 @@ While a capture records                  // capture.input
     at the start -> the first Shift drag inks
 
 hex capture start                        // capture.start; needs a listening Hex
-├── No ElevenLabs API key -> the listener never starts ("API key required",
-│   transcription.md#api-key), and the capture host is the listener's, so
+├── No Azure API key -> the listener never starts ("API key required",
+│   transcription.md#api-key-and-endpoint), and the capture host is the listener's, so
 │   nothing records until a key is set
 ├── Creates <captures folder>/<unix ms>.scrawl (owner-only) -> reply: recording + bundle path
 ├── Two stopped captures still writing -> refused `busy`
@@ -776,7 +775,7 @@ hex capture stop                         // capture.stop
 └── In the background, on one capture-finish thread, one capture at a time:
     ├── 16 kHz audio with its start offset and gaps -> SealedCapture::finish
     ├── Words -> the narration is
-    │   sent to ElevenLabs as batch `scribe_v3` requests with word timestamps
+    │   sent to Azure as batch MAI-Transcribe-2.5 requests with word timestamps
     │   (transcription.md#what-is-sent-where), each a foreground request on the
     │   dictation engine: after queued dictation, before meeting chunks, never
     │   inside a dictation's live session, which finishes first
@@ -785,14 +784,14 @@ hex capture stop                         // capture.stop
     │   │   or transcribes
     │   ├── Linux, Windows -> one request for the whole narration, in the
     │   │   listener's language
-    │   ├── The saved Scribe settings and, with Labs › Vocabulary biasing on,
-    │   │   the shared vocabulary as keyterms go with each request
-    │   │   (transcription.md#scribe-settings, #vocabulary-as-keyterms)
+    │   ├── The saved transcript settings and, with Labs › Vocabulary biasing on,
+    │   │   the shared vocabulary as a phrase list go with each request
+    │   │   (transcription.md#transcript-settings, #vocabulary-as-a-phrase-list)
     │   └── No listener engine -> no request; the bundle says "Transcriber
     │       unavailable."
-    ├── Word times are Scribe's own, kept at 0 or later and never going
+    ├── Word times are MAI's own, kept at 0 or later and never going
     │   backwards (capture_host::word_timings); scrawl.json records source
-    │   `hex`, model `scribe_v3`
+    │   `hex`, model `mai_transcribe`
     ├── Past 20 min -> audio kept to 20 min, the rest one gap
     ├── recording.mp4, capture.json, audio.wav, frames/, scrawl.json,
     │   summary.md; then every file 0600 and folder 0700
@@ -978,7 +977,7 @@ transcribing between chunks (macOS's 30 s chunks) and keep their audio
     └── Hold (≥ 300 ms) -> exports the frozen 15 s clip at the press and records
         Hex's microphone timeline with "While dictating" until release + tail;
         narration is shifted onto the bundle clock after the clip (`video_ms..`),
-        transcribed with word timestamps through ElevenLabs (as capture.stop),
+        transcribed with word timestamps through Azure (as capture.stop),
         and anchored onto the final keyframe
 ```
 
@@ -991,7 +990,7 @@ audio.
 `hex dev capture-replay <wav>…` (debug macOS builds, with the feature) runs
 the same capture host on a fresh transcription engine, feeding WAV files
 instead of the microphone, and prints the bundle path; the files' audio goes
-to ElevenLabs like any capture's narration. It needs Annotate on too, and
+to Azure like any capture's narration. It needs Annotate on too, and
 records the screen meanwhile.
 
 Sources: [capture_host.rs](../../src/capture_host.rs), the tap in
@@ -1003,8 +1002,9 @@ Sources: [capture_host.rs](../../src/capture_host.rs), the tap in
 [dictation/audio.rs](../../src/dictation/audio.rs),
 `transcribe_with_words` in [macos_dictation.rs](../../src/macos_dictation.rs)
 (macOS) and `transcribe_words` in capture_host.rs (Linux, Windows), the
-request itself in [transcription/scribe.rs](../../src/transcription/scribe.rs)
-(`transcribe_words`, `transcribe_segments`), routing in
+request itself in [transcription/transcriber.rs](../../src/transcription/transcriber.rs)
+(`transcribe_words`, `transcribe_segments`) and
+[transcription/mai/client.rs](../../src/transcription/mai/client.rs), routing in
 [capture_host/routing.rs](../../src/capture_host/routing.rs), the CLI's reads in
 [capture_host/library.rs](../../src/capture_host/library.rs), the 15 s replay
 buffer in [capture_host/replay.rs](../../src/capture_host/replay.rs) and
@@ -1028,8 +1028,9 @@ Checks:
   `word_transcription_is_a_foreground_request_on_the_shared_engine`;
   `foreground_work_waits_for_an_open_stream_instead_of_interrupting_it` in
   [transcription/engine.rs](../../src/transcription/engine.rs);
-  `words_come_back_as_spans_for_a_capture` in transcription/scribe.rs (a unit
-  test with a fake server on loopback). Not verified against ElevenLabs: no
+  `words_take_their_punctuation_from_the_text_and_form_sentences` in
+  transcription/mai/client/tests.rs (a unit test on a canned answer). Not
+  verified against Azure: no
   capture's narration has been sent to the real service
   ([transcription.md](transcription.md#not-verified)).
 - Host, in capture_host.rs (a fake engine that writes through Scrawl's real
@@ -1187,10 +1188,10 @@ rejected a 16 s request with `SCStreamErrorDomain -3812`. The menu-bar
 screen-recording indicator stays lit for the entire lifetime of the rolling
 buffer. That run's narration words came from upstream's transcriber.
 
-Unverified in this fork: narration words through ElevenLabs, a capture
+Unverified in this fork: narration words through Azure, a capture
 without an API key, and a failed request's outcome have not been observed on
-any OS (macOS: not compiled; Windows: type-checked by cross compilation only;
-Linux: compiled and unit-tested, not run against ElevenLabs). Nothing was
+any OS (macOS: compiles, never run; Windows: type-checked by cross compilation
+only; Linux: compiled and unit-tested, not run against Azure). Nothing was
 re-verified after the 2026-12 merge.
 
 ## New With The 2026-12 Merge

@@ -104,7 +104,7 @@ fn app_model_switching_is_a_labs_toggle_on_macos_and_windows() {
 
 /// The select item for `language`: Don't switch comes first.
 fn item(language: &str) -> usize {
-    transcription_models::definition(TranscriptionModelId::ScribeV3)
+    transcription_models::definition(TranscriptionModelId::MaiTranscribe)
         .language_choices()
         .iter()
         .position(|code| *code == language)
@@ -130,7 +130,7 @@ fn a_mode_picks_its_language() {
     assert_eq!(
         speech(&rt, Some(0)),
         Some(KeyboardModelChoice {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: "de".into(),
         })
     );
@@ -157,7 +157,7 @@ fn a_mode_picks_its_language() {
     assert_eq!(
         speech(&rt, None),
         Some(KeyboardModelChoice {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: "de".into(),
         })
     );

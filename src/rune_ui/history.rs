@@ -303,7 +303,7 @@ impl HistoryPane {
                     inference_ms: 180,
                     total_ms: 640,
                     recording_bytes: 0,
-                    model: Some("Scribe v3".into()),
+                    model: Some("MAI-Transcribe-2.5".into()),
                     language: None,
                     text_ms: None,
                     versions: Vec::new(),

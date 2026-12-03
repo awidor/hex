@@ -389,7 +389,7 @@ mod tests {
     fn the_lab_gates_processing_before_the_audio_body_is_read() {
         let api = start(off());
         assert_eq!(
-            refused_transcription(&api, "/transcriptions?model=scribe_v3&process=global"),
+            refused_transcription(&api, "/transcriptions?model=mai_transcribe&process=global"),
             (403, r#"{"code":"processing-disabled"}"#.into())
         );
         let (id, owner) = created(&api);
@@ -406,7 +406,7 @@ mod tests {
     fn a_service_without_a_processor_answers_processing_unavailable() {
         let api = start(on_without_processor());
         assert_eq!(
-            refused_transcription(&api, "/transcriptions?model=scribe_v3&process=global"),
+            refused_transcription(&api, "/transcriptions?model=mai_transcribe&process=global"),
             (409, r#"{"code":"processing-unavailable"}"#.into())
         );
         let (id, owner) = created(&api);
@@ -421,7 +421,7 @@ mod tests {
         // missing processor is named first, not `processing-disabled`.
         let api = start(Processing::gated(None, || false));
         assert_eq!(
-            refused_transcription(&api, "/transcriptions?model=scribe_v3&process=global"),
+            refused_transcription(&api, "/transcriptions?model=mai_transcribe&process=global"),
             (409, r#"{"code":"processing-unavailable"}"#.into())
         );
         let (id, owner) = created(&api);
@@ -439,7 +439,7 @@ mod tests {
         let api = start(processing.clone());
         let _guard = gate(true, &processing).ok().flatten().unwrap();
         assert_eq!(
-            refused_transcription(&api, "/transcriptions?model=scribe_v3&process=global"),
+            refused_transcription(&api, "/transcriptions?model=mai_transcribe&process=global"),
             (429, r#"{"code":"queue-full"}"#.into())
         );
         let (id, owner) = created(&api);
@@ -465,7 +465,10 @@ mod tests {
         ] {
             let api = start(on());
             assert_eq!(
-                refused_transcription(&api, &format!("/transcriptions?model=scribe_v3&{query}")),
+                refused_transcription(
+                    &api,
+                    &format!("/transcriptions?model=mai_transcribe&{query}")
+                ),
                 (400, r#"{"code":"invalid-request"}"#.into()),
                 "{query}"
             );
@@ -523,7 +526,7 @@ mod tests {
         // An unprocessed upload gets past this lab untouched: without an API
         // key, the key is the first thing it is refused for.
         let api = start_with_key(on(), KeyGate::gated(|_| false));
-        let (status, body) = refused_transcription(&api, "/transcriptions?model=scribe_v3");
+        let (status, body) = refused_transcription(&api, "/transcriptions?model=mai_transcribe");
         assert_eq!(status, 409, "{body}");
         assert!(body.contains(r#""code":"api-key-missing""#), "{body}");
     }

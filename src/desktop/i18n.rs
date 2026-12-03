@@ -41,7 +41,6 @@ mod portuguese;
 mod routing;
 mod russian;
 mod screenshots;
-mod scribe;
 mod shortcut_paste;
 mod signature;
 mod speaker_names;
@@ -50,6 +49,7 @@ mod style;
 mod text_language;
 mod traditional_chinese;
 mod transcript_edits;
+mod transcription;
 mod turkish;
 mod voice_isolation;
 mod voice_remote;
@@ -358,7 +358,7 @@ pub(super) fn all_translations() -> impl Iterator<Item = &'static (&'static str,
     TRANSLATIONS
         .iter()
         .chain(meetings::TRANSLATIONS)
-        .chain(scribe::TRANSLATIONS)
+        .chain(transcription::TRANSLATIONS)
         .chain(mai::TRANSLATIONS)
         .chain(labs::TRANSLATIONS)
         .chain(meeting_audio_source::TRANSLATIONS)

@@ -28,8 +28,8 @@ pub fn live_chapters() -> bool {
     feature_on(Feature::LiveChapters)
 }
 
-/// Vocabulary biasing: the vocabulary's terms go to Scribe as keyterms,
-/// which ElevenLabs bills extra (read as each transcription is asked for).
+/// Vocabulary biasing: the vocabulary's terms go to MAI-Transcribe as a
+/// phrase list (read as each transcription is asked for).
 pub fn vocabulary_biasing() -> bool {
     feature_on(Feature::VocabularyBiasing)
 }
@@ -742,7 +742,7 @@ pub fn doubling_usage(
     settings: &crate::app_settings::AppSettings,
     include: impl Fn(Feature) -> bool,
 ) -> Option<Feature> {
-    if settings.scribe.final_text != crate::transcription::scribe::FinalText::Batch {
+    if settings.transcript.final_text != crate::transcription::settings::FinalText::Batch {
         return None;
     }
     [

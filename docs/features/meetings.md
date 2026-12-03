@@ -1,10 +1,9 @@
 # Meetings (beta)
 
 Record a call: Hex captures the other participants (system audio) and you
-(microphone) as separate tracks, sends the speech on both tracks to the
-selected model's service, ElevenLabs Scribe by default or MAI-Transcribe-2.5 on
-Azure ([Transcribe](#transcribe); below, "ElevenLabs" stands for whichever is
-selected), and saves a Markdown transcript with `You` and `Them` turns.
+(microphone) as separate tracks, sends the speech on both tracks to
+MAI-Transcribe-2.5 on the user's Azure resource ([Transcribe](#transcribe)),
+and saves a Markdown transcript with `You` and `Them` turns.
 Recording a meeting therefore sends the other participants' audio to that
 service too, under its retention policy
 ([cost and privacy](transcription.md#cost-and-privacy)); the WAVs,
@@ -17,9 +16,9 @@ lists where they differ. Since the 2026-12 merge, meetings also record on
 Linux (PipeWire monitor capture) and Windows (WASAPI loopback), as they did before it.
 
 Linked checks are locators unless an executed result is recorded below.
-Proof in this fork: the batch and realtime request paths were verified
-against the real ElevenLabs service once before the merge (2026-11-11), but
-no meeting chunk has been sent through a real recording. macOS code is not
+Proof in this fork: MAI's batch requests and diarization were probed against
+a real Azure resource (2026-12-03, `scripts/mai-probe.py`), but no meeting
+chunk has been sent through a real recording. macOS code is not
 compiled, Windows code is type-checked by cross compilation only, and Linux
 is compiled and unit-tested with fake transcribers and synthetic audio
 ([transcription.md](transcription.md#not-verified)). **The 2026-12 upstream
@@ -121,8 +120,8 @@ Live transcript scrolling                           // always on since the
         (follows_live_transcript in rune_ui/meetings.rs; not observed on a real call)
 ```
 
-Requires the selected model's API key (and, for Azure, its endpoint;
-[transcription.md](transcription.md#api-key)),
+Requires the Azure API key and endpoint
+([transcription.md](transcription.md#api-key-and-endpoint)),
 Microphone, and System Audio
 Recording (the "System Audio Recording Only" list under Privacy & Security ›
 Screen & System Audio Recording; `NSAudioCaptureUsageDescription`). Screen
@@ -132,7 +131,7 @@ Recording alone still works through the ScreenCaptureKit fallback. The opt-in is
 ([app_settings.rs](../../src/app_settings.rs) `MeetingSettings`). Recording
 refuses to start without either grant and asks macOS for System Audio Recording.
 Without an API key it refuses before any folder or audio exists, with
-"no ElevenLabs API key is set (Settings › General, or `hex key set`)"
+"no Azure API key is set (Settings › General, or `hex key set`)"
 (`require_api_key` in [meeting.rs](../../src/meeting.rs)); the same check
 stops an import, a pending final pass, and the debug `hex meeting transcribe`.
 No test covers the refusal.
@@ -265,7 +264,7 @@ monitor capture and pw-dump parsing by hand on Arch/niri before the merge;
 the capture adapter has since changed upstream (one pw-record per output,
 #1801) and that version has no hands-on record. In this fork Linux is compiled and unit-tested and Windows
 is type-checked by cross compilation only, never run. Not verified: a recorded
-call end to end on either OS, a meeting chunk sent to ElevenLabs, Windows
+call end to end on either OS, a meeting chunk sent to Azure, Windows
 loopback and session detection on hardware.
 
 ## Sub-features
@@ -782,7 +781,7 @@ picker is not exercised headlessly, and quitting at each mid-import moment is
 reasoned from the shared cleanup scope and `final.pending` rather than observed.
 The manifest flag, the empty microphone track, the Speaker label, and the lab
 default are unit-checked on every OS that can run them. An import is
-transcribed like a stopped recording: its audio is sent to ElevenLabs in the
+transcribed like a stopped recording: its audio is sent to Azure in the
 same chunks ([Transcribe](#transcribe)), and it is refused without an API key.
 
 Capture sources of a recording ([Record](#record)):
@@ -904,7 +903,7 @@ tried with a real pointer. A "Never offer" or "Always record" choice is saved an
 also written into the window's live settings. Upstream, on 2026-10-22, a signed build on a MacBook Pro
 showed the recording capsule (Open opened the meeting while it kept
 recording; Stop ended it) and the ready capsule (Copy copied the
-Markdown); the transcript behind them did not come from ElevenLabs. Before that day's fix the recording capsule never appeared: it
+Markdown); the transcript behind them did not come from a cloud service. Before that day's fix the recording capsule never appeared: it
 closed and reopened in one overlay batch, and the hide ran last. The offer,
 "left the call", "…" choices, and automatic-recording capsules remain unseen
 on screen. The ready and automatic-recording capsules' ✕ (#996) is checked by
@@ -951,8 +950,8 @@ Copy agent prompt (recording and ready capsules, no lab) // meetings.copy-live
 
 ### Transcribe
 
-Every chunk below that reaches speech level is uploaded to ElevenLabs
-(`scribe_v3`, [what is sent](transcription.md#what-is-sent-where)), from the
+Every chunk below that reaches speech level is uploaded to Azure
+(MAI-Transcribe-2.5, [what is sent](transcription.md#what-is-sent-where)), from the
 system track (the other participants) and the microphone track alike. Nothing
 is transcribed on this computer, and a meeting cannot be transcribed without
 a network connection and an API key.
@@ -965,7 +964,7 @@ While recording                                      // meetings.rolling
      ├── No pause by 10 s -> hard cut; next chunk repeats its last 2 s
      │   (so a chunk is at most 12 s of audio, and those 2 s are sent twice)
      └── Silent chunk (no 20 ms frame ≥ -60 dB) -> skipped, no request
-  -> Each chunk is one batch request (scribe_v3, word times), sent on the
+  -> Each chunk is one batch request (mai_transcribe, word times), sent on the
      dictation engine's thread, only while dictation is idle; meetings never
      open a live session
      ├── No 20 ms frame above -55 dBFS (MINIMUM_SPEECH_DB, DC removed)
@@ -973,10 +972,10 @@ While recording                                      // meetings.rolling
      ├── A dictation request or live session came first -> retried once idle
      ├── Language -> the one dictation uses when the chunk is sent
      │   (transcription.md#language)
-     ├── Leave out filler words, Numbers -> applied, as to every batch
-     │   request (transcription.md#scribe-settings)
-     └── Keyterms -> the shared vocabulary, only with Labs › Vocabulary
-         biasing on (transcription.md#vocabulary-as-keyterms)
+     ├── Leave out filler words -> applied, as to every batch request
+     │   (transcription.md#transcript-settings)
+     └── Phrase list -> the shared vocabulary, only with Labs › Vocabulary
+         biasing on (transcription.md#vocabulary-as-a-phrase-list)
   -> Timed words joined word by word at a shared word near each overlap's middle
      -> sentences (punctuation or a 600 ms pause)
   -> transcript.rolling.ndjson: per-track coverage line, then entries
@@ -1062,11 +1061,11 @@ without one, words starting before the middle belong to the earlier chunk.
 Repeated words (two to twelve) at the join are removed, and Stop publishes the
 words still waiting on a seam. Joining
 words rather than sentences keeps a sentence that runs across a hard cut whole.
-Scribe's word times at these seams are unobserved: the seam checks use
+MAI's word times at these seams are unobserved: the seam checks use
 synthetic words.
 
 Speechless chunks: speech models invent text for silence and noise, and
-ElevenLabs bills every second it is sent. Two level checks keep such chunks
+Azure bills every second it is sent. Two level checks keep such chunks
 on this computer; there is no voice-activity model. A chunk with no 20 ms
 frame at -60 dB or above (`SILENT_DB`) is skipped by the rolling worker and
 the copy path, and a chunk whose every full 20 ms frame stays at or below
@@ -1081,7 +1080,7 @@ is not addressed. Slow chunks (over 5 s from request to answer) are logged as
 `rolling meeting chunk was slow`.
 
 Cost: unmeasured. A recording sends up to two tracks, each hard-cut overlap
-twice, and a track rebuilt after Stop a second time, each billed by ElevenLabs
+twice, and a track rebuilt after Stop a second time, each billed by Azure
 ([cost and privacy](transcription.md#cost-and-privacy)). In-call text trails
 speech by one chunk (3 to 12 s), its request's round trip, and its settling;
 none of this has run against the real service.
@@ -1110,9 +1109,9 @@ Applied in: rolling snapshot (so every in-call view) and the final transcript
 Dropped counts are saved as `echo_suppressed_utterances` in the manifest.
 
 The word test and the sentence grouping read the words and word times
-Scribe returns for each chunk; the signal test reads only the two tracks'
+MAI returns for each chunk; the signal test reads only the two tracks'
 audio. The thresholds were tuned upstream on transcripts that did not come
-from ElevenLabs and have not been measured with Scribe's ([Gaps](#gaps)).
+from Azure and have not been measured with MAI's ([Gaps](#gaps)).
 
 Acoustic echo cancellation (Voice Processing IO) was evaluated, not adopted:
 it replaces ScreenCaptureKit's raw microphone with an AVAudioEngine/VPIO input,
@@ -1150,7 +1149,7 @@ Other checks:
 `distinct_or_distant_local_speech_is_kept`,
 `discontinuous_packets_are_placed_on_the_timeline`, and
 `streaming_resampler_matches_whole_buffer_conversion`. They use synthetic audio
-and transcripts from fake transcribers, never a request to ElevenLabs or real
+and transcripts from fake transcribers, never a request to Azure or real
 speaker echo.
 
 ### Save And Reuse
@@ -1342,7 +1341,7 @@ against a real Trash has been observed.
 
 ### Titles And Summary (Apple Intelligence)
 
-Notes are written from transcript text that ElevenLabs produced
+Notes are written from transcript text that Azure produced
 ([Transcribe](#transcribe)); "on this Mac" below describes only who writes the
 title and summary.
 
@@ -1610,7 +1609,7 @@ which persists recovered statuses), creates no index or cache on disk,
 transcribes nothing, and makes no network request. It never reads the exported Markdown in
 `~/Documents`, so SSH sessions need no Documents access. The server hands
 transcripts only to its MCP client's transport (stdio, or SSH); the audio
-behind them went to ElevenLabs when the meeting was transcribed.
+behind them went to Azure when the meeting was transcribed.
 
 Concurrency: a recorder holds `active.lock`; the server probes it with a
 read-only, non-blocking shared `flock` and releases it immediately. Held ->
@@ -1692,8 +1691,8 @@ Granola import: see [granola-import.md](../plans/granola-import.md).
   (transcript edits, microphone mute, indicator display, meeting audio
   source, radar, calendar menu, copy agent prompt, per-output Linux capture)
   are verified only by unit tests so far.
-- No meeting chunk was ever sent to ElevenLabs. Chunk transcription against
-  the real service, its round trip, what a meeting costs, Scribe's word times
+- No meeting chunk was ever sent to Azure. Chunk transcription against
+  the real service, its round trip, what a meeting costs, MAI's word times
   at chunk seams and in echo suppression, and how long a dictation waits
   behind a chunk request are all unmeasured. macOS: not compiled; Windows:
   type-checked by cross compilation only; Linux: compiled and unit-tested
@@ -1724,8 +1723,8 @@ Granola import: see [granola-import.md](../plans/granola-import.md).
   and on hailmary's Metal), not on a Mac screen; the capsules have no golden.
 - Echo thresholds were tuned upstream on two speaker-mode calls (2026-10-15
   and 2026-10-16), with six hand-labeled utterances the user spoke, on
-  transcripts that did not come from ElevenLabs; they are unmeasured with
-  Scribe's words, and other rooms, external speakers, and Bluetooth are
+  transcripts that did not come from Azure; they are unmeasured with
+  MAI's words, and other rooms, external speakers, and Bluetooth are
   unmeasured. Real
   NSFileManager trashing and the native rename field are unexercised in the app.
 - The short-chunk rolling transcript has not run in a real call yet.

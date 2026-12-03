@@ -38,7 +38,7 @@ hex
 │   └── start|toggle --raw         paste the transcript as heard, skipping the Output steps
 ├── paste-last                     paste the last dictation (Option-Shift-V); refused while recording
 ├── typed-text                     Labs › Transform typed text (Linux): replace the focused field's text
-├── transcribe <file> [--model <id>] [--language L]  Labs › Transcribe files: print a WAV file's transcript
+├── transcribe <file> [--model <id>] [--language L]  print an audio or video file's transcript
 ├── meetings
 │   ├── record [--title T]         as the menu bar's Record Meeting; needs meetings.enabled
 │   ├── stop                       Stop & Transcribe
@@ -49,17 +49,17 @@ hex
 │   ├── get <key|prefix>           one setting, or every key under a prefix (`meetings`)
 │   └── set <key> <value>
 ├── model
-│   ├── list                       both models (scribe_v3, mai_transcribe), which is selected, and each key's state
-│   ├── use <model> [--language L]  choose the model and its language (an ISO 639 code, or auto)
-│   ├── switch                     swap model and language with the saved other ones, as the Labs shortcut does
+│   ├── list                       the model (mai_transcribe), its language, and the key's state
+│   ├── use <model> [--language L]  choose the language (one of MAI's codes, or auto)
+│   ├── switch                     swap the language with the saved other one, as the Labs shortcut does
 │   ├── status                     model, language, API key, and where audio goes; runs in this process
-│   ├── check                      ask the selected model's service whether it accepts the key
-│   └── transcribe <wav> [--language L]  send a WAV file to the selected model's service and print the text
-├── key [--provider elevenlabs|azure]  every subcommand; ElevenLabs unless named
-│   ├── set [KEY|-]                save the service's API key (from standard input unless given)
+│   ├── check                      ask Azure whether it accepts the key
+│   └── transcribe <wav> [--language L]  send a WAV file to Azure and print the text
+├── key
+│   ├── set [KEY|-]                save the Azure API key (from standard input unless given)
 │   ├── status                     where the key comes from and its last four characters; never the key
-│   ├── clear                      remove the saved key (ELEVENLABS_API_KEY / AZURE_SPEECH_API_KEY is left alone)
-│   └── check                      ask the service whether it accepts the key; sends no audio
+│   ├── clear                      remove the saved key (AZURE_SPEECH_API_KEY is left alone)
+│   └── check                      ask Azure whether it accepts the key; sends no audio
 ├── commands
 │   ├── init                       create ~/.config/hex (local, no running Hex needed)
 │   └── check                      validate ~/.config/hex/hex.config.ts transformations
@@ -148,9 +148,9 @@ records or finishes, it answers done but the listener drops the job.
 selected dictation model, or the one `--model` names; `--language` picks a
 language the model supports. The file is read here in pieces of at most 30 s
 (the shared pieces reader detects the container from its contents, so the
-common audio and video formats work), and every piece is sent to that model's
-service (ElevenLabs or Azure); without its API key (or, for Azure, an endpoint)
-the command is refused before anything is uploaded. With Hex
+common audio and video formats work), and every piece is sent to Azure;
+without the API key or an endpoint the command is refused before anything is
+uploaded. With Hex
 running, each piece goes to its local API's `POST /transcriptions` and queues
 behind any dictation; with Hex stopped, this process transcribes it directly,
 as `hex model transcribe` always does. An unreadable or damaged file is
@@ -160,39 +160,36 @@ memory. It never pastes, records History, or runs mode processing. With
 `--json` the reply is the same `transcript` status `dictation stop --print`
 uses.
 
-`hex models` is an alias for `hex model`. There are two models: `scribe_v3`
-(ElevenLabs Scribe, the default) and `mai_transcribe` (Microsoft's
-MAI-Transcribe-2.5 on your own Azure resource); any other id answers
-`unknown-model`. The selected model decides which service receives the audio;
-Hex never falls back from one to the other. `model use` sets the model and the
-language it is told to expect, and `auto` lets it detect the language; a
+`hex models` is an alias for `hex model`. There is one model:
+`mai_transcribe` (Microsoft's MAI-Transcribe-2.5 on your own Azure resource);
+any other id, `scribe_v3` included, answers `unknown-model`. `model use` sets
+the language it is told to expect, and `auto` lets it detect the language; a
 language the model doesn't take is refused. Nothing is downloaded or
-installed, and every transcription sends audio to the selected service.
-MAI-Transcribe-2.5 also needs the Azure resource's endpoint:
+installed, and every transcription sends audio to Azure. It needs the Azure
+resource's endpoint:
 `hex settings set mai.endpoint <name-or-url>` (or `AZURE_SPEECH_ENDPOINT`),
 and live text uses the resource's deployment named by
 `mai.streaming_deployment` (empty means `MAI-Transcribe-2-Streaming`).
 `model list`, `status`, `check`, and `transcribe` run in this
 process and need no running Hex; `model use` goes through the running Hex, and
 edits `settings.json` itself when none is running. `model switch` needs a running Hex.
-JSON replies name each model's service in an additive `provider` field
-(`elevenlabs` or `azure`); `CONTROL_VERSION` is unchanged.
+`CONTROL_VERSION` 8 removed the `provider` field the two-service builds put
+in model and key replies.
 
 `hex key` runs in this process on every OS. The running Hex reads the key for
 each request, so a key saved or cleared here applies to its next dictation
 without a restart. `key set` reads the key from standard input unless one is
 given as an argument (`hex key set < key.txt`, or run it and paste); an argument
-ends up in your shell history. `--provider azure` acts on the Azure key
-instead of the ElevenLabs one. The key is saved to the owner-only file
-`elevenlabs.key` (or `azure-speech.key`) in Hex's data folder and is never
-printed. `ELEVENLABS_API_KEY` (or `AZURE_SPEECH_API_KEY`) wins over the saved
+ends up in your shell history. The key is saved to the owner-only file
+`azure-speech.key` in Hex's data folder and is never printed (an
+`elevenlabs.key` left by an older build is never read).
+`AZURE_SPEECH_API_KEY` wins over the saved
 key for the process that has it in its environment; on Linux that is not the
 background service (see [linux.md](linux.md)). `key check` and `model check`
 exit 1 with `api-key-missing`, `api-key-invalid`, `api-key-permission` (a real
-key without access: Speech to Text for ElevenLabs, the resource for Azure),
-`endpoint-missing` (Azure: no usable endpoint is set), `endpoint-not-found`
-(Azure: nothing answers at that endpoint), or the reason the service could not
-be reached. JSON from `key status` names the service in `provider`. See
+key without access to the resource), `endpoint-missing` (no usable endpoint
+is set), `endpoint-not-found` (nothing answers at that endpoint), or the
+reason Azure could not be reached. See
 [features/transcription.md](features/transcription.md).
 
 `vocabulary` edits the [shared vocabulary](features/vocabulary.md) through the
@@ -298,10 +295,10 @@ transcript (`{"transcript": "…", "durationMs": …}`) or a code such as
 Requests are flat objects tagged by `command` (kebab-case):
 
 ```json
-{"version": 5, "command": "meeting-record", "title": "Design sync"}
-{"version": 5, "command": "settings-set", "key": "sound_effects", "value": "off"}
-{"version": 5, "command": "dictation", "action": "start"}
-{"version": 5, "command": "dictation", "action": "stop", "print": true}
+{"version": 8, "command": "meeting-record", "title": "Design sync"}
+{"version": 8, "command": "settings-set", "key": "sound_effects", "value": "off"}
+{"version": 8, "command": "dictation", "action": "start"}
+{"version": 8, "command": "dictation", "action": "stop", "print": true}
 ```
 
 ```ts
@@ -330,29 +327,30 @@ it sends the WAV itself to `POST /transcriptions` (see Transport above).
 Replies are tagged by `status`:
 
 ```json
-{"version": 5, "status": "done", "message": "Recording “Design sync”; …", "changed": true}
-{"version": 5, "status": "error", "code": "feature-off", "message": "Meetings are off; …"}
-{"version": 5, "status": "settings", "settings": [{"key": "sound_effects", "value": true,
+{"version": 8, "status": "done", "message": "Recording “Design sync”; …", "changed": true}
+{"version": 8, "status": "error", "code": "feature-off", "message": "Meetings are off; …"}
+{"version": 8, "status": "settings", "settings": [{"key": "sound_effects", "value": true,
   "kind": "bool", "writable": true, "about": "Play recording and error tones"}]}
-{"version": 5, "status": "models", "models": [{"id": "scribe_v3", "name": "Scribe v3",
-  "live": "scribe_v3_live", "selected": true, "language": "auto",
+{"version": 8, "status": "models", "models": [{"id": "mai_transcribe",
+  "name": "MAI-Transcribe-2.5", "live": "MAI-Transcribe-2-Streaming",
+  "selected": true, "language": "auto",
   "api_key": {"source": "saved", "redacted": "••••abcd"},
-  "api_url": "https://api.elevenlabs.io"}]}
-{"version": 5, "status": "vocabulary", "entries": [{"term": "OpenCode",
+  "api_url": "https://hex-sweden.cognitiveservices.azure.com"}]}
+{"version": 8, "status": "vocabulary", "entries": [{"term": "OpenCode",
   "sounds_like": ["open code"]}, {"term": "Rune"}]}
-{"version": 5, "status": "scrawl-capture", "changed": true, "state": "idle",
+{"version": 8, "status": "scrawl-capture", "changed": true, "state": "idle",
   "bundle": "…/captures/1792933491953.scrawl", "elapsed_ms": null,
   "finishing": ["…/captures/1792933491953.scrawl"], "last": null}
-{"version": 5, "status": "scrawl-captures", "captures": [{"id": "1792933491953.scrawl",
+{"version": 8, "status": "scrawl-captures", "captures": [{"id": "1792933491953.scrawl",
   "bundle": "…", "created_at_ms": 1792933491953, "duration_ms": 4000, "mode": "window",
   "app": "Brave", "words": 12, "sent_to": {"session": "ses_…", "title": "Hex"},
   "queued": false}]}
-{"version": 5, "status": "scrawl-capture-detail", "id": "…", "…": "the list's fields",
+{"version": 8, "status": "scrawl-capture-detail", "id": "…", "…": "the list's fields",
   "window_title": "…", "transcript": "…", "note": null, "missing_transcript": null,
   "marks": 2, "keyframes": 3, "video": "…/video.mp4", "audio": null,
   "contact_sheet": "…/contact-sheet.jpg"}
-{"version": 5, "status": "scrawl-capture-route", "explanation": "Capture   …"}
-{"version": 5, "status": "transcript", "text": "Ship it."}
+{"version": 8, "status": "scrawl-capture-route", "explanation": "Capture   …"}
+{"version": 8, "status": "transcript", "text": "Ship it."}
 ```
 
 `done.changed` is `false` when the command found things already so ("Already
@@ -364,12 +362,12 @@ recording", "The window isn't open"). Setting `kind` is one of `bool`,
 
 ```json
 {
-  "version": 5, "status": "status",
+  "version": 8, "status": "status",
   "app_version": "2.3.1", "pid": 31708, "memory_footprint_bytes": 412000000,
   "listener": {"running": true, "status": "Listening"},
   "capture": {"state": "idle", "recording": null, "pending_jobs": 0},
   "meeting": {"state": "recording", "title": "Design sync", "elapsed_seconds": 723},
-  "model": {"id": "scribe_v3", "name": "Scribe v3", "language": "auto",
+  "model": {"id": "mai_transcribe", "name": "MAI-Transcribe-2.5", "language": "auto",
             "api_key": {"source": "saved", "redacted": "••••abcd"}, "error": null},
   "features": {"meetings": true, "release_microphone_while_idle": false,
                "history_retention": "week"},
@@ -409,12 +407,12 @@ invalid-value          the value doesn't parse or is out of range
 confirmation-required  clears history; pass --yes
 shortcut-in-use        another Hex shortcut already uses that binding
 not-found              no such capture, or it has no scrawl.json yet
-unknown-model          any model id but `scribe_v3` and `mai_transcribe`
-api-key-missing        the selected service has no API key (`hex key set [--provider azure]`)
-api-key-invalid        the service does not know the key
-api-key-permission     the key is real but lacks access (Speech to Text; the Azure resource)
-endpoint-missing       `hex key check --provider azure` with no usable Azure endpoint
-endpoint-not-found     `hex key check --provider azure`: nothing answers at the endpoint
+unknown-model          any model id but `mai_transcribe`
+api-key-missing        no Azure API key is set (`hex key set`)
+api-key-invalid        Azure does not know the key
+api-key-permission     the key is real but lacks access to the resource
+endpoint-missing       `hex key check` with no usable Azure endpoint
+endpoint-not-found     `hex key check`: nothing answers at the endpoint
 feature-off            the command needs an opt-in that is off (Meetings)
 disabled               a Labs toggle the command needs is off (the message names it)
 not-ready              Hex is waiting for setup (permissions or the API key)
@@ -442,8 +440,8 @@ an unsaved edit.
 On macOS, Windows, and Linux on X11, `keyboard_model_switching.enabled` opts
 into switching the transcription language on keyboard input-source changes.
 The JSON setting `keyboard_model_switching.mappings` maps enabled input-source
-IDs to a language (the model is always `scribe_v3`), for example
-`{"com.apple.keylayout.Spanish":{"model":"scribe_v3","language":"es"}}`.
+IDs to a language (the model is always `mai_transcribe`), for example
+`{"com.apple.keylayout.Spanish":{"model":"mai_transcribe","language":"es"}}`.
 Source IDs are macOS input-source IDs, Windows keyboard layout handles
 (`04190419` for Russian), or X11 XKB layouts (`ru`, `de(neo)`). Omit a source
 for "Don't switch". Enabling or editing the active
@@ -454,7 +452,7 @@ observe input-source changes or show these controls.
 On macOS and Windows, `labs.app_model_switching` opts into switching the
 transcription language per dictation mode. Each mode, Global included, may
 carry `speech`, the language to transcribe in, for example
-`{"model":"scribe_v3","language":"es"}` in
+`{"model":"mai_transcribe","language":"es"}` in
 `dictation_processing.default_mode` or `dictation_processing.modes[]`; omit it
 for "Don't switch". When the app in front changes, Hex matches the mode by
 application, waits 300 ms, then applies its language as a manual choice
@@ -516,14 +514,13 @@ support this lab.
   region shows Traditional Chinese; other Chinese locales show Simplified.
 - `updates.channel` is kept from upstream and has no effect: this fork has
   no update channel and never checks for, downloads, or installs an update.
-- `transcription.language` takes an ISO 639-1 or 639-3 code, or `auto`;
-  `transcription.model` takes `scribe_v3` or `mai_transcribe`.
-- `scribe.final_text` takes `batch` (the whole clip is transcribed by the
-  selected model at release; the default) or `live` (the realtime session's
-  text is pasted, with the whole clip as the fallback); it applies to both
-  models. `scribe.no_verbatim` (`on`/`off`) has the service leave out filler
-  words and false starts (both models' batch requests). `scribe.numbers_format`
-  takes `auto`, `digits`, or `words` (Scribe only).
+- `transcription.language` takes one of MAI-Transcribe's language codes, or
+  `auto`; `transcription.model` takes only `mai_transcribe`.
+- `transcript.final_text` takes `batch` (the whole clip is transcribed by the
+  batch model at release; the default) or `live` (the realtime session's
+  text is pasted, with the whole clip as the fallback). `transcript.clean`
+  (`on`/`off`) has MAI leave out filler words and false starts (batch
+  requests). They replace the Scribe builds' `scribe.*` keys.
 - `mai.endpoint` is the Azure resource MAI-Transcribe-2.5 runs on: its name
   (`hex-sweden`) or an endpoint such as
   `https://hex-sweden.cognitiveservices.azure.com`; an address Hex can't send
@@ -598,7 +595,7 @@ fails when a new persisted setting has no key here.
 
 ## Compatibility
 
-`CONTROL_VERSION` is 4. A change that breaks a request or reply shape
+`CONTROL_VERSION` is 8. A change that breaks a request or reply shape
 increments it; adding a command, an optional request field, or a reply field
 does not. A `hex` from a different version gets `version-mismatch`; use the
 `hex` inside the running Hex.app, or restart Hex after updating. Version 2
@@ -608,3 +605,6 @@ removed `permissions.input_monitoring` from the status reply; version 3 removed
 `features.commands`, and `features.command_model`; version 5 (this fork)
 removed the model install, cancel, and preparation commands and fields, and
 the `model` reply now carries `language` and `api_key` (see `status` above).
+Versions 6 and 7 came from upstream (6 removed the playground). Version 8
+(this fork) removed the `provider` field of model and key replies, with
+ElevenLabs Scribe.

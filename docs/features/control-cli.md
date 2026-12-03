@@ -6,7 +6,7 @@ Agent or terminal                                  // control.cli; every OS
 │   OS can't do it -> unsupported at runtime, exit 1
 ├── hex status [--json] -> Listener, capture, meeting, model, features,
 │   permissions, window, update, version, pid, memory
-│   ├── model -> scribe_v3, its language, and the API key by source and last
+│   ├── model -> mai_transcribe, its language, and the API key by source and last
 │   │   four characters (none set -> the listener reads "API key required")
 │   ├── update -> "current" ("unavailable" in a test build or with
 │   │   HEX_DISABLE_UPDATES=1): no build updates itself
@@ -50,18 +50,17 @@ Agent or terminal                                  // control.cli; every OS
 │   ├── Setup gates the listener -> not-ready
 │   └── Recording, a pending start, or a capture still finishing -> done,
 │       but the listener drops the job: no keys are sent and no state changes
-├── hex transcribe <file> [--model scribe_v3|mai_transcribe] [--language <code|auto>]
+├── hex transcribe <file> [--model mai_transcribe] [--language <code|auto>]
 │   ├── Reads WAV, M4A/MP4/MOV (AAC, ALAC), CAF, AIFF, MP3, FLAC, Ogg and
-│   │   WebM, in pieces of at most 30 s; every piece is sent to the model's
-│   │   service (ElevenLabs, or Azure for mai_transcribe)
+│   │   WebM, in pieces of at most 30 s; every piece is sent to Azure
 │   │   (transcription.md#file-transcription); always available, no lab gate
 │   ├── A file that is not media, or a truncated one -> refused before any
 │   │   transcription
-│   ├── A model other than scribe_v3 -> refused; a language that is not an
-│   │   ISO 639 code or auto -> refused; default: the saved language
+│   ├── A model other than mai_transcribe -> refused; a language MAI can't
+│   │   be told, or not auto -> refused; default: the saved language
 │   ├── Hex running -> piece by piece through its local API, each piece
 │   │   queued behind any dictation; stdout gets the joined transcript
-│   ├── Hex stopped -> sent from this process with the saved Scribe settings;
+│   ├── Hex stopped -> sent from this process with the saved transcript settings;
 │   │   no key -> api-key-missing before anything is uploaded
 │   └── No speech -> no-speech, exit 4; nothing pasted, kept, or processed
 ├── hex meetings record [--title] | stop | copy-last | delete <id>
@@ -76,38 +75,37 @@ Agent or terminal                                  // control.cli; every OS
 │   ├── Shortcut conflict -> refused, as the window's recorder would
 │   └── apply <file|-> -> a JSON object of key: value, all or none
 │       ├── Undeclared settings keep their values; dependent keys in any order
-│       ├── transcription.language -> the language Scribe is told to expect;
-│       │   transcription.model takes scribe_v3 or mai_transcribe (both read-only to set)
+│       ├── transcription.language -> the language MAI is told to expect;
+│       │   transcription.model takes only mai_transcribe
 │       ├── Hex running -> SettingsApply: saved and adopted live, like set
 │       └── Hex stopped -> written to settings.json under the service lock
 │           (Linux); a Hex holding it is waited for (≤ 35 s) instead
-├── hex model list | use <scribe_v3|mai_transcribe> [--language <code|auto>]
+├── hex model list | use <mai_transcribe> [--language <code|auto>]
 │   | switch | status | check | transcribe <wav> [--language <code|auto>]
 │   │                                                // alias: hex models
-│   ├── Two models: scribe_v3 (ElevenLabs Scribe, the default) and
-│   │   mai_transcribe (MAI-Transcribe-2.5 on the user's Azure resource);
-│   │   nothing is downloaded or installed (transcription.md#language)
-│   ├── list -> the running Hex's answer (both models, which is selected,
-│   │   and each one's API key and service, as `provider`); none running ->
+│   ├── One model: mai_transcribe (MAI-Transcribe-2.5 on the user's Azure
+│   │   resource); nothing is downloaded or installed (transcription.md#language)
+│   ├── list -> the running Hex's answer (the model, its language, and the
+│   │   API key; CONTROL_VERSION 8 dropped `provider`); none running ->
 │   │   what this process would use
 │   ├── use -> sets the model and language; the running Hex applies it to its next
 │   │   dictation; none running -> saved to settings.json here; without
 │   │   --language the saved one stays
 │   ├── status -> the saved selection, this process's API key, and where
 │   │   audio is sent; runs here, with or without Hex
-│   ├── check -> hex key check for the selected model's service
-│   └── transcribe -> sends the WAV to the selected model's service from this process and
+│   ├── check -> hex key check
+│   └── transcribe -> sends the WAV to Azure from this process and
 │       prints the text; no speech -> exit 4; the retry for a kept failed
 │       clip (transcription.md#kept-failed-clips)
-├── hex key set [KEY | -] | status | clear | check [--provider elevenlabs|azure]
-│   │                                                // transcription.md#api-key
-│   ├── --provider azure -> the Azure key (azure-speech.key, AZURE_SPEECH_API_KEY);
-│   │   check also needs the endpoint: endpoint-missing, endpoint-not-found
+├── hex key set [KEY | -] | status | clear | check
+│   │                                   // transcription.md#api-key-and-endpoint
+│   ├── The Azure key (azure-speech.key, AZURE_SPEECH_API_KEY); check also
+│   │   needs the endpoint: endpoint-missing, endpoint-not-found
 │   ├── Run in this process; the running Hex reads the key for each request,
 │   │   so a change applies to its next dictation without a restart
 │   ├── The key is never printed: only its source and last four characters
-│   └── check -> asks ElevenLabs whether it takes the key; no audio, no quota;
-│       exit 1 when no key is set, it is refused, or ElevenLabs can't be reached
+│   └── check -> asks Azure whether it takes the key; no audio, no quota;
+│       exit 1 when no key is set, it is refused, or Azure can't be reached
 ├── hex window show [pane] | hide
 │   ├── settings -> the General pane (status window.pane stays "settings")
 │   ├── meetings pane with Meetings off -> the pane's opt-in card
@@ -129,7 +127,7 @@ the local API's owner-only discovery file and the bearer-authenticated
 so they never compete with the running app for its files. Opt-ins stay
 explicit settings: no command turns Meetings on as a side effect.
 
-`hex transcribe` reaches the running Hex without `/control`: it decodes the file here into pieces of at most 30 s, then POSTs each piece to the same discovery file's `/transcriptions` route, and the running app sends it to ElevenLabs queued behind dictation. There is no lab gate on the command anymore: upstream's file-transcription lab now covers only the window's drop target (Labs › Transcribe dropped audio, transcription.md#file-transcription).
+`hex transcribe` reaches the running Hex without `/control`: it decodes the file here into pieces of at most 30 s, then POSTs each piece to the same discovery file's `/transcriptions` route, and the running app sends it to Azure queued behind dictation. There is no lab gate on the command anymore: upstream's file-transcription lab now covers only the window's drop target (Labs › Transcribe dropped audio, transcription.md#file-transcription).
 
 On Linux and Windows `control::host::answer` carries every command out through
 the OS's adapter (`linux::app::LinuxControl`, `windows::rune::WindowsControl`):
@@ -190,7 +188,7 @@ the quit refusal, printing stops, `model use`
 `linux::tests` parse the shared tree beside Linux's own commands;
 `rune_ui::platform::parity_tests` fail when a capability differs across OSes
 without a recorded reason; `settings_name_real_capabilities_and_keys` checks
-the settings-to-capability table; `control::cli::transcribe::tests` cover a file that is not media and a truncated file refused before any transcription, the selected model and language, only `scribe_v3` and `mai_transcribe` being nameable, each with its own languages, pieces joining with one space, a keyless run here refused before any upload, and no speech as exit 4.
+the settings-to-capability table; `control::cli::transcribe::tests` cover a file that is not media and a truncated file refused before any transcription, the selected model and language, only `mai_transcribe` being nameable, with its own languages, pieces joining with one space, a keyless run here refused before any upload, and no speech as exit 4.
 
 Observed upstream (Oct 30, apollo, an isolated data root and `hex service`
 without a display): vocabulary add/list/remove, history clear, window hide,
@@ -204,4 +202,4 @@ has no end-to-end test. A CLI volume change does not preview a tone as the windo
 permission prompts, calendar connection, and meeting deletion or renaming have
 no command. Linux and Windows dictation through the CLI has not run with a
 microphone, and meeting recording through the CLI has not run on Linux or
-Windows. `hex model transcribe` and `hex key check` were run against the real ElevenLabs service once before the merge (2026-11-11, transcription.md#verified-against-elevenlabs); `hex transcribe` on a media file was not. **The 2026-12 upstream merge is unverified: the full test suite is still being fixed and no command has run against a live post-merge app.**
+Windows. `hex key check`'s request and MAI's batch request were probed against a real Azure resource by `scripts/mai-probe.py` (2026-12-03, transcription.md#verified-against-azure); `hex transcribe` on a media file was not run. **The 2026-12 upstream merge is unverified: the full test suite is still being fixed and no command has run against a live post-merge app.**

@@ -1234,12 +1234,12 @@ mod tests {
         .unwrap()
         .settings;
         assert!(settings.labs.app_model_switching);
-        let modes = r#"[{"name":"Spanish","applications":["Notes"],"speech":{"model":"scribe_v3","language":"es"}}]"#;
+        let modes = r#"[{"name":"Spanish","applications":["Notes"],"speech":{"model":"mai_transcribe","language":"es"}}]"#;
         let change = apply(&settings, "dictation_processing.modes", modes, &rules()).unwrap();
         assert_eq!(
             change.settings.dictation_processing.modes[0].speech,
             Some(crate::app_settings::KeyboardModelChoice {
-                model: crate::transcription::models::TranscriptionModelId::ScribeV3,
+                model: crate::transcription::models::TranscriptionModelId::MaiTranscribe,
                 language: "es".into(),
             })
         );
@@ -1252,13 +1252,13 @@ mod tests {
                 .speech
                 .as_ref()
                 .map(|speech| (speech.model.as_str(), speech.language.as_str())),
-            Some(("scribe_v3", "ja"))
+            Some(("mai_transcribe", "ja"))
         );
         let invalid =
-            r#"[{"name":"Japanese","speech":{"model":"scribe_v3","language":"japanese"}}]"#;
+            r#"[{"name":"Japanese","speech":{"model":"mai_transcribe","language":"japanese"}}]"#;
         assert!(
             apply(&settings, "dictation_processing.modes", invalid, &rules()).is_err(),
-            "a language Scribe can't be told was accepted"
+            "a language MAI-Transcribe can't be told was accepted"
         );
     }
 
@@ -1276,7 +1276,7 @@ mod tests {
         let change = apply(
             &settings,
             "keyboard_model_switching.mappings",
-            r#"{"com.apple.keylayout.Spanish":{"model":"scribe_v3","language":"es"}}"#,
+            r#"{"com.apple.keylayout.Spanish":{"model":"mai_transcribe","language":"es"}}"#,
             &rules(),
         )
         .unwrap();
@@ -1287,15 +1287,15 @@ mod tests {
                 .mappings
                 .get("com.apple.keylayout.Spanish"),
             Some(&crate::app_settings::KeyboardModelChoice {
-                model: crate::transcription::models::TranscriptionModelId::ScribeV3,
+                model: crate::transcription::models::TranscriptionModelId::MaiTranscribe,
                 language: "es".into(),
             })
         );
         for invalid in [
-            r#"{"Spanish":"scribe_v3"}"#,
-            r#"{"Spanish":{"model":"scribe_v3"}}"#,
-            r#"{"Spanish":{"model":"scribe_v3","language":"spanish"}}"#,
-            r#"{"ABC":{"model":"scribe_v3","language":"en-US"}}"#,
+            r#"{"Spanish":"mai_transcribe"}"#,
+            r#"{"Spanish":{"model":"mai_transcribe"}}"#,
+            r#"{"Spanish":{"model":"mai_transcribe","language":"spanish"}}"#,
+            r#"{"ABC":{"model":"mai_transcribe","language":"en-US"}}"#,
         ] {
             assert!(
                 apply(
@@ -1378,7 +1378,7 @@ mod tests {
         }
         // The selection is set with `hex model use` or `settings apply`.
         for (key, value) in [
-            ("transcription.model", "scribe_v3"),
+            ("transcription.model", "mai_transcribe"),
             ("transcription.language", "de"),
         ] {
             let error = apply(&settings, key, value, &rules()).unwrap_err();
@@ -2081,9 +2081,8 @@ mod tests {
             &values(
                 r#"{"double_tap_only": true, "double_tap_lock": true,
                     "dictation_hotkey": "option+space", "sound_effect_volume": 0.4,
-                    "microphone": null, "transcription.model": "scribe_v3",
-                    "transcription.language": "de", "scribe.numbers_format": "words",
-                    "scribe.no_verbatim": true}"#,
+                    "microphone": null, "transcription.model": "mai_transcribe",
+                    "transcription.language": "de", "transcript.clean": true}"#,
             ),
             &rules(),
         )
@@ -2094,28 +2093,28 @@ mod tests {
             "option+space"
         );
         assert_eq!(change.settings.sound_effect_volume, 0.4);
-        assert_eq!(change.settings.transcription.model.as_str(), "scribe_v3");
-        assert_eq!(change.settings.transcription.language, "de");
         assert_eq!(
-            change.settings.scribe.numbers_format,
-            crate::transcription::scribe::NumbersFormat::Words
+            change.settings.transcription.model.as_str(),
+            "mai_transcribe"
         );
-        assert!(change.settings.scribe.no_verbatim);
+        assert_eq!(change.settings.transcription.language, "de");
+        assert!(change.settings.transcript.clean);
         // The language alone is enough: there is one model.
         let language = apply_all(
             &settings,
-            &values(r#"{"transcription.language": "yue"}"#),
+            &values(r#"{"transcription.language": "fr"}"#),
             &rules(),
         )
         .unwrap();
-        assert_eq!(language.settings.transcription.language, "yue");
+        assert_eq!(language.settings.transcription.language, "fr");
 
         for refused in [
             r#"{"sound_effects": false, "no_such_setting": 1}"#,
             r#"{"sound_effects": false, "sound_effect_volume": 7}"#,
             r#"{"transcription.model": "no_such_model"}"#,
             r#"{"transcription.language": "cantonese"}"#,
-            r#"{"sound_effects": false, "scribe.final_text": "both"}"#,
+            r#"{"transcription.model": "scribe_v3"}"#,
+            r#"{"sound_effects": false, "transcript.final_text": "both"}"#,
         ] {
             assert!(apply_all(&settings, &values(refused), &rules()).is_err());
         }

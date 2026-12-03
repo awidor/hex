@@ -204,7 +204,7 @@ mod tests {
                 .map(|mut mode| {
                     mode.speech = Some(crate::app_settings::KeyboardModelChoice {
                         language: mode.name.clone(),
-                        model: crate::transcription::models::TranscriptionModelId::ScribeV3,
+                        model: crate::transcription::models::TranscriptionModelId::MaiTranscribe,
                     });
                     mode
                 })
@@ -389,7 +389,7 @@ mod tests {
         use crate::app_settings::KeyboardModelChoice;
         use crate::transcription::models::TranscriptionModelId;
         let choice = |language: &str| KeyboardModelChoice {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: language.into(),
         };
         let settings = DictationProcessingSettings {

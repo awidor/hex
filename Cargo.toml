@@ -88,12 +88,12 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 unicode-normalization = "0.1.25"
 url = "2.5.8"
 zeroize = "1.9.0"
-# Hex's HTTPS (`net`): Scribe requests, update checks, and transformation
+# Hex's HTTPS (`net`): MAI requests, update checks, and transformation
 # scripts' `fetch`, over the platform's TLS and trusted roots.
 # `native-tls`, not `native-tls-no-default`: ureq 3.4 checks the former's
 # name and panics on any https request without it.
 ureq = { version = "3.4.2", default-features = false, features = ["native-tls"] }
-# The realtime Scribe session (`transcription::scribe::live`): a blocking
+# The realtime MAI session (`transcription::realtime`): a blocking
 # WebSocket over the same platform TLS, driven by one thread of its own.
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake", "native-tls"] }
 # Realtime audio chunks travel as base64 text.

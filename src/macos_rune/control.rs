@@ -898,7 +898,7 @@ mod tests {
             started_at: 0,
         };
         let selection = TranscriptionSelection {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: "de".into(),
         };
         runtime.handle(super::use_request(selection.clone()));

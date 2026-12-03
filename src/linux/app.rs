@@ -1527,7 +1527,7 @@ mod tests {
         let mut settings = AppSettings {
             model_switch_hotkey: Some(binding.clone()),
             model_switch_other: Some(KeyboardModelChoice {
-                model: TranscriptionModelId::ScribeV3,
+                model: TranscriptionModelId::MaiTranscribe,
                 language: "en".into(),
             }),
             ..AppSettings::default()

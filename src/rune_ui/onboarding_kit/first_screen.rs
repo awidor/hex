@@ -1,5 +1,5 @@
 //! Quiet notes at the foot of the first run's window: that what you dictate
-//! is sent to ElevenLabs, where Hex asks for the key and for the
+//! is sent to Microsoft, where Hex asks for the key and for the
 //! microphone, and why macOS shows the mic as on, from the practice on.
 
 use rune::{El, Icon, TextStyle, Transition, col, icon, row, text};
@@ -24,7 +24,7 @@ pub(super) fn note(p: Paint, s: &Onboard) -> Option<El> {
             marked(
                 p,
                 &glyphs::MIC,
-                tr("Audio you dictate is sent to ElevenLabs for transcription"),
+                tr("Audio you dictate is sent to Microsoft for transcription"),
             ),
         )),
         Step::Try | Step::TryHearing | Step::TryHeard | Step::Ready

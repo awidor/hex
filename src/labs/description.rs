@@ -25,7 +25,7 @@ impl Feature {
             }
             Self::LiveChapters => "Split a meeting's text into chapters while it records",
             Self::VocabularyBiasing => {
-                "Send your vocabulary with each dictation so transcription favors it (ElevenLabs bills these keyterms extra); rewriting and search use the vocabulary either way"
+                "Send your vocabulary with each dictation as a phrase list so transcription favors it; rewriting and search use the vocabulary either way"
             }
             Self::LearnFromCorrections => {
                 "When you fix a name in text Hex just pasted, add the corrected spelling to Vocabulary; Hex watches only that field, for up to 5 minutes, and sends nothing anywhere"

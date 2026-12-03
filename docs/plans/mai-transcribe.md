@@ -5,13 +5,23 @@ MAI-Transcribe-2.5 (batch) and MAI-Transcribe-2-Streaming (live), on the
 person's own Azure resource. Built in December 2026. This file records the
 design as built, what each Hex feature maps to, and what is still unverified.
 The user-facing behavior is mapped in
-[features/transcription.md](../features/transcription.md#mai-transcribe-25-on-azure).
+[features/transcription.md](../features/transcription.md).
+
+**Superseded in part (2026-12-03):** ElevenLabs Scribe was removed, so
+MAI-Transcribe-2.5 is now the only model
+([meetings-speakers-and-video.md](meetings-speakers-and-video.md) Phase 1).
+`Provider`, `--provider`, the `provider` reply field, the Model row, and the
+`scribe.*` settings described below are gone; the Final text and filler-word
+choices live in `transcript.*`, and the first run asks for the endpoint and
+key ("Connect Azure"). The rest of this file is kept as the record of the
+two-service design.
 
 **Status: implemented and in use.** Every request shape below is written
 from Microsoft's public-preview documentation and unit-tested against fake
 servers on loopback. The owner uses Hex with MAI-Transcribe-2.5 on a real Azure resource (reported 2026-12-03); which paths that covers (batch, live text, meetings, captures) and on which OS isn't recorded. The checklist under
-[Verify With A Real Resource](#verify-with-a-real-resource) has not been
-worked through.
+[Verify With A Real Resource](#verify-with-a-real-resource) was partly
+worked through on 2026-12-03 (see
+[features/transcription.md](../features/transcription.md#verified-against-azure)).
 
 ## Decisions
 
@@ -158,20 +168,19 @@ transcription stores neither audio nor transcript.
 `AZURE_SPEECH_API_KEY` and `AZURE_SPEECH_ENDPOINT` from the environment and
 sends the requests Hex sends. Every run is billed. Check, in order:
 
-- [ ] The key check: a good key without audio answers 400 (or 415/422), a bad
-  key 401. If a good key answers something else, change
-  `mai::client::check_key`.
-- [ ] A batch request with the exact definition: accepted, with
-  `profanityFilterMode: "None"`, both `transcribeStyle` values, and both
-  `timestamps` values; the answer has `combinedPhrases` and `phrases[].words`
-  in the shape `mai/client.rs` parses.
+- [x] The key check: a good key without audio answers 400 ("Audio data must
+  be provided."), a wrong key 401 (2026-12-03).
+- [x] A batch request with the exact definition, word timestamps, and
+  diarization: accepted; the answer has `combinedPhrases` and
+  `phrases[].words` in the shape `mai/client.rs` parses (2026-12-03).
 - [ ] A clip under 100 ms (padded) and a silent clip: what comes back.
-- [ ] The phrase-list limit: how many phrases and how long; Hex sends Scribe's
-  limits (1,000 terms, 50 characters, 5 words).
+- [x] The phrase-list limit: at most 10,000 nonempty terms of at most 50
+  characters; one more fails the whole request (2026-12-03). Hex now sends
+  exactly that.
 - [ ] Error bodies for a refused key, a wrong endpoint, and a rate limit, so
   `mai/error.rs` names each.
-- [ ] Batch latency against Scribe's on the same clips
-  (`scripts/scribe-latency.py`).
+- [ ] Batch latency on dictation-length clips (Scribe's comparison is moot
+  since its removal; a 69 s clip with diarization answered in 2.2 s).
 - [ ] Live (`--live`): the handshake order and event names above, that deltas
   and intermediate text behave as described, the commit's answer, what an
   empty commit answers (its error code), and commit-to-text latency.

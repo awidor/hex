@@ -1,6 +1,6 @@
 //! A capture's word-timed transcription on the dictation engine's warm
 //! model (the `capture` experiment), chunked on quiet spans so a cut never
-//! lands mid-word. Scribe's word times come from the API's answer itself:
+//! lands mid-word. MAI-Transcribe's word times come from the API's answer:
 //! unlike a local model artifact, nothing here measures or corrects a lag —
 //! the spans are only clamped onto the clip's timeline.
 
@@ -14,7 +14,7 @@ use super::{DictationInference, dictation_busy};
 use crate::transcription::engine::TranscriptionEngine;
 
 /// The longest audio the capture path hands the engine as one foreground
-/// request, shared with `pieces::PIECE_SAMPLES`. Scribe takes the whole
+/// request, shared with `pieces::PIECE_SAMPLES`. Azure takes the whole
 /// piece as one request; longer captures are consecutive requests with
 /// their times offset.
 pub(super) const WORD_CHUNK_SAMPLES: usize = crate::transcription::pieces::PIECE_SAMPLES;
@@ -47,7 +47,7 @@ pub fn transcribe_with_words(
             let transcriber = model
                 .activate(&selection)
                 .map_err(|error| format!("{error:#}"))?;
-            // A complete clip with the API's own word times; Scribe needs no
+            // A complete clip with the API's own word times; Azure needs no
             // chunk-size cap or edge trimming of its own here because the
             // piece was already cut to size before the request.
             let result = transcriber

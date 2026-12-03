@@ -106,18 +106,17 @@ pub enum ControlCli {
     /// Transcribe an audio or video file and print the text.
     ///
     /// Reads WAV, M4A/MP4/MOV (AAC, ALAC), CAF, AIFF, MP3, FLAC, Ogg and
-    /// WebM (Vorbis, Opus); the audio is sent to the model's service
-    /// (ElevenLabs or Azure). Works with Hex stopped. Nothing is pasted, saved
-    /// to History, or processed.
+    /// WebM (Vorbis, Opus); the audio is sent to MAI-Transcribe on your Azure
+    /// resource. Works with Hex stopped. Nothing is pasted, saved to History,
+    /// or processed.
     Transcribe {
         /// The recording to transcribe.
         file: std::path::PathBuf,
-        /// The model id, `scribe_v3` or `mai_transcribe` (default: the
-        /// selected model).
+        /// The model id, `mai_transcribe` (the only one).
         #[arg(long)]
         model: Option<String>,
-        /// An ISO 639 code such as `en` or `yue`, or `auto` (default: the
-        /// saved language).
+        /// An ISO 639-1 code MAI-Transcribe takes, such as `en` or `de`, or
+        /// `auto` (default: the saved language).
         #[arg(long)]
         language: Option<String>,
         #[command(flatten)]
@@ -137,15 +136,15 @@ pub enum ControlCli {
         #[command(subcommand)]
         command: SettingsCommand,
     },
-    /// Show the transcription models (ElevenLabs Scribe, MAI-Transcribe-2.5 on
-    /// Azure), choose one and its language, and check that it can be reached.
+    /// Show the transcription model (MAI-Transcribe-2.5 on your Azure
+    /// resource), choose its language, and check that it can be reached.
     #[command(visible_alias = "models")]
     Model {
         #[command(subcommand)]
         command: ModelCommand,
     },
-    /// Set, show, check, or remove the API key transcriptions are sent with:
-    /// ElevenLabs', or Azure's with `--provider azure`.
+    /// Set, show, check, or remove the Azure API key transcriptions are sent
+    /// with.
     Key {
         #[command(subcommand)]
         command: KeyCommand,
@@ -276,8 +275,9 @@ pub enum SettingsCommand {
     /// all or none; other settings keep their values.
     ///
     /// Values are JSON (`true`, `0.4`, `"option+space"`, `null` for none);
-    /// `transcription.language` sets the language Scribe is told to expect
-    /// (`transcription.model` takes only `scribe_v3`). With Hex stopped,
+    /// `transcription.language` sets the language MAI-Transcribe is told to
+    /// expect (`transcription.model` takes only `mai_transcribe`). With Hex
+    /// stopped,
     /// writes settings.json directly.
     Apply {
         /// A JSON file, or `-` for standard input.
@@ -1120,7 +1120,7 @@ mod tests {
         report.meeting.title = Some("Design sync".into());
         report.meeting.elapsed_seconds = Some(3723);
         report.features.meetings = true;
-        report.model.name = "Scribe v3".into();
+        report.model.name = "MAI-Transcribe-2.5".into();
         report.model.language = "de".into();
         report.permissions.microphone = "ready".into();
         report.permissions.accessibility = "needs-settings".into();
@@ -1128,7 +1128,7 @@ mod tests {
         assert!(text.starts_with("Hex 2.3.1 (pid 42, 412 MB)\n"));
         assert!(text.contains("Meeting      recording “Design sync” for 1:02:03\n"));
         assert!(
-            text.contains("Model        Scribe v3, language: German (de)\n"),
+            text.contains("Model        MAI-Transcribe-2.5, language: German (de)\n"),
             "{text}"
         );
         assert!(
@@ -1153,23 +1153,22 @@ mod tests {
         }
     }
 
-    fn scribe(language: &str, api_key: Option<ApiKeyReport>) -> ModelInfo {
+    fn mai(language: &str, api_key: Option<ApiKeyReport>, api_url: &str) -> ModelInfo {
         ModelInfo {
-            id: "scribe_v3".into(),
-            name: "Scribe v3".into(),
-            provider: crate::transcription::provider::Provider::ElevenLabs,
-            live: "scribe_v3_live".into(),
+            id: "mai_transcribe".into(),
+            name: "MAI-Transcribe-2.5".into(),
+            live: "MAI-Transcribe-2-Streaming".into(),
             selected: true,
             language: language.into(),
             api_key,
-            api_url: "https://api.elevenlabs.io".into(),
+            api_url: api_url.into(),
         }
     }
 
     #[test]
     fn status_shows_the_language_and_the_key_by_its_tail() {
         let mut report = StatusReport::default();
-        report.model.name = "Scribe v3".into();
+        report.model.name = "MAI-Transcribe-2.5".into();
         report.model.language = "auto".into();
         report.model.api_key = Some(saved_key());
         report.model.error = Some("couldn't save settings".into());
@@ -1177,7 +1176,7 @@ mod tests {
         let text = human_status(&report);
         assert!(
             text.contains(
-                "Model        Scribe v3, language: auto (Scribe detects it); \
+                "Model        MAI-Transcribe-2.5, language: auto (MAI-Transcribe detects it); \
                  error: couldn't save settings\n"
             ),
             "{text}"
@@ -1193,46 +1192,35 @@ mod tests {
         });
         assert!(
             human_status(&report)
-                .contains("API key      set (••••abcd, from ELEVENLABS_API_KEY)\n")
+                .contains("API key      set (••••abcd, from AZURE_SPEECH_API_KEY)\n")
         );
     }
 
     #[test]
     fn the_model_list_and_status_say_where_audio_goes_and_nothing_about_installs() {
-        let listed = human_models(&[scribe("de", Some(saved_key()))]);
+        let endpoint = "https://my-hex.cognitiveservices.azure.com";
+        let listed = human_models(&[mai("de", Some(saved_key()), endpoint)]);
         assert_eq!(
             listed,
-            "* scribe_v3  Scribe v3  live: scribe_v3_live  language: German (de)  \
-             API key: set (••••abcd, saved)\n"
+            "* mai_transcribe  MAI-Transcribe-2.5  live: MAI-Transcribe-2-Streaming  \
+             language: German (de)  API key: set (••••abcd, saved)\n"
         );
-        let status = human_model(&scribe("auto", None));
+        let status = human_model(&mai("auto", None, endpoint));
         assert_eq!(
             status,
-            "Model: Scribe v3 (scribe_v3; live: scribe_v3_live)\n\
-             Language: auto (Scribe detects it)\n\
-             API key: not set — run `hex key set`\n\
-             API: https://api.elevenlabs.io\n\
-             Audio you dictate is sent to ElevenLabs for transcription.\n"
-        );
-        let azure = human_model(&ModelInfo {
-            id: "mai_transcribe".into(),
-            name: "MAI-Transcribe-2.5".into(),
-            provider: crate::transcription::provider::Provider::Azure,
-            live: "MAI-Transcribe-2-Streaming".into(),
-            selected: true,
-            language: "auto".into(),
-            api_key: None,
-            api_url: String::new(),
-        });
-        assert_eq!(
-            azure,
             "Model: MAI-Transcribe-2.5 (mai_transcribe; live: MAI-Transcribe-2-Streaming)\n\
              Language: auto (MAI-Transcribe detects it)\n\
-             API key: not set — run `hex key set --provider azure`\n\
-             API: no Azure endpoint — run `hex settings set mai.endpoint <url>`\n\
+             API key: not set — run `hex key set`\n\
+             API: https://my-hex.cognitiveservices.azure.com\n\
              Audio you dictate is sent to Microsoft for transcription.\n"
         );
-        for text in [listed, status, azure] {
+        let no_endpoint = human_model(&mai("auto", None, ""));
+        assert!(
+            no_endpoint
+                .contains("API: no Azure endpoint — run `hex settings set mai.endpoint <url>`\n"),
+            "{no_endpoint}"
+        );
+        for text in [listed, status, no_endpoint] {
             let text = text.to_lowercase();
             for word in ["install", "download", "local", "offline", "on-device"] {
                 assert!(!text.contains(word), "`{word}` in {text}");
@@ -1242,20 +1230,17 @@ mod tests {
 
     #[test]
     fn key_status_shows_its_source_tail_and_file_and_never_the_key() {
-        use crate::transcription::provider::Provider;
         let set = human_api_key(&ApiKeyStatus {
-            provider: Provider::ElevenLabs,
             api_key: Some(saved_key()),
-            key_file: Some("/tmp/hex/elevenlabs.key".into()),
+            key_file: Some("/tmp/hex/azure-speech.key".into()),
         });
         assert_eq!(
             set,
-            "ElevenLabs API key: set (••••abcd, saved)\nKey file: /tmp/hex/elevenlabs.key\n"
+            "Azure API key: set (••••abcd, saved)\nKey file: /tmp/hex/azure-speech.key\n"
         );
         let unset = human_api_key(&ApiKeyStatus::default());
-        assert_eq!(unset, "ElevenLabs API key: not set — run `hex key set`\n");
-        let azure = human_api_key(&ApiKeyStatus {
-            provider: Provider::Azure,
+        assert_eq!(unset, "Azure API key: not set — run `hex key set`\n");
+        let environment = human_api_key(&ApiKeyStatus {
             api_key: Some(ApiKeyReport {
                 source: ApiKeySource::Environment,
                 redacted: "••••abcd".into(),
@@ -1263,16 +1248,8 @@ mod tests {
             key_file: None,
         });
         assert_eq!(
-            azure,
+            environment,
             "Azure API key: set (••••abcd, from AZURE_SPEECH_API_KEY)\n"
-        );
-        let unset = human_api_key(&ApiKeyStatus {
-            provider: Provider::Azure,
-            ..ApiKeyStatus::default()
-        });
-        assert_eq!(
-            unset,
-            "Azure API key: not set — run `hex key set --provider azure`\n"
         );
     }
 

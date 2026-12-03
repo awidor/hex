@@ -14,6 +14,10 @@ real resource, step by step, printing what Azure answers:
             silence
   phrases   phrase lists of growing size and term length, to find the limit
             Hex should send (it sends at most 1,000 terms of 50 characters)
+  diarize   (--diarize) the definition Hex's meeting pass sends: diarization
+            and word times; prints each phrase's speaker, span, and locale,
+            and with --diarize-minutes the clip looped to each length, to find
+            the longest recording diarization accepts and how long it takes
   live      (--live) the realtime session on the resource's
             MAI-Transcribe-2-Streaming deployment: handshake order, the events
             that come back, and the time from the commit to the text
@@ -24,6 +28,8 @@ Usage:
   scripts/mai-probe.py clip.wav
   scripts/mai-probe.py --live --language en --runs 5 short.wav long.wav
   scripts/mai-probe.py --only key
+  scripts/mai-probe.py --only diarize --diarize conversation.wav
+  scripts/mai-probe.py --only diarize --diarize-minutes 30,60,120 conversation.wav
 
 Clips must be 16 kHz mono 16-bit WAV. Convert anything else with:
   ffmpeg -i in.m4a -ar 16000 -ac 1 -c:a pcm_s16le out.wav
@@ -122,7 +128,7 @@ def wav(pcm, pad=True):
     return buffer.getvalue()
 
 
-def definition(language="", clean=False, word_times=False, phrases=()):
+def definition(language="", clean=False, word_times=False, phrases=(), diarize=False, max_speakers=0):
     """The `definition` Hex sends (mai/client.rs `definition`)."""
     value = {
         "enhancedMode": {
@@ -139,10 +145,14 @@ def definition(language="", clean=False, word_times=False, phrases=()):
         value["locales"] = ["nb" if language == "no" else language]
     if phrases:
         value["phraseList"] = {"phrases": list(phrases)}
+    if diarize:
+        value["diarization"] = {"enabled": True}
+        if max_speakers:
+            value["diarization"]["maxSpeakers"] = max_speakers
     return value
 
 
-def post(base, key, spec, audio):
+def post(base, key, spec, audio, timeout=120):
     """One transcription request; returns (status, seconds, body text)."""
     boundary = f"hex-probe-{uuid.uuid4().hex}"
     body = (
@@ -167,7 +177,7 @@ def post(base, key, spec, audio):
     )
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(request, timeout=120) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, time.monotonic() - started, response.read().decode(errors="replace")
     except urllib.error.HTTPError as error:
         return error.code, time.monotonic() - started, error.read(4096).decode(errors="replace")
@@ -250,6 +260,50 @@ def probe_phrases(base, key, language):
         status, _, body = post(base, key, definition(language, phrases=phrases), silence)
         print(f"  {count:5} terms of {length:3} characters: HTTP {status}" + ("" if status == 200 else f": {cut(body, 200)}"))
     return 7.0
+
+
+def probe_diarize(base, key, path, pcm, language, max_speakers, minutes):
+    seconds = len(pcm) / 32_000
+    billed = 0.0
+    print(f"\n== diarize: {path} ({seconds:.1f} s)")
+    spec = definition(language, word_times=True, diarize=True, max_speakers=max_speakers)
+    status, elapsed, body = post(base, key, spec, wav(pcm), timeout=900)
+    billed += seconds
+    if status != 200:
+        print(f"  HTTP {status} in {elapsed:.1f} s: {cut(body)}")
+    else:
+        answer = json.loads(body)
+        phrases = answer.get("phrases") or []
+        print(f"  HTTP 200 in {elapsed:.1f} s; keys {sorted(answer)}; {len(phrases)} phrases")
+        if phrases:
+            print(f"  phrase keys {sorted(phrases[0])}")
+            words = phrases[0].get("words") or []
+            if words:
+                print(f"  word keys {sorted(words[0])}")
+        for phrase in phrases[:40]:
+            start = phrase.get("offsetMilliseconds", 0) / 1000
+            end = start + phrase.get("durationMilliseconds", 0) / 1000
+            print(
+                f"  [{start:7.2f}-{end:7.2f}] speaker {phrase.get('speaker')!s:4} "
+                f"{phrase.get('locale', ''):6} {cut(phrase.get('text', ''), 80)!r}"
+            )
+        speakers = sorted({phrase.get("speaker") for phrase in phrases}, key=str)
+        print(f"  speakers: {speakers}")
+    for length in minutes:
+        frames = length * 60 * 32_000
+        looped = (pcm * (frames // max(1, len(pcm)) + 1))[:frames]
+        audio = wav(looped)
+        status, elapsed, body = post(base, key, spec, audio, timeout=1800)
+        billed += length * 60
+        detail = ""
+        if status == 200:
+            answer = json.loads(body)
+            phrases = answer.get("phrases") or []
+            detail = f"{len(phrases)} phrases, speakers {sorted({p.get('speaker') for p in phrases}, key=str)}"
+        else:
+            detail = cut(body, 300)
+        print(f"  {length:4} min ({len(audio) / 1e6:.0f} MB): HTTP {status} in {elapsed:.1f} s: {detail}")
+    return billed
 
 
 class WebSocket:
@@ -421,7 +475,12 @@ def main():
     parser.add_argument("--language", default="", help="ISO code; detected when omitted")
     parser.add_argument("--live", action="store_true", help="also probe the realtime model")
     parser.add_argument("--deployment", default=LIVE_MODEL, help=f"live deployment name ({LIVE_MODEL})")
-    parser.add_argument("--only", choices=("key", "batch", "edges", "phrases", "live"), help="run one step")
+    parser.add_argument("--only", choices=("key", "batch", "edges", "phrases", "diarize", "live"), help="run one step")
+    parser.add_argument("--diarize", action="store_true", help="also probe diarization")
+    parser.add_argument("--max-speakers", type=int, default=0, help="diarization's maxSpeakers hint (2-35)")
+    parser.add_argument(
+        "--diarize-minutes", default="", help="comma-separated lengths to loop each clip to and diarize"
+    )
     parser.add_argument("--verbose", action="store_true", help="print every live event")
     arguments = parser.parse_args()
     endpoint = os.environ.get("AZURE_SPEECH_ENDPOINT", "").strip()
@@ -437,7 +496,11 @@ def main():
     def wanted(step):
         if arguments.only:
             return step == arguments.only
-        return step != "live" or arguments.live
+        if step == "live":
+            return arguments.live
+        if step == "diarize":
+            return arguments.diarize or bool(arguments.diarize_minutes)
+        return True
 
     billed = 0.0
     if wanted("key"):
@@ -452,6 +515,12 @@ def main():
         billed += probe_edges(batch_base, key, arguments.language)
     if wanted("phrases"):
         billed += probe_phrases(batch_base, key, arguments.language)
+    if wanted("diarize"):
+        minutes = [int(value) for value in arguments.diarize_minutes.split(",") if value.strip()]
+        for path, pcm in clips:
+            billed += probe_diarize(
+                batch_base, key, path, pcm, arguments.language, arguments.max_speakers, minutes
+            )
     if wanted("live"):
         if live_base is None:
             print("\n== live: skipped (a regional endpoint has no live sessions)")

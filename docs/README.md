@@ -1,6 +1,6 @@
 # Project Documentation
 
-This fork of Hex transcribes through a cloud API: ElevenLabs Scribe by default, or MAI-Transcribe-2.5 on Azure. Start
+This fork of Hex transcribes through a cloud API: MAI-Transcribe-2.5 on the user's Azure resource. Start
 with the document for your task. Plans do not override current behavior.
 
 ## User Guides
@@ -31,7 +31,7 @@ run in this fork.
 - [`features/README.md`](features/README.md): existing user-facing capabilities,
   entry points, available verification, and gaps.
   [`features/transcription.md`](features/transcription.md) covers what is sent
-  to ElevenLabs or Azure, the API keys, cost, and privacy.
+  to Azure, the API key and endpoint, cost, and privacy.
 - [`design-system.md`](design-system.md): Rune + `rune-kit` + OpenCode theme
   components, Hex pieces, copy rules, and `--snap` scene verification.
 - [`streams.md`](streams.md): the local HTTP API's `/streams` routes, for

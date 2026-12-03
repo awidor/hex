@@ -115,8 +115,8 @@ macro_rules! define_features {
             /// double usage is a choice, never a surprise.
             pub fn doubles_usage(self, settings: &AppSettings) -> bool {
                 matches!(self, Self::LiveText | Self::LiveTyping | Self::FasterLiveText)
-                    && settings.scribe.final_text
-                        == crate::transcription::scribe::FinalText::Batch
+                    && settings.transcript.final_text
+                        == crate::transcription::settings::FinalText::Batch
             }
 
             /// Whether `labs` turn it on (features whose switch lives outside

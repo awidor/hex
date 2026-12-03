@@ -271,7 +271,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   };
 
   meta = {
-    description = "Voice dictation through ElevenLabs Scribe (personal fork of anomalyco/hex)";
+    description = "Voice dictation through MAI-Transcribe-2.5 on Azure (personal fork of anomalyco/hex)";
     homepage = "https://github.com/awidor/hex";
     license = lib.licenses.mit;
     mainProgram = "hex";

@@ -1,7 +1,7 @@
 //! Onboarding story state and progression used by the live first-run tour
 //! and its headless scenes/motion-gate tests.
 //!
-//! Hex transcribes with ElevenLabs, so the first run opens on the API key
+//! Hex transcribes with MAI-Transcribe on Azure, so the first run opens on the API key
 //! step, never on a model download: there is nothing to download, pick, or
 //! prepare. The comedy, the permissions, and the practice game play as the
 //! person walks them; the practice needs a key, so one skipped passes over
@@ -66,7 +66,7 @@ pub(crate) enum Flow {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Step {
-    /// The first run's key step: Hex asks for an ElevenLabs API key.
+    /// The first run's key step: Hex asks for the Azure endpoint and API key.
     /// `"Without Hex · With Hex"` has no key to ask for and shows its intro.
     Key,
     Parked,
@@ -102,7 +102,7 @@ impl Step {
 
 pub(crate) struct Onboard {
     pub(crate) flow: Flow,
-    /// An ElevenLabs API key is set, so Hex can transcribe: the key step is
+    /// The Azure endpoint and API key are set, so Hex can transcribe: the key step is
     /// passed, and the practice can hear.
     pub(crate) has_key: bool,
     /// A key was set when this run began, so its key step never showed.
@@ -110,7 +110,7 @@ pub(crate) struct Onboard {
     /// A run resumed part-way: its key step goes on to what setup still
     /// needs, not to the comedy again.
     pub(crate) resumed: bool,
-    /// Words show while the shortcut is held (Scribe's live session), not
+    /// Words show while the shortcut is held (the live session), not
     /// only once it lifts.
     pub(crate) streams: bool,
     pub(crate) caps: Vec<String>,

@@ -1,6 +1,6 @@
-//! Speech to text: the engine thread, the transcriber it owns (ElevenLabs
-//! Scribe or Microsoft's MAI-Transcribe), and the audio preparation every
-//! caller shares.
+//! Speech to text: the engine thread, the transcriber it owns
+//! (MAI-Transcribe on the person's Azure resource), and the audio preparation
+//! every caller shares.
 
 pub(crate) mod api_key;
 pub(crate) mod app_model_switching;
@@ -19,10 +19,9 @@ pub(crate) mod models;
 pub(crate) mod other_model;
 pub(crate) mod pause_segmenter;
 pub(crate) mod pieces;
-pub(crate) mod provider;
 pub(crate) mod realtime;
-pub(crate) mod scribe;
 pub(crate) mod service;
+pub(crate) mod settings;
 pub(crate) mod stream;
 #[cfg(test)]
 mod test_server;

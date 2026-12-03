@@ -2,8 +2,8 @@
 
 This is the work list of a personal fork of
 [anomalyco/hex](https://github.com/anomalyco/hex) that transcribes through a
-cloud API: ElevenLabs Scribe by default, or MAI-Transcribe-2.5 on the user's
-Azure resource. Hex has configurable hold-to-talk dictation,
+cloud API: MAI-Transcribe-2.5 on the user's Azure resource (ElevenLabs
+Scribe was removed in 2026-12). Hex has configurable hold-to-talk dictation,
 optional context-aware OpenCode post-processing, the HUD, bounded paste
 workers, Modes, History, and the shared Rune window. Meetings (beta) is a
 persisted opt-in (`meetings.enabled`, default off). The fork is developed and
@@ -16,29 +16,28 @@ apply. Items about macOS and Windows describe code this fork has not run.
 
 Known to be undone or unverified:
 
-- Against the real ElevenLabs service only the command line and the two
-  request paths were run (2026-11-11; see "Verified Against ElevenLabs" in
-  `docs/features/transcription.md`): the batch request, the key check, and the
-  realtime session. Still unverified against it: live text in the window, a
-  recorded meeting, an Annotate narration, a `/streams` client, and a failed
-  dictation retried with `hex model transcribe`. The 2026-12 upstream sync's tests pass on macOS and Linux CI (goldens regenerated and reviewed there), but no dictation or install of the merged tree has run anywhere.
-- Latency is unmeasured. `scripts/scribe-latency.py` times the batch and live
-  paths; it needs a key and every run is billed.
 - MAI-Transcribe-2.5: the owner uses Hex with it on a real Azure resource
-  (reported 2026-12-03); which paths and OS that covers isn't recorded. Still
-  unconfirmed: the rest of [the plan's verification list](docs/plans/mai-transcribe.md#verify-with-a-real-resource)
-  (phrase-list limit, error bodies, latency), checked with
-  `scripts/mai-probe.py`.
-- The realtime WebSockets (Scribe and MAI) connect directly and ignore the
-  proxy Hex uses for HTTPS.
+  (reported 2026-12-03); which paths and OS that covers isn't recorded. On
+  2026-12-03 `scripts/mai-probe.py` confirmed the key check, batch requests,
+  diarization, and the phrase-list limits. Still unconfirmed: the realtime
+  protocol, error bodies for quota and rate limits, and latency
+  ([the plan's verification list](docs/plans/mai-transcribe.md#verify-with-a-real-resource)).
+- The 2026-12 upstream sync's tests pass on macOS and Linux CI (goldens
+  regenerated and reviewed there), and the Scribe removal compiles and passes
+  its tests, but no dictation or install of either has run anywhere. Still
+  unverified in the app: live text in the window, a recorded meeting, an
+  Annotate narration, a `/streams` client, and a failed dictation retried
+  with `hex model transcribe`.
+- The realtime WebSocket connects directly and ignores the proxy Hex uses
+  for HTTPS.
 - Windows: the code is type-checked by cross compilation only. It has never
   been run.
-- macOS: the code was edited without being compiled or run.
+- macOS: the code compiles; the app has not been run.
 
 ## Meetings On MAI-Transcribe-2.5
 
 [docs/plans/meetings-speakers-and-video.md](docs/plans/meetings-speakers-and-video.md):
-remove Scribe v3 so MAI-Transcribe-2.5 is the only model, then diarize both
+Scribe v3 is removed, so MAI-Transcribe-2.5 is the only model; next, diarize both
 meeting tracks after Stop, write subtitles from word times, import any audio
 or video on every OS, and mux the subtitles into a copy of the video.
 
@@ -81,7 +80,7 @@ automatic paste, systemd autostart, launch forwarding (`Activate`), and closing
 the window without stopping accepted work.
 
 Nix owns its packaged installation and optional Home Manager service; rebuild
-and check it after the move to Scribe. Validate the Wayland
+and check it after the move to Azure. Validate the Wayland
 beta on compositors other than KWin with physical portal shortcuts, the `hex`
 commands bound in a desktop without the portal, microphone, foreground paste,
 click-through HUD, and window close leaving the process running while `hex quit`

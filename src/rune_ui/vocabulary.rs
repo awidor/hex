@@ -2,7 +2,7 @@
 //! ("Spell as") and its "sounds like" spellings ("Misheard as"), edited in
 //! place and saved when typing pauses, like a mode's corrections, and one
 //! switch for whether transcription is biased toward the terms
-//! (`vocabulary_boost`: Scribe has no strength, so the switch saves Off or
+//! (`vocabulary_boost`: a phrase list has no strength, so the switch saves Off or
 //! Normal).
 
 use std::path::{Path, PathBuf};
@@ -22,7 +22,6 @@ use crate::desktop::i18n::{tr, tr_fill, tr_named};
 use crate::dictation::vocabulary::csv::{self, MergeSummary};
 use crate::dictation::vocabulary::{self, VocabularyBoost, VocabularyEntry};
 use crate::transcription::models::definition;
-use crate::transcription::provider::Provider;
 /// One term row: a regular text field and its padding.
 const ROW_HEIGHT: f32 = 36.0;
 /// The term list's fades; the bottom one is the gap before the footer at
@@ -157,23 +156,15 @@ pub(super) fn summary(ui: &Ui) -> String {
     }
 }
 
-/// How many terms the selected model's service is sent, when that is fewer
+/// How many terms Azure is sent, when that is fewer
 /// than the list holds: no term over a few words or with brackets is sent.
 fn budget_note(ui: &Ui) -> Option<String> {
     let entries = ui.vocabulary.project();
     let model = ui.settings.transcription.model;
     let read = definition(model).vocabulary_terms_read(&entries);
-    let template = match model.provider() {
-        Provider::ElevenLabs => {
-            "Transcription uses {read} of {total} terms; ElevenLabs doesn't take the rest"
-        }
-        Provider::Azure => {
-            "Transcription uses {read} of {total} terms; the rest are too long to send"
-        }
-    };
     (read < entries.len()).then(|| {
         tr_named(
-            template,
+            "Transcription uses {read} of {total} terms; the rest are too long to send",
             &[
                 ("read", &read.to_string()),
                 ("total", &entries.len().to_string()),
@@ -196,15 +187,7 @@ fn boost_row(ui: &Ui, p: Paint) -> El {
             .to_owned()
     } else {
         budget_note(ui).filter(|_| on).unwrap_or_else(|| {
-            match ui.settings.transcription.model.provider() {
-                Provider::ElevenLabs => {
-                    tr("Sends these terms to ElevenLabs with each dictation so it favors them")
-                }
-                Provider::Azure => {
-                    tr("Sends these terms to Microsoft with each dictation so it favors them")
-                }
-            }
-            .to_owned()
+            tr("Sends these terms to Microsoft with each dictation so it favors them").to_owned()
         })
     };
     toggle_row(
@@ -1016,15 +999,15 @@ mod tests {
             })
             .collect();
         ui.vocabulary = VocabularyEditor::new(&entries);
-        assert_eq!(budget_note(&ui), None, "a list Scribe takes whole");
-        // Scribe takes no keyterm of more than five words.
+        assert_eq!(budget_note(&ui), None, "a list Azure takes whole");
+        // Azure takes no phrase of more than 50 characters.
         ui.vocabulary.push(
-            TextEdit::new("one two three four five six"),
+            TextEdit::new("a term well over fifty characters long, which Azure refuses"),
             TextEdit::default(),
         );
         assert_eq!(
             budget_note(&ui).unwrap(),
-            "Transcription uses 40 of 41 terms; ElevenLabs doesn't take the rest"
+            "Transcription uses 40 of 41 terms; the rest are too long to send"
         );
     }
 

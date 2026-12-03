@@ -1,23 +1,22 @@
 # Hex On Linux
 
-This fork of Hex transcribes only through a cloud API: ElevenLabs Scribe
-(`scribe_v3`, the default) or Microsoft's MAI-Transcribe-2.5 on your Azure
-resource (`mai_transcribe`). Every dictation's audio is sent to the selected
-service and nothing is transcribed on the computer, so dictation needs a
-network connection and that service's API key (see [API Key](#api-key)).
-Below, "ElevenLabs" stands for whichever service is selected unless a line
-is about ElevenLabs itself.
+This fork of Hex transcribes only through a cloud API: Microsoft's
+MAI-Transcribe-2.5 on your Azure resource (`mai_transcribe`). Every
+dictation's audio is sent to that resource and nothing is transcribed on the
+computer, so dictation needs a network connection, the resource's endpoint,
+and its API key (see [API Key](#api-key)).
 
 The build scripts accept x86_64 and ARM64 (aarch64) Linux, and the code covers
 X11 and Wayland. This fork was developed and verified on KDE Plasma (Wayland)
 only: what this guide says about other desktops and compositors (GNOME,
 Hyprland, Sway, niri, i3/X11) describes code inherited from upstream Hex that
-was not run here. Against the real ElevenLabs service only the command line
-and the two request paths were run (see
-[features/transcription.md](features/transcription.md#verified-against-elevenlabs));
-the app was installed and launched on KDE Plasma once (window, shortcuts from
-the portal, listener Enabled, clips transcribed through the running service's
-local API), but a spoken dictation and its paste were not exercised.
+was not run here. MAI's batch requests were probed against a real Azure
+resource from macOS (see
+[features/transcription.md](features/transcription.md#verified-against-azure));
+the app was installed and launched on KDE Plasma once, when it still used
+ElevenLabs (window, shortcuts from the portal, listener Enabled, clips
+transcribed through the running service's local API), but a spoken dictation
+and its paste were not exercised.
 
 Audio uses ALSA, including PipeWire systems with ALSA compatibility. The
 window draws with Vulkan (the Rune UI renders through wgpu), so it needs a
@@ -26,7 +25,7 @@ your GPU or a software Vulkan driver. See the Wayland requirements below.
 
 The window has Settings, Modes, and History. Meetings is a lab, off by default
 ([features/meetings.md](features/meetings.md#linux-and-windows)); recording a
-meeting sends the other participants' audio to ElevenLabs too.
+meeting sends the other participants' audio to Azure too.
 Paste on Wayland uses `wtype` where the compositor offers the virtual keyboard
 protocol (wlroots compositors, niri) and the desktop's RemoteDesktop portal
 elsewhere (KDE, GNOME). Shortcuts are general: the desktop's GlobalShortcuts portal when it has one, otherwise
@@ -46,8 +45,9 @@ and chords create none. It falls back to the paste above when the compositor
 does not offer the protocol, another input method (fcitx, ibus) holds the
 seat, the focused field has no active text input, the final text is
 multi-line, or the compositor does not answer in time. The provisional words
-come from a Scribe realtime session (`scribe_v3_live`), which Hex opens for a
-dictation whose words it shows and which ElevenLabs bills for all it hears. If
+come from a realtime session (the resource's MAI-Transcribe-2-Streaming
+deployment), which Hex opens for a dictation whose words it shows and which
+Azure bills for all it hears. If
 that session fails, no provisional words show, the whole clip is transcribed
 by the batch model, and the final text still goes in through the input
 method. Live typing has **not** been verified on a real compositor, upstream
@@ -81,7 +81,7 @@ For Nix/NixOS, use the [Nix guide](nix.md).
 
 Hex on Linux is **one process per user** (and per data directory), not a
 system-wide/root daemon. It owns the microphone, shortcuts, a dictation's
-requests to ElevenLabs, sounds, paste, History, the recording pill, and the
+requests to Azure, sounds, paste, History, the recording pill, and the
 window. The window is optional: closing it does not stop dictation, and
 launching Hex again opens it. When the desktop has a tray (a
 StatusNotifierItem host, such as Waybar, KDE, or Omarchy's bar), Hex shows a
@@ -243,7 +243,8 @@ From the checkout, as your desktop user (the script refuses to run as root):
 
 ```sh
 ./scripts/install-linux.sh
-~/.local/bin/hex key set    # paste your ElevenLabs API key
+~/.local/bin/hex settings set mai.endpoint my-resource   # the resource's name or endpoint
+~/.local/bin/hex key set                                 # paste the resource's API key
 ~/.local/bin/hex
 ```
 
@@ -269,7 +270,7 @@ build, for example after `git pull`: it installs whatever the checkout builds,
 and versions are never compared. Over an existing install it points `current`
 at the new build and removes the install receipt (`install.json`) an upstream
 install left. Settings stay; a `settings.json` written by upstream Hex still
-loads, with any saved model name read as `scribe_v3`.
+loads, with any saved model name read as `mai_transcribe`.
 
 When `wl-copy` is missing, the script prints the commands to install the
 Wayland helpers: on Debian or Ubuntu, `sudo apt install wl-clipboard wtype`; on
@@ -324,31 +325,36 @@ Hex.
 
 ## API Key
 
-Hex needs an ElevenLabs API key: every transcription is a request to
-ElevenLabs, sent with that key. Without one the listener shows "API key
-required" and does not start; it starts by itself once a key is set.
+Hex needs an Azure resource with MAI-Transcribe-2.5 (created in Sweden
+Central or Southeast Asia, which serve both the batch and the live model):
+every transcription is a request to its endpoint, sent with its key. Without
+them the listener shows "API key required" and does not start; it starts by
+itself once both are set.
 
-Save the key in Settings › General › Transcription, or from a terminal:
+Save them in the first run's "Connect Azure" step, Settings › General ›
+Transcription, or from a terminal:
 
 ```sh
+hex settings set mai.endpoint my-resource   # or https://my-resource.cognitiveservices.azure.com
 hex key set       # paste the key at the prompt, or: hex key set < key.txt
 hex key status    # whether a key is set, where it comes from, its last four characters
-hex key check     # ask ElevenLabs whether it accepts the key; sends no audio
+hex key check     # ask Azure whether it accepts the key; sends no audio
 hex key clear     # remove the saved key
 ```
 
-The saved key is the file `elevenlabs.key` in Hex's data folder
+The saved key is the file `azure-speech.key` in Hex's data folder
 (`~/.local/share/hex`), readable by its owner only (mode 0600). It is never
 written to `settings.json` or logged, and Hex shows only its last four
 characters. Hex reads the key for each request, so a new one applies to the
 next dictation without a restart.
 
-Hex uses the environment variable `ELEVENLABS_API_KEY` when it is set, and the
-saved file otherwise. On Linux the saved file is the dependable way. Hex
+Hex uses the environment variable `AZURE_SPEECH_API_KEY` when it is set, and
+the saved file otherwise (`AZURE_SPEECH_ENDPOINT` likewise overrides
+`mai.endpoint`). On Linux the saved file is the dependable way. Hex
 normally runs as the `hex.service` user unit, which does not inherit your
 shell's environment: a launch passes it only a fixed list of display, session,
 and locale variables (`SESSION_KEYS` and `INHERITED_KEYS` in
-`src/linux/service.rs`). An `ELEVENLABS_API_KEY` exported in a shell reaches
+`src/linux/service.rs`). An `AZURE_SPEECH_API_KEY` exported in a shell reaches
 the commands run in that shell (`hex model transcribe`, `hex key check`, a
 foreground `hex dictate`) but not the background service. `hex key status`
 likewise reports the key its own shell has; `hex status` shows the one the
@@ -362,19 +368,12 @@ hex restart
 
 ```ini
 [Service]
-Environment=ELEVENLABS_API_KEY=your-key
+Environment=AZURE_SPEECH_API_KEY=your-key
 ```
 
 The key then sits in a unit drop-in file, which is not owner-only by default.
-The same holds for `HEX_ELEVENLABS_URL`, which replaces ElevenLabs' base URL
-(for example with a data-residency host), and for the Azure variables below.
-
-With MAI-Transcribe-2.5 selected (see below), the key is the Azure resource's:
-`hex key set --provider azure` saves it to `azure-speech.key` (0600) beside
-the ElevenLabs one, `AZURE_SPEECH_API_KEY` overrides it, and every `hex key`
-subcommand takes `--provider azure`. The resource's endpoint is a setting,
-`hex settings set mai.endpoint <name-or-url>`, which `AZURE_SPEECH_ENDPOINT`
-overrides.
+The same holds for `AZURE_SPEECH_ENDPOINT`. An `elevenlabs.key` left by an
+older build is never read.
 
 Audio leaves the computer on every transcription: each dictation, meeting
 chunk, Annotate narration, History's transcribe again, local-API request, and
@@ -383,25 +382,22 @@ chunk, Annotate narration, History's transcribe again, local-API request, and
 
 ### Model And Language
 
-There are two models, both in the cloud: `scribe_v3` (ElevenLabs Scribe, the
-default) and `mai_transcribe` (Microsoft's MAI-Transcribe-2.5 on your Azure
-resource). Nothing is downloaded or installed, and there is no speech-engine
-setting; Settings › General › Transcription › Model picks one, and the
-selected model decides where audio goes. The model commands show them, set the
-model and language, and send a file:
+There is one model, in the cloud: `mai_transcribe` (Microsoft's
+MAI-Transcribe-2.5 on your Azure resource). Nothing is downloaded or
+installed, and there is no speech-engine setting. The model commands show it,
+set the language, and send a file:
 
 ```sh
-hex model list                           # both models, which is selected, whether each key is set
-hex model status                         # also the key in use and where audio is sent
-hex model use scribe_v3 --language de    # an ISO 639-1 or 639-3 code, or auto to detect
-hex model use mai_transcribe           # MAI-Transcribe-2.5; needs mai.endpoint and an Azure key
-hex model check                          # hex key check for the selected model's service
-hex model transcribe clip.wav            # send a WAV file to that service and print the text
+hex model list                                # the model, its language, whether the key is set
+hex model status                              # also the key in use and where audio is sent
+hex model use mai_transcribe --language de    # one of MAI's languages, or auto to detect
+hex model check                               # hex key check
+hex model transcribe clip.wav                 # send a WAV file to Azure and print the text
 ```
 
-MAI-Transcribe-2.5 has only been tested against fake servers; no request has
-reached a real Azure resource yet
-([features/transcription.md](features/transcription.md#mai-transcribe-25-on-azure)).
+MAI's key check and batch requests were probed against a real Azure resource
+on 2026-12-03; the realtime protocol was not
+([features/transcription.md](features/transcription.md#verified-against-azure)).
 
 ## Dictate
 
@@ -442,9 +438,9 @@ has already been saved; listening resumes only if it was previously running.
 
 ### Failed dictations
 
-Every transcription needs ElevenLabs, so one can fail for reasons the audio
-would survive: no network, a timeout, an ElevenLabs server error, a rate
-limit, a missing or refused key, or spent quota. Hex retries a batch request
+Every transcription needs Azure, so one can fail for reasons the audio
+would survive: no network, a timeout, an Azure server error, a rate
+limit, a missing or refused key, a missing endpoint, or spent quota. Hex retries a batch request
 once when the failure may be passing. If the dictation still fails, Hex keeps
 the clip as an owner-only WAV in `failed-dictations/` in its data folder, and
 the failure message (also in `hex logs`) names the file and the command that
@@ -454,10 +450,10 @@ transcribes it:
 hex model transcribe ~/.local/share/hex/failed-dictations/dictation-<timestamp>.wav
 ```
 
-That sends the file to ElevenLabs and prints the text; nothing is pasted or
+That sends the file to Azure and prints the text; nothing is pasted or
 saved to History. The folder holds at most 20 clips, and clips older than 7
 days are removed whenever one is added. No audio is kept for a cancelled
-dictation or for a request ElevenLabs rejects outright, which the same clip
+dictation or for a request Azure rejects outright, which the same clip
 would hit again.
 
 ### Bluetooth headsets
@@ -780,9 +776,9 @@ and `hex check-for-updates` answers that this build doesn't update itself. To
 update, pull the checkout and run `scripts/install-linux.sh` again, or rebuild
 your Nix configuration.
 
-Verified in this fork: KDE Plasma on Wayland. Not verified: any other desktop
-or compositor, and anything against the real ElevenLabs service, which was
-never called during development.
+Verified in this fork: KDE Plasma on Wayland (before the switch to Azure). Not
+verified: any other desktop or compositor, and the Linux app against a real
+Azure resource.
 
 The native Wayland implementation builds on the feature
 proposed in upstream [PR #28](https://github.com/anomalyco/hex/pull/28), with separate
@@ -801,7 +797,7 @@ libraries, Sway, `wl-clipboard`, `wtype`, `dbus-run-session`, and a Vulkan drive
 isolated app data and no microphone; `.github/workflows/check-linux.yml` runs
 it with the display-free suite and Xvfb hotkey tests.
 
-`ELEVENLABS_API_KEY=... scripts/test-linux-dictation.sh /path/to/hex /path/to/jfk.wav`
+`AZURE_SPEECH_API_KEY=... AZURE_SPEECH_ENDPOINT=... scripts/test-linux-dictation.sh /path/to/hex /path/to/jfk.wav`
 checks the complete X11 app dictation path with a private PulseAudio virtual
 microphone and Xvfb display. It opens the window in the running Hex through a
 second `hex app`, replays a recording of Kennedy's "ask not what your country
@@ -811,9 +807,9 @@ application shutdown and microphone release. It needs PulseAudio, its ALSA
 plugin, `xdotool`, Xvfb, the GTK development libraries, and a Vulkan driver for
 the window (Mesa's software driver is sufficient). It runs as a normal user with
 temporary settings; it does not use physical audio devices or personal recordings.
-The clip is sent to ElevenLabs, so the key must be in the environment (the
-test's `HOME` is empty, so Hex finds no saved key) and each run is billed for
-one short clip. No workflow runs it, and it has not been run in this fork.
+The clip is sent to Azure, so the key and endpoint must be in the environment
+(the test's `HOME` is empty, so Hex finds no saved ones) and each run is
+billed for one short clip. No workflow runs it, and it has not been run in this fork.
 
 `python3 scripts/test-linux-service.py /path/to/hex` is a display-free,
 device-free single-instance check: commands fail fast without Hex, `hex start`

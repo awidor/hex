@@ -63,7 +63,7 @@ pub(crate) trait Host {
     fn hide_window(&self) -> bool;
     fn onboarding_reset(&self) -> ControlReply;
     /// Applies `selection` as the transcription selection: the language
-    /// Scribe is told to expect. There is nothing to download or load, so
+    /// MAI-Transcribe is told to expect. There is nothing to download or load, so
     /// the next dictation uses it.
     fn choose_model(&self, selection: TranscriptionSelection) -> Result<(), ControlError>;
     /// Labs › Model switch shortcut from `hex model switch`: swaps the
@@ -356,7 +356,7 @@ fn commit(
     Ok(ControlReply::done(change.message))
 }
 
-/// `hex model use`: sets the language Scribe is told to expect. The host
+/// `hex model use`: sets the language MAI-Transcribe is told to expect. The host
 /// applies it at once; there is nothing to download, load, or wait for.
 fn use_model(
     host: &dyn Host,
@@ -781,8 +781,8 @@ mod tests {
         };
         let asked = Instant::now();
         assert_eq!(
-            ask(&host, use_model("scribe_v3", Some("de"))),
-            ControlReply::done("Scribe v3 now expects German (de)")
+            ask(&host, use_model("mai_transcribe", Some("de"))),
+            ControlReply::done("MAI-Transcribe-2.5 now expects German (de)")
         );
         assert!(
             asked.elapsed() < Duration::from_secs(1),
@@ -794,23 +794,23 @@ mod tests {
 
         // The saved selection again changes nothing and asks the host nothing.
         assert_eq!(
-            ask(&host, use_model("scribe_v3", Some("en"))),
-            ControlReply::unchanged("Scribe v3 already expects English (en)")
+            ask(&host, use_model("mai_transcribe", Some("en"))),
+            ControlReply::unchanged("MAI-Transcribe-2.5 already expects English (en)")
         );
         assert!(matches!(
-            ask(&host, use_model("scribe_v3", None)),
+            ask(&host, use_model("mai_transcribe", None)),
             ControlReply::Done { changed: false, .. }
         ));
         assert_eq!(host.chosen.lock().unwrap().len(), 1);
 
-        let unknown = ask(&host, use_model("parakeet_v3", None));
+        let unknown = ask(&host, use_model("scribe_v3", None));
         assert!(
             matches!(&unknown, ControlReply::Error { code, message }
-                if code == "unknown-model" && message.contains("scribe_v3")),
+                if code == "unknown-model" && message.contains("mai_transcribe")),
             "{unknown:?}"
         );
         assert_eq!(
-            code(&ask(&host, use_model("scribe_v3", Some("klingon")))),
+            code(&ask(&host, use_model("mai_transcribe", Some("klingon")))),
             "invalid-value"
         );
         assert_eq!(host.chosen.lock().unwrap().len(), 1);
@@ -822,7 +822,7 @@ mod tests {
         let ControlReply::Status(report) = ask(&host, ControlCommand::Status) else {
             panic!("a status report");
         };
-        assert_eq!(report.model.id, "scribe_v3");
+        assert_eq!(report.model.id, "mai_transcribe");
         assert_eq!(report.model.language, "en");
         // Unit tests never read this computer's key, so none is set.
         assert_eq!(report.model.api_key, None);
@@ -831,18 +831,9 @@ mod tests {
         let ControlReply::Models { models } = ask(&host, ControlCommand::ModelList) else {
             panic!("the model list");
         };
-        assert_eq!(models.len(), 2);
+        assert_eq!(models.len(), 1);
         assert!(models[0].selected);
-        assert_eq!(
-            models[0].provider,
-            crate::transcription::provider::Provider::ElevenLabs
-        );
-        assert_eq!(models[1].id, "mai_transcribe");
-        assert!(!models[1].selected);
-        assert_eq!(
-            models[1].provider,
-            crate::transcription::provider::Provider::Azure
-        );
+        assert_eq!(models[0].id, "mai_transcribe");
     }
 
     #[test]

@@ -65,7 +65,7 @@ pub(super) const SCENES: &[Scene] = &[
     ("chinese-dictation", |ui| {
         *ui = portal_fixture();
         ui.settings.transcription = crate::transcription::models::TranscriptionSelection {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: "zh".into(),
         };
     }),
@@ -304,14 +304,14 @@ pub(super) const SCENES: &[Scene] = &[
         ui.settings.labs.app_model_switching = true;
         ui.settings.dictation_processing.modes[0].speech =
             Some(crate::app_settings::KeyboardModelChoice {
-                model: TranscriptionModelId::ScribeV3,
+                model: TranscriptionModelId::MaiTranscribe,
                 language: "es".into(),
             });
         ui.pane = Pane::Modes;
     }),
     // General's Transcription section: no API key yet, a key from the
-    // environment (read-only), a saved key ElevenLabs accepted, and a typed
-    // key it refused.
+    // environment (read-only), a saved key Azure accepted, and a typed key
+    // it refused.
     ("transcription-no-key", |ui| {
         *ui = portal_fixture();
         ui.api_key.source = api_key::Source::NotSet;
@@ -330,22 +330,14 @@ pub(super) const SCENES: &[Scene] = &[
         ui.api_key
             .field
             .replace_text("sk_fixture_key_that_is_typed");
-        ui.api_key.check =
-            api_key::Check::Failed("ElevenLabs refused the API key; check it in Settings".into());
+        ui.api_key.check = api_key::Check::Failed(
+            "Azure refused the API key; check the key and the endpoint in Settings".into(),
+        );
     }),
-    // The same section with MAI-Transcribe-2.5 chosen: the Azure endpoint, its
-    // key, and the live deployment; then before an endpoint or key is saved.
-    ("transcription-mai", |ui| {
+    // The same section before an endpoint is saved.
+    ("transcription-no-endpoint", |ui| {
         *ui = portal_fixture();
-        ui.settings.transcription.model = TranscriptionModelId::MaiTranscribe;
-        ui.settings.mai.endpoint = "hex-sweden".into();
-        ui.azure_key.source = api_key::Source::Saved(crate::transcription::api_key::redacted(
-            "az_fixture_0123456789abcdef",
-        ));
-    }),
-    ("transcription-mai-no-endpoint", |ui| {
-        *ui = portal_fixture();
-        ui.settings.transcription.model = TranscriptionModelId::MaiTranscribe;
+        ui.settings.mai.endpoint.clear();
     }),
     // The languages open below their row.
     ("language-menu", |ui| {
@@ -388,7 +380,7 @@ pub(super) const SCENES: &[Scene] = &[
         );
     }),
     // The first run on Linux (Windows is the same window): the key step on
-    // a new install, while ElevenLabs is asked about a pasted key, and
+    // a new install, while Azure is asked about a pasted key, and
     // after it refused one; then the demo, the practice game, and Hex is
     // ready, with and without a key.
     ("onboarding", |ui| first_run(ui, FirstRun::Fresh, Page::Key)),
@@ -426,6 +418,7 @@ pub(super) const SCENES: &[Scene] = &[
         onboarding::fixture(ui, crate::desktop::onboarding::Step::Setup);
         // The key step comes first, so the microphone's page has a key.
         ui.api_key.source = api_key::Source::fixture();
+        ui.settings.mai.endpoint = "hex-fixture".into();
         onboarding::poll(ui);
         onboarding_kit::live::fixture(ui, Page::Permissions);
     }),
@@ -488,7 +481,7 @@ pub(super) const SCENES: &[Scene] = &[
             (
                 id.into(),
                 KeyboardModelChoice {
-                    model: TranscriptionModelId::ScribeV3,
+                    model: TranscriptionModelId::MaiTranscribe,
                     language: language.into(),
                 },
             )
@@ -551,8 +544,8 @@ pub(super) const SCENES: &[Scene] = &[
         *ui = mac_fixture();
         vocabulary::fixture(ui, false);
     }),
-    // Scribe takes no keyterm over five words or with brackets: the switch
-    // says how many of the terms transcription uses.
+    // Azure takes no phrase over 50 characters: the switch says how many of
+    // the terms transcription uses.
     ("vocabulary-budget", |ui| {
         *ui = portal_fixture();
         ui.settings.labs.vocabulary_biasing = true;
@@ -565,8 +558,8 @@ pub(super) const SCENES: &[Scene] = &[
             .collect();
         entries.extend(
             [
-                "the one where the deploy failed twice",
-                "a name with [brackets]",
+                "the one where the deploy failed twice on the Friday before launch",
+                "a name long enough that Azure refuses it as a phrase",
             ]
             .map(|term| crate::dictation::vocabulary::VocabularyEntry {
                 term: term.into(),
@@ -1229,7 +1222,7 @@ pub(super) fn fixture(shortcuts: DesktopShortcuts) -> Ui {
             key: Some(HotkeyKey::named("f12")),
         },
         transcription: crate::transcription::models::TranscriptionSelection {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: "en".into(),
         },
         paste_with_shift: true,
@@ -1241,6 +1234,7 @@ pub(super) fn fixture(shortcuts: DesktopShortcuts) -> Ui {
     // A saved key, so a scene shows Hex ready to dictate unless it says
     // otherwise.
     ui.api_key.source = api_key::Source::fixture();
+    ui.settings.mai.endpoint = "hex-fixture".into();
     ui.view = Some(ServiceView {
         listener: DesktopListenerSnapshot {
             running: true,

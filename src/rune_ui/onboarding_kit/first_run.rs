@@ -1,7 +1,8 @@
 //! The first-run onboarding flow (`t405`), featuring:
 //! - Flat, crisp Rune 2D UI (no embossed cards or shader starbursts).
-//! - The key step, which asks for an ElevenLabs API key before anything
-//!   else: Hex sends what you dictate to ElevenLabs to transcribe it.
+//! - The key step, which asks for the Azure resource's endpoint and API key
+//!   before anything else: Hex sends what you dictate to Azure to transcribe
+//!   it.
 //! - Hex's real `Dot scope` phosphor dot-matrix HUD (`rune_hud.wgsl`) on
 //!   `"With Hex"` and `"Your turn"`.
 //! - Live interactive `"Your turn"` in desktop windows: pauses with a focused
@@ -30,7 +31,6 @@ use super::sparks::impacts;
 use super::stories::{Onboard, Step, is_live_window};
 use super::{live, permissions, versus};
 use crate::desktop::i18n::{tr, tr_fill};
-use crate::transcription::provider::Provider;
 
 const TOP_BAR: f32 = 48.0;
 /// Between the split layout's heading column and its stage.
@@ -167,15 +167,33 @@ fn reopen(p: Paint, s: &Onboard) -> Option<El> {
         })
 }
 
-/// The key step: Hex transcribes with ElevenLabs, so the first run asks for
-/// an API key before anything else. Get API key opens ElevenLabs' API keys
-/// page; Continue checks the typed key with ElevenLabs and saves it; Skip
-/// for now goes on without one. A story has
-/// nobody to paste a key, so it shows the step at rest.
+/// The key step: Hex transcribes with MAI-Transcribe on the person's Azure
+/// resource, so the first run asks for its endpoint and API key before
+/// anything else. Get API key opens the Azure portal's resource form;
+/// Continue saves the typed endpoint, checks the typed key there, and saves
+/// it; Skip for now goes on without one. A story has nobody to paste a key,
+/// so it shows the step at rest.
 fn key_page(p: Paint, s: &Onboard) -> El {
     let key = s.live.as_ref().map(|live| &live.key);
     let checking = key.is_some_and(|key| key.check == Check::Checking);
     let typed = key.is_some_and(|key| !key.field.text.trim().is_empty());
+    let endpoint_ready =
+        key.is_some_and(|key| key.endpoint_saved.is_some() || !key.endpoint.text.trim().is_empty());
+    let endpoint_placeholder = key
+        .and_then(|key| key.endpoint_saved.as_deref())
+        .unwrap_or_else(|| tr("Resource name or endpoint"));
+    let endpoint_field = match key {
+        Some(key) => TextInput::new(&key.endpoint)
+            .on_edit(live::endpoint_field)
+            .on_submit(|ui: &mut super::super::Ui, _: &mut rune::Tx| live::continue_key(ui)),
+        None => TextInput::new(&rune::TextEdit::default()),
+    }
+    .label(tr("Azure endpoint"))
+    .placeholder(endpoint_placeholder)
+    .width(Some(KEY_W))
+    .disabled(checking || key.is_none())
+    .build(p.k)
+    .key("endpoint-field");
     let field = match key {
         Some(key) => TextInput::new(&key.field)
             .on_edit(live::key_field)
@@ -183,7 +201,7 @@ fn key_page(p: Paint, s: &Onboard) -> El {
         None => TextInput::new(&rune::TextEdit::default()),
     }
     .secure()
-    .label(tr("ElevenLabs API key"))
+    .label(tr("Azure API key"))
     .placeholder(tr("Paste your API key"))
     .width(Some(KEY_W))
     .disabled(checking || key.is_none())
@@ -192,7 +210,7 @@ fn key_page(p: Paint, s: &Onboard) -> El {
     let label = tr("Continue");
     let go = Button::new(label)
         .variant(ButtonVariant::Contrast)
-        .disabled(checking || !typed)
+        .disabled(checking || !typed || !endpoint_ready)
         .label_with(move |font, ink| {
             row()
                 .gap(6.0)
@@ -210,6 +228,9 @@ fn key_page(p: Paint, s: &Onboard) -> El {
         go
     };
     let said = key.and_then(|key| match (&key.error, &key.check) {
+        _ if key.endpoint_error.is_some() => {
+            key.endpoint_error.as_deref().map(|why| (why, p.danger()))
+        }
         (Some(error), _) => Some((error.as_str(), p.danger())),
         (None, Check::Checking) => Some((tr("Checking…"), p.muted())),
         (None, Check::Failed(why)) => Some((why.as_str(), p.danger())),
@@ -235,10 +256,10 @@ fn key_page(p: Paint, s: &Onboard) -> El {
             p,
             s,
             "key-head",
-            tr("Connect ElevenLabs"),
+            tr("Connect Azure"),
             lead(
                 p,
-                tr("Paste an API key from your ElevenLabs account so Hex can transcribe what you say."),
+                tr("Paste your Azure resource's endpoint and API key so Hex can transcribe what you say with MAI-Transcribe."),
             ),
         ))
         .child(
@@ -249,6 +270,13 @@ fn key_page(p: Paint, s: &Onboard) -> El {
                     .items_center()
                     .child(
                         row()
+                            .key("endpoint-row")
+                            .gap(10.0)
+                            .center_y()
+                            .child(endpoint_field),
+                    )
+                    .child(
+                        row()
                             .key("key-row")
                             .gap(10.0)
                             .center_y()
@@ -257,7 +285,6 @@ fn key_page(p: Paint, s: &Onboard) -> El {
                     )
                     .child(super::super::api_key::get_key_button(
                         p,
-                        Provider::ElevenLabs,
                         "get-key",
                         s.live.is_some(),
                     ))

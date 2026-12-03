@@ -1,12 +1,11 @@
-//! Whether the local API can send audio to a model's service: its API key is
-//! set (and, for MAI-Transcribe, an Azure endpoint). A request that would
+//! Whether the local API can send audio to Azure: the API key and an
+//! endpoint are set. A request that would
 //! send audio is refused at its headers while there is none, before any
 //! audio is uploaded. The key itself never passes through here or into a
 //! response.
 
 use super::HttpResponse;
 use crate::transcription::models::TranscriptionModelId;
-use crate::transcription::provider::Provider;
 
 /// Whether this local API can send audio for a model. Read per request, so
 /// a key saved while Hex runs applies to the next one.
@@ -40,26 +39,13 @@ impl KeyGate {
         if self.is_set(model) {
             return Ok(());
         }
-        Err(HttpResponse::refusal(
-            409,
-            "api-key-missing",
-            &missing(model.provider()),
-        ))
+        Err(HttpResponse::refusal(409, "api-key-missing", MISSING))
     }
 }
 
-/// What a request that needs `provider` is told while it can't be asked.
-fn missing(provider: Provider) -> String {
-    match provider {
-        Provider::ElevenLabs => "no ElevenLabs API key is set; save one in Settings or with \
-             `hex key set`, or set ELEVENLABS_API_KEY"
-            .into(),
-        Provider::Azure => "MAI-Transcribe needs an Azure API key and endpoint; set them in \
-             Settings, or with `hex key set --provider azure` and \
-             `hex settings set mai.endpoint <url>`"
-            .into(),
-    }
-}
+/// What a request is told while Azure can't be asked.
+const MISSING: &str = "MAI-Transcribe needs an Azure API key and endpoint; set them in \
+     Settings, or with `hex key set` and `hex settings set mai.endpoint <url>`";
 
 #[cfg(test)]
 mod tests {
@@ -67,24 +53,22 @@ mod tests {
 
     #[test]
     fn a_request_without_a_key_is_told_how_to_set_one() {
-        let scribe = TranscriptionModelId::ScribeV3;
-        assert!(KeyGate::gated(|_| true).gate(scribe).is_ok());
-        for (model, advice) in [
-            (scribe, "hex key set"),
-            (TranscriptionModelId::MaiTranscribe, "--provider azure"),
-        ] {
-            let refusal = KeyGate::gated(|_| false).gate(model).unwrap_err();
-            assert_eq!(refusal.status, 409);
-            let body: serde_json::Value = serde_json::from_slice(&refusal.body).unwrap();
-            assert_eq!(body["code"], "api-key-missing");
-            assert!(body["message"].as_str().unwrap().contains(advice), "{body}");
-        }
+        let mai = TranscriptionModelId::MaiTranscribe;
+        assert!(KeyGate::gated(|_| true).gate(mai).is_ok());
+        let refusal = KeyGate::gated(|_| false).gate(mai).unwrap_err();
+        assert_eq!(refusal.status, 409);
+        let body: serde_json::Value = serde_json::from_slice(&refusal.body).unwrap();
+        assert_eq!(body["code"], "api-key-missing");
+        let message = body["message"].as_str().unwrap();
+        assert!(
+            message.contains("hex key set") && message.contains("mai.endpoint"),
+            "{body}"
+        );
     }
 
     #[test]
     fn unit_tests_have_no_key() {
         let gate = KeyGate::default();
-        assert!(!gate.is_set(TranscriptionModelId::ScribeV3));
         assert!(!gate.is_set(TranscriptionModelId::MaiTranscribe));
     }
 }

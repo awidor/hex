@@ -38,9 +38,9 @@ Settings window                               // a11y.window
 │   ├── Search -> a text field named "Search history"
 │   └── Keep -> "History retention" with the retention as its value
 ├── Meetings -> the same list shape, named Meetings, day headings level 3
-├── The API key fields -> secure text fields named "ElevenLabs API key" and,
-│   with MAI-Transcribe-2.5 selected, "Azure API key"; the endpoint and live
-│   deployment fields are named "Azure endpoint" and "Live deployment"
+├── The API key field -> a secure text field named "Azure API key"; the
+│   endpoint and live deployment fields are named "Azure endpoint" and
+│   "Live deployment"
 └── Icon-only buttons -> named (Close, Copy, Delete, Remove, Back, More, …)
 ```
 

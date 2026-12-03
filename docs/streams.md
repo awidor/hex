@@ -6,37 +6,34 @@ through Hex. The app records the microphone (or anything else) and pushes
 segment per window, and the final text when the app finishes.
 
 Hex transcribes nothing itself. All audio pushed to `/streams` is sent on to
-the service of the model dictation holds, ElevenLabs Scribe (the default) or
-Microsoft's MAI-Transcribe-2.5 on the user's Azure resource, with the user's API
-key and is billed to that key, so an app that pushes audio here is sending it
-to that service. Below, "ElevenLabs" and `scribe_v3_live` stand for the
-selected service and its live model (`MAI-Transcribe-2-Streaming` on Azure).
-No request was ever made to either real service while this was built: how the
-routes behave against them, and how fast text comes back, are unmeasured.
+Microsoft's MAI-Transcribe on the user's Azure resource (the
+`MAI-Transcribe-2-Streaming` deployment live, MAI-Transcribe-2.5 for whole
+windows), with the user's API key, and is billed to that resource, so an app
+that pushes audio here is sending it to Microsoft. No request was ever made
+to the real service through these routes: how they behave against it, and
+how fast text comes back, are unmeasured.
 
 The running Hex app serves the routes. The code is
 `src/local_api/streams.rs` (routes) and `src/transcription/stream.rs`
 (windows, priority, lease); the requests are in
-`src/transcription/scribe/live.rs` and `src/transcription/mai/live.rs`, over
+`src/transcription/mai/live.rs` and `src/transcription/mai/client.rs`, over
 the shared session in `src/transcription/realtime.rs`.
 
 ## Availability
 
 - The running Hex app on macOS, Linux, and Windows, while dictation's engine
   runs (on Linux and Windows, once the listener is on) and the selected
-  model is ready: an ElevenLabs API key (`hex key set`, Settings › General, or
-  `ELEVENLABS_API_KEY`), or for MAI-Transcribe-2.5 an Azure key
-  (`hex key set --provider azure` or `AZURE_SPEECH_API_KEY`) and endpoint.
-  This fork has only been run on Linux: its Windows code is type-checked by
-  cross compilation only, and its macOS code was edited without being
-  compiled or run.
+  model is ready: an Azure API key (`hex key set`, Settings › General, or
+  `AZURE_SPEECH_API_KEY`) and endpoint (`mai.endpoint` or
+  `AZURE_SPEECH_ENDPOINT`). This fork's app has only been run on Linux: its
+  Windows code is type-checked by cross compilation only, and its macOS code
+  compiles but was never run.
 - `GET /capabilities` reports `"streams": true` when the routes exist,
-  `"apiKeySet"` for whether the selected model's key (and Azure endpoint) is
-  set, and `"outputProcessing": true` when
+  `"apiKeySet"` for whether the Azure key and endpoint are set, and `"outputProcessing": true` when
   `process=global` would run (Labs › Process API transcripts on, and the
   running app installed its processor).
-- A stream uses the model and language dictation holds (`scribe_v3` or
-  `mai_transcribe`) and never changes them. Without a key, creating a
+- A stream uses the model and language dictation holds (`mai_transcribe`)
+  and never changes them. Without a key, creating a
   stream answers `409 api-key-missing`; without a running engine,
   `503 engine-unavailable`.
 
@@ -73,16 +70,16 @@ them; 100 ms to 1 s per request is typical.
 ### `POST /streams`
 
 ```json
-{ "sampleFormat": "f32le", "sampleRate": 16000, "model": "scribe_v3", "language": "en" }
+{ "sampleFormat": "f32le", "sampleRate": 16000, "model": "mai_transcribe", "language": "en" }
 ```
 
 `model` and `language` are optional. `model`, when given, must be
-`scribe_v3`; any other name answers `400 unknown-model`. `language`, when
+`mai_transcribe`; any other name answers `400 unknown-model`. `language`, when
 given, must be the one dictation holds, or the answer is `409 model-mismatch`
 with the held ones:
 
 ```json
-{ "code": "model-mismatch", "model": "scribe_v3", "language": "auto" }
+{ "code": "model-mismatch", "model": "mai_transcribe", "language": "auto" }
 ```
 
 Without an API key the answer is `409 api-key-missing` with a `message` that
@@ -95,7 +92,7 @@ rate, format, or model is reported first.
 {
   "id": 3,
   "ownerToken": "hex_9f…",
-  "model": "scribe_v3",
+  "model": "mai_transcribe",
   "language": "auto",
   "sampleRate": 16000,
   "sampleFormat": "f32le",
@@ -105,7 +102,8 @@ rate, format, or model is reported first.
 ```
 
 `partials` says whether Hex opens a live session for each window and so
-sends `partial` events. With Scribe it is always `true`. It does not promise
+sends `partial` events: `true` when the endpoint has a live address (a
+regional endpoint has none, and its windows are uploaded whole). It does not promise
 that a session connects: a window whose session fails still gets its
 `segment` (see [Scheduling](#scheduling-dictation-always-comes-first)).
 
@@ -123,7 +121,7 @@ replaces an older one. Events stay readable after the stream ends, until the
 next stream is created.
 
 ```text
-data: {"type":"ready","id":3,"model":"scribe_v3","language":"auto","sampleFormat":"f32le","partials":true}
+data: {"type":"ready","id":3,"model":"mai_transcribe","language":"auto","sampleFormat":"f32le","partials":true}
 
 data: {"type":"partial","segment":0,"stable":"so the plan for","tentative":" today"}
 
@@ -208,10 +206,10 @@ every few seconds. The lease doesn't run while finishing.
 ## Scheduling: dictation always comes first
 
 Hex's dictation shares the engine: one thread that sends every request to
-ElevenLabs, in order. The hotkey must never wait for a stream. So:
+Azure, in order. The hotkey must never wait for a stream. So:
 
 - Audio is cut into windows at pauses (at most 25 s). Each window opens its
-  own realtime session (`scribe_v3_live`, a WebSocket to ElevenLabs) as a
+  own realtime session (MAI-Transcribe-2-Streaming, a WebSocket to Azure) as a
   *yielding* live stream, fed at most 0.4 s ahead of what the engine thread
   has passed on, so a dictation request queues behind very little. When the
   window closes, Hex commits the session and its text becomes the segment.
@@ -226,18 +224,19 @@ ElevenLabs, in order. The hotkey must never wait for a stream. So:
 - A window whose session dictation closed starts a new session from the
   window's start once dictation is idle. A window that completes while that
   can't happen, or whose session failed or did not return its text within
-  3 s of the commit, is uploaded whole to the batch model (`scribe_v3`) as
+  3 s of the commit, is uploaded whole to the batch model (MAI-Transcribe-2.5) as
   one foreground request: after any dictation already sent, before meeting
   chunks (the same class as capture-word requests). The code calls this the
   "offline" path because the clip is complete; it still goes over the
   network.
 
-A window that restarts or falls back is sent to ElevenLabs more than once:
+A window that restarts or falls back is sent to Azure more than once:
 to each session that heard part of it, and then as a whole clip. The
 WebSocket connects directly, without the HTTP proxy Hex uses for its HTTPS
 requests; where it can't connect, windows produce no partials and are
 uploaded whole. While Labs › Vocabulary biasing is on and its boost is not
-Off, the saved vocabulary is sent as keyterms with a stream's requests too.
+Off, the saved vocabulary is sent as a phrase list with a stream's whole-window
+requests too (live sessions take none).
 
 Dictation's capture never waits on the engine: its audio is recorded
 independently. Only its transcription can wait, and only for a request the
@@ -259,12 +258,12 @@ has no body.
 | 400 | `invalid-request` | Create body isn't the JSON above, or `process` is not `global`, `true`, or `1` (or is repeated). |
 | 400 | `unsupported-sample-rate` | `sampleRate` isn't 16000. |
 | 400 | `unsupported-sample-format` | Not `f32le` or `s16le`. |
-| 400 | `unknown-model` | `model` isn't `scribe_v3` or `mai_transcribe` (with a `message`). |
+| 400 | `unknown-model` | `model` isn't `mai_transcribe` (with a `message`). |
 | 400 | `invalid-audio` | Partial sample or non-finite float. |
 | 401 | (no body) | Missing or wrong bearer token. |
 | 403 | `processing-disabled` | `process` was asked for with a processor installed but Labs › Process API transcripts off. |
 | 404 | `stream-not-found` | Unknown id, replaced stream, or wrong stream token. |
-| 409 | `api-key-missing` | The selected model's service has no API key, or Azure no endpoint (with a `message`). |
+| 409 | `api-key-missing` | No Azure API key or endpoint is set (with a `message`). |
 | 409 | `model-mismatch` | Requested model or language isn't the one dictation holds. |
 | 409 | `processing-unavailable` | `process` was asked for and no processor is installed (for example `hex service`). |
 | 409 | `stream-busy` | Another stream is live. |
@@ -284,7 +283,7 @@ has no body.
 | 504 | `stream-finish-timeout` | `finish` waited 120 s; the stream continues. |
 
 `model-changed` means dictation's language changed during the stream (the
-model is always `scribe_v3`); start a new one. `transcription-failed` carries
+model is always `mai_transcribe`); start a new one. `transcription-failed` carries
 the reason in `message`, such as a refused key, no quota, or no connection.
 `hex-quitting` means Hex quit.
 

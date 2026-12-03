@@ -167,7 +167,6 @@ fn prune(directory: &Path, now: SystemTime) {
 mod tests {
     use super::*;
     use crate::transcription::error::Failure;
-    use crate::transcription::provider::Provider;
 
     fn directory(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!(
@@ -238,13 +237,13 @@ mod tests {
 
     #[test]
     fn a_request_the_clip_would_fail_again_is_not_kept() {
-        let rejected = color_eyre::Report::new(Provider::ElevenLabs.error(Failure::Rejected {
+        let rejected = color_eyre::Report::new(TranscribeError::new(Failure::Rejected {
             status: 422,
             detail: "bad audio".into(),
         }));
         assert_eq!(
             describe(&[0.1; 160], &rejected),
-            "ElevenLabs refused the request (HTTP 422): bad audio"
+            "Azure refused the request (HTTP 422): bad audio"
         );
         let other = color_eyre::eyre::eyre!("something else");
         assert_eq!(describe(&[0.1; 160], &other), "something else");

@@ -48,7 +48,7 @@ pre-merge. Since the 2026-12 upstream merge: the tree compiles and its tests
 pass on macOS and Linux, the Windows code is only type-checked by cross
 compilation, goldens still need regeneration on Linux, and nothing on this
 page has been runtime-verified after the merge — every dated observation below
-is pre-merge. Unit tests never reach ElevenLabs
+is pre-merge. Unit tests never reach Azure
 ([transcription.md](transcription.md#not-verified)).
 
 ### Load Settings With Invalid Fields
@@ -61,8 +61,10 @@ Launch -> read settings.json
 ├── Unknown keys -> ignored
 │   └── Keys this build has no field for (`transcription_device`,
 │       `transcription_recents`) -> ignored, and absent from the next save
-├── File written by upstream Hex -> any saved model name loads as `scribe_v3`;
-│   its language is kept                   // transcription.md#language
+├── File written by upstream Hex or a Scribe build -> any saved model name
+│   loads as `mai_transcribe`; its language is kept when MAI takes it, else
+│   Auto (`scribe-removed`), and `scribe` choices move to `transcript`
+│                                          // transcription.md#language
 ├── Invalid field -> log its key and reason -> that field's default
 │   └── Valid siblings and unrelated sections stay
 ├── Invalid JSON / not a JSON object -> log why -> defaults in memory
@@ -596,7 +598,7 @@ shortcut held past the hold threshold, or a `hex dictation start` capture
   -> final text copied, never pasted              // the disrupting app may hold focus
      -> Paste Last Dictation and History keep it
   -> no error tone or Failed HUD; the HUD transcribes, processes, completes
-  -> its request to ElevenLabs fails -> the failure says why, and the clip is
+  -> its request to Azure fails -> the failure says why, and the clip is
      kept when the same audio could succeed later
                                            // transcription.md#kept-failed-clips
   -> no audio after the start, or a near-silent clip
@@ -635,7 +637,7 @@ unit-tested in this fork since the 2026-12 merge, never runtime-observed).
 Proof limit:
 channel-backed audio and the output worker, not a physical microphone taken by
 a call app or a target app's clipboard; a salvaged clip has not been sent to
-ElevenLabs ([transcription.md](transcription.md#not-verified)).
+Azure ([transcription.md](transcription.md#not-verified)).
 
 ### Fence Late Capture Notifications
 
@@ -656,20 +658,19 @@ cross-thread or native event ordering.
 
 ### Degrade Only The Failing Dependency
 
-Every transcript is a request to the selected model's service (ElevenLabs, or
-Azure for MAI-Transcribe-2.5), so the network, the account, and the API key (and
-Azure's endpoint) are dependencies of each dictation. Hex never retries a
-failed request at the other service. A request that fails fails
+Every transcript is a request to MAI-Transcribe-2.5 on the user's Azure
+resource, so the network, the resource, its API key, and its endpoint are
+dependencies of each dictation. A request that fails fails
 that dictation alone: its message names the cause
 ([Retry And Failures](transcription.md#retry-and-failures)), its clip is kept
 to transcribe later when the same audio could succeed
 ([Kept Failed Clips](transcription.md#kept-failed-clips)), and the engine
 takes the next job. With no API key the listener does not start, and starts by
-itself once one is set ([API Key](transcription.md#api-key)). Check:
+itself once one is set ([API Key And Endpoint](transcription.md#api-key-and-endpoint)). Check:
 `work_runs_in_order_and_failures_reach_the_caller` in
 [transcription/engine.rs](../../src/transcription/engine.rs) (a real engine
 thread with a stand-in offline run; no request is sent). None of this has been
-observed against ElevenLabs ([Not Verified](transcription.md#not-verified)). See the
+observed against Azure ([Not Verified](transcription.md#not-verified)). See the
 [index](README.md) for dependency recovery actions.
 
 `recover.command-pressure`: command recognition is best-effort; dictation
@@ -717,11 +718,10 @@ listener worker fails -> reap worker -> show failure
   ├── Retry -> new managed listener -> fresh capture -> expected output
   └── Dismiss -> clear error                            // not evidence of recovery
 
-no API key for the selected model (or no Azure endpoint) -> listener not
-  started; status "API key required"
-  └── a key is set (Settings or `hex key set [--provider azure]`) -> the next
-      refresh starts it
-                                                        // transcription.md#api-key
+no Azure API key or endpoint -> listener not started; status "API key required"
+  └── both are set (Settings, or `hex settings set mai.endpoint` and
+      `hex key set`) -> the next refresh starts it
+                                            // transcription.md#api-key-and-endpoint
 
 Wayland listener starts without wl-copy -> process.log warns once; Settings and
 `hex status` carry the warning

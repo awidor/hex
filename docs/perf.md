@@ -27,13 +27,14 @@ listener off: no keyboard hook and no microphone.
 
 Never point a test or a measurement at your own data folder.
 
-## What still reaches ElevenLabs
+## What still reaches Azure
 
-An isolated copy is not an offline copy. With an API key in its environment
-or its data folder, every dictation it finishes is sent to ElevenLabs and
-billed, including audio played from `HEX_AUDIO_FIXTURE`. Without a key its
+An isolated copy is not an offline copy. With an API key and endpoint in its
+environment or its data folder, every dictation it finishes is sent to Azure
+and billed, including audio played from `HEX_AUDIO_FIXTURE`. Without them its
 listener shows "API key required" and does not start.
 
-To time the service itself, use `scripts/scribe-latency.py`, which sends the
-same batch and live requests Hex sends. It needs a key and every run is
-billed. No latency has been measured in this fork.
+To probe the service itself, use `scripts/mai-probe.py`, which sends the same
+batch and live requests Hex sends and prints how long each took. It needs a
+key and an endpoint, and every run is billed. Dictation latency has not been
+measured in this fork.

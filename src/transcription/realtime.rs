@@ -1,7 +1,7 @@
 //! A realtime transcription session over one WebSocket, the engine's live
-//! stream for both services' live models ([`super::scribe::live`],
-//! [`super::mai::live`]): audio goes up as it is recorded, partial text comes
-//! back for live text, and a commit at release returns the final text.
+//! stream on the resource's live model ([`super::mai::live`] speaks its
+//! protocol): audio goes up as it is recorded, partial text comes back for
+//! live text, and a commit at release returns the final text.
 //!
 //! One thread owns the WebSocket. The engine thread only queues audio and
 //! reads the latest text, so connecting, a slow network, or a dead one never
@@ -9,11 +9,8 @@
 //! the finish, and the engine transcribes the whole clip instead.
 //!
 //! The session commits by itself at a pause once a segment is long
-//! ([`CommitPolicy`]), so a long dictation's text keeps arriving and no
-//! segment grows to where ElevenLabs commits on its own (about 35 s, mid-word,
-//! after which the words that followed were lost against the real service).
-//! A session the service committed without being asked, where the protocol
-//! says that loses words, or one that gets no text for words it had shown,
+//! ([`CommitPolicy`]), so a long dictation's text keeps arriving in segments
+//! the model finalizes. A session that gets no text for words it had shown
 //! reports itself unusable so the whole clip decides.
 //!
 //! Sessions connect directly; the computer's HTTP proxy (`net::proxy`) is not
@@ -32,7 +29,8 @@ use tungstenite::{Message, WebSocket};
 use crate::transcription::cancel::CancelToken;
 use crate::transcription::cjk_spacing::cjk_join_space;
 use crate::transcription::engine::{Partial, StreamFeed};
-use crate::transcription::provider::Provider;
+use crate::transcription::mai::SERVICE;
+use crate::transcription::mai::live::Mai;
 
 /// How long resolving, connecting, and both handshakes may take together.
 pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
@@ -40,7 +38,7 @@ pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 /// lingers on this computer.
 const READ_POLL: Duration = Duration::from_millis(15);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-/// The most audio in one message (half a second), under both APIs' limits.
+/// The most audio in one message (half a second), under the API's limit.
 pub(super) const MAX_CHUNK_SAMPLES: usize = 8_000;
 /// How long a finish waits for the committed text. The engine cancels the
 /// stream sooner (its own finish deadline); this bounds every other caller.
@@ -55,8 +53,8 @@ pub(super) const COMMIT_PAUSE_SAMPLES: usize = 4_800;
 /// Uncommitted audio after which a shorter pause is enough.
 const COMMIT_SOON_SAMPLES: usize = 22 * 16_000;
 const COMMIT_SOON_PAUSE_SAMPLES: usize = 1_920;
-/// Uncommitted audio after which the session commits without a pause, well
-/// before ElevenLabs' own commit at about 35 s.
+/// Uncommitted audio after which the session commits without a pause, so a
+/// segment never grows without bound.
 const COMMIT_NOW_SAMPLES: usize = 28 * 16_000;
 
 /// Why a finish did not use a session's text: the session only ever showed
@@ -64,35 +62,6 @@ const COMMIT_NOW_SAMPLES: usize = 28 * 16_000;
 pub const PROVISIONAL: &str = "live text is provisional; the whole clip decides";
 
 pub(super) type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
-
-/// What one service's realtime API says. The session thread owns it.
-pub(super) trait Protocol: Send + 'static {
-    /// Whose service this is, as failures and logs name it.
-    const PROVIDER: Provider;
-    /// The session thread's name.
-    const THREAD: &'static str;
-    /// The least uncommitted audio the service takes a commit of. A finish
-    /// with less sends no commit: the commits already answered are the text.
-    const MIN_COMMIT_SAMPLES: usize;
-
-    /// The session's address.
-    fn url(&self) -> Result<url::Url, String>;
-    /// The header that carries the key, and the key.
-    fn key(&self) -> (&'static str, &str);
-    /// Why the service refused the WebSocket upgrade with HTTP `status`.
-    fn refused(&self, status: u16) -> String;
-    /// The service's own handshake, once connected and before any audio.
-    fn start(&self, _socket: &mut Socket) -> Result<(), String> {
-        Ok(())
-    }
-    /// One message of audio.
-    fn audio(&self, samples: &[f32]) -> String;
-    /// The commit of the audio sent since the last one.
-    fn commit(&self) -> String;
-    /// Applies one server message. A message that ends the session is an
-    /// error.
-    fn receive(&self, message: &serde_json::Value, state: &mut State) -> Result<(), String>;
-}
 
 enum Outgoing {
     Audio(Vec<f32>),
@@ -113,8 +82,6 @@ pub(super) struct State {
     commits_answered: u64,
     /// The finish's commit was sent.
     final_sent: bool,
-    /// The service committed without being asked, where that loses words.
-    auto_committed: bool,
     /// The finish's commit came back empty although words had been shown.
     dropped_tail: bool,
     failed: Option<String>,
@@ -138,26 +105,23 @@ impl State {
         self.tentative.clear();
     }
 
-    /// One answer to a commit: `text` is the committed segment, `None` when
-    /// the service answered that there was nothing to commit. An answer no
-    /// commit asked for means the service committed on its own, which loses
-    /// words.
-    pub(super) fn answer(&mut self, text: Option<&str>) {
-        self.settle(text, true);
+    /// The service's answer that a commit had nothing to commit.
+    pub(super) fn nothing_committed(&mut self) {
+        self.settle(None);
     }
 
     /// A segment the service completed, asked for or not; one it completed
     /// on its own loses nothing.
     pub(super) fn completed(&mut self, text: &str) {
-        self.settle(Some(text), false);
+        self.settle(Some(text));
     }
 
-    fn settle(&mut self, text: Option<&str>, unasked_loses_words: bool) {
+    /// One answer to a commit: `text` is the committed segment, `None` when
+    /// there was nothing to commit.
+    fn settle(&mut self, text: Option<&str>) {
         let asked = self.commits_answered < self.commits_sent;
         if asked {
             self.commits_answered += 1;
-        } else if text.is_some() && unasked_loses_words {
-            self.auto_committed = true;
         }
         let finalized = std::mem::take(&mut self.finalized);
         // The answer is the segment's final text; what was finalized before
@@ -229,14 +193,13 @@ pub struct Session {
     cancel: CancelToken,
     /// Whether the session's text is only shown, never the transcript.
     provisional: bool,
-    provider: Provider,
 }
 
 impl Session {
     /// Starts connecting in the background and returns at once. Audio fed
     /// meanwhile is sent once the session is up.
-    pub(super) fn open<P: Protocol>(
-        protocol: P,
+    pub(super) fn open(
+        protocol: Mai,
         provisional: bool,
         cancel: &CancelToken,
     ) -> Result<Self, String> {
@@ -245,7 +208,7 @@ impl Session {
         let thread_shared = shared.clone();
         let thread_cancel = cancel.clone();
         std::thread::Builder::new()
-            .name(P::THREAD.into())
+            .name(Mai::THREAD.into())
             .spawn(move || run(&protocol, &incoming, &thread_shared, &thread_cancel))
             .map_err(|error| format!("could not start the live session: {error}"))?;
         Ok(Self {
@@ -253,7 +216,6 @@ impl Session {
             shared,
             cancel: cancel.clone(),
             provisional,
-            provider: P::PROVIDER,
         })
     }
 
@@ -294,12 +256,6 @@ impl StreamFeed for Session {
             // An answer that arrived stands, even when the connection closed
             // right after it.
             if state.finished() {
-                if state.auto_committed {
-                    return Err(format!(
-                        "{} committed the live session on its own",
-                        self.provider.name()
-                    ));
-                }
                 if state.dropped_tail {
                     return Err("the live session returned no text for its last words".into());
                 }
@@ -345,13 +301,8 @@ impl StreamFeed for Session {
     }
 }
 
-fn run<P: Protocol>(
-    protocol: &P,
-    incoming: &Receiver<Outgoing>,
-    shared: &Shared,
-    cancel: &CancelToken,
-) {
-    let service = P::PROVIDER.name();
+fn run(protocol: &Mai, incoming: &Receiver<Outgoing>, shared: &Shared, cancel: &CancelToken) {
+    let service = SERVICE;
     let started = Instant::now();
     let mut socket = match connect(protocol).and_then(|mut socket| {
         protocol.start(&mut socket)?;
@@ -395,8 +346,8 @@ fn run<P: Protocol>(
 }
 
 /// When the session commits by itself: at a pause once the segment is long,
-/// at a shorter pause once it is longer, and without one before ElevenLabs
-/// would commit on its own.
+/// at a shorter pause once it is longer, and without one once it is very
+/// long.
 #[derive(Default)]
 pub(super) struct CommitPolicy {
     speech: crate::transcription::pause_segmenter::SpeechFrames,
@@ -448,8 +399,8 @@ impl CommitPolicy {
 
 /// Sends queued audio and reads the server's text until the session's owner
 /// drops it, cancels it, or it fails.
-fn pump<P: Protocol>(
-    protocol: &P,
+fn pump(
+    protocol: &Mai,
     socket: &mut Socket,
     incoming: &Receiver<Outgoing>,
     shared: &Shared,
@@ -476,7 +427,7 @@ fn pump<P: Protocol>(
                     }
                 }
                 Ok(Outgoing::Commit) => {
-                    if policy.uncommitted >= P::MIN_COMMIT_SAMPLES {
+                    if policy.uncommitted >= Mai::MIN_COMMIT_SAMPLES {
                         commit(protocol, socket, shared, true)?;
                     } else {
                         shared.lock().final_sent = true;
@@ -491,7 +442,7 @@ fn pump<P: Protocol>(
         if cancel.is_cancelled() {
             return Ok(());
         }
-        if let Some(message) = read(socket, P::PROVIDER)? {
+        if let Some(message) = read(socket)? {
             protocol.receive(&message, &mut shared.lock())?;
             shared.changed.notify_all();
         }
@@ -500,12 +451,7 @@ fn pump<P: Protocol>(
 
 /// Sends a commit and counts it, so its answer is told from an automatic
 /// commit; `last` marks the finish's.
-fn commit<P: Protocol>(
-    protocol: &P,
-    socket: &mut Socket,
-    shared: &Shared,
-    last: bool,
-) -> Result<(), String> {
+fn commit(protocol: &Mai, socket: &mut Socket, shared: &Shared, last: bool) -> Result<(), String> {
     // Counted before it is sent: its answer cannot arrive first.
     {
         let mut state = shared.lock();
@@ -524,8 +470,8 @@ pub(super) fn send(socket: &mut Socket, message: &str) -> Result<(), String> {
 /// One poll of the socket: the next JSON message, `None` when nothing (or
 /// nothing readable) came within the read poll. A closed connection is an
 /// error.
-fn read(socket: &mut Socket, provider: Provider) -> Result<Option<serde_json::Value>, String> {
-    let closed = || format!("{} closed the live session", provider.name());
+fn read(socket: &mut Socket) -> Result<Option<serde_json::Value>, String> {
+    let closed = || format!("{SERVICE} closed the live session");
     match socket.read() {
         Ok(Message::Text(text)) => Ok(serde_json::from_str(text.as_str()).ok()),
         Ok(Message::Close(_)) => Err(closed()),
@@ -545,26 +491,22 @@ fn read(socket: &mut Socket, provider: Provider) -> Result<Option<serde_json::Va
 /// The next JSON message before `deadline`, for a protocol's handshake.
 pub(super) fn next_message(
     socket: &mut Socket,
-    provider: Provider,
     deadline: Instant,
 ) -> Result<serde_json::Value, String> {
     loop {
-        if let Some(message) = read(socket, provider)? {
+        if let Some(message) = read(socket)? {
             return Ok(message);
         }
         if Instant::now() >= deadline {
-            return Err(format!(
-                "{} did not start the live session in time",
-                provider.name()
-            ));
+            return Err(format!("{SERVICE} did not start the live session in time"));
         }
     }
 }
 
 /// Connects and upgrades, all within [`CONNECT_TIMEOUT`], and leaves the
 /// socket polling for reads.
-fn connect<P: Protocol>(protocol: &P) -> Result<Socket, String> {
-    let service = P::PROVIDER.name();
+fn connect(protocol: &Mai) -> Result<Socket, String> {
+    let service = SERVICE;
     let url = protocol.url()?;
     let host = url
         .host_str()
@@ -642,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn continuous_speech_is_committed_before_elevenlabs_would() {
+    fn continuous_speech_is_committed_without_a_pause_once_long() {
         let mut policy = CommitPolicy::default();
         // Speech without a pause: one 20 ms frame in ten dips, as syllables
         // do, which keeps the noise floor low and is far too short to
@@ -657,7 +599,6 @@ mod tests {
         }
         let cut = policy.commit_within(&clip).expect("a commit is due");
         assert_eq!(cut, COMMIT_NOW_SAMPLES);
-        assert!(cut < 35 * 16_000, "before the automatic commit");
         // The count starts again after it.
         assert_eq!(policy.commit_within(&clip[cut..]), None);
     }
@@ -693,10 +634,5 @@ mod tests {
         state.finalize("Then this.");
         state.completed("");
         assert_eq!(state.committed, "Hello world. Then this.");
-        assert!(!state.auto_committed, "a completion loses nothing");
-
-        let mut scribe = State::default();
-        scribe.answer(Some("unasked"));
-        assert!(scribe.auto_committed);
     }
 }

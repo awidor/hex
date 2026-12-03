@@ -55,9 +55,9 @@ review yet. It offers 简体中文 (`zh`) and 繁體中文 (`zh-Hant`, #944);
 Traditional Chinese is drafted from the Simplified strings by a character and
 Taiwan-usage phrase converter (`desktop/i18n/traditional_chinese.rs`), not yet
 reviewed by a native speaker.
-[Transcription](transcription.md) covers the two cloud services (ElevenLabs
-Scribe, the default, and MAI-Transcribe-2.5 on the user's Azure resource), their
-API keys, the batch and realtime models, failures, and what is sent where.
+[Transcription](transcription.md) covers the cloud service (MAI-Transcribe-2.5
+on the user's Azure resource), its API key and endpoint, the batch and
+realtime models, failures, and what is sent where.
 The [vocabulary](vocabulary.md) biases transcription toward names you list.
 [Annotate](capture.md) (macOS, Linux,
 and Windows) records the screen while you draw and talk and sends it to an agent.
@@ -68,8 +68,8 @@ The other capabilities stay here until they need their own verification recipe.
 ## Get Ready
 
 This fork is installed from a source checkout and transcribes through
-ElevenLabs by default (or MAI-Transcribe-2.5 on Azure, chosen in Settings), so
-getting ready is: build and install, set an API key, grant what the desktop
+MAI-Transcribe-2.5 on the user's Azure resource, so getting ready is: build
+and install, connect the resource (endpoint and key), grant what the desktop
 asks for, practice once. Upstream's maps of its website, installers,
 update adoption, model picker, model download, and per-model language rules
 described things this fork removed, and were deleted with them.
@@ -85,19 +85,17 @@ Install from source (Linux)               // setup.source-install
 └── No downloads, packages, releases, or updates come from this fork
 
 Set the API key                           // setup.api-key; transcription.md
-├── First run -> Welcome -> the key step ("Connect ElevenLabs"): Get API key
-│   opens ElevenLabs' API keys page; paste a key, Hex checks it with
-│   ElevenLabs in the background, then continues
+├── First run -> Welcome -> the key step ("Connect Azure"): Get API key
+│   opens the Azure portal's resource form; type the resource's name or
+│   endpoint and paste its key; Continue saves the endpoint, checks the key
+│   with Azure in the background, then continues
 │   └── Skip for now -> setup goes on; dictation stays off until a key is set
-├── Later -> Settings › General › Transcription, `hex key set`, or
-│   ELEVENLABS_API_KEY (which the systemd service does not inherit)
-├── MAI-Transcribe-2.5 instead -> Settings › General › Transcription › Model,
-│   then its Azure endpoint and key there, or `hex model use mai_transcribe`,
-│   `hex settings set mai.endpoint <name>`, `hex key set --provider azure`
-│   (transcription.md#mai-transcribe-25-on-azure); the first run asks only for
-│   the ElevenLabs key
-└── No key -> the listener shows "API key required" and does not start; it
-    starts by itself once a key is set
+├── Later -> Settings › General › Transcription, or
+│   `hex settings set mai.endpoint <name>` and `hex key set`, or
+│   AZURE_SPEECH_ENDPOINT and AZURE_SPEECH_API_KEY (which the systemd
+│   service does not inherit)
+└── No key or no endpoint -> the listener shows "API key required" and does
+    not start; it starts by itself once both are set
 
 Grant and practice                        // setup.permissions, setup.practice
 ├── Permissions the OS asks for (microphone; Accessibility on macOS; the
@@ -109,14 +107,14 @@ The flow is [desktop/onboarding.rs](../../src/desktop/onboarding.rs) (steps
 Welcome, Setup, Try it, Done) drawn by
 [rune_ui/onboarding_kit](../../src/rune_ui/onboarding_kit) (pages Key, Demo,
 Permissions, Try, Ready). Setup counts as ready when
-`transcription::models::is_ready()` is true (a key is set) or the key step was
-skipped. The key step and the Transcription section are covered by rendered
-scenes and unit tests with fixtures (`rune_ui::tests`, `onboarding_check`),
-which never contact ElevenLabs.
+`transcription::models::is_ready()` is true (a key and an endpoint are set)
+or the key step was skipped. The key step and the Transcription section are
+covered by rendered scenes and unit tests with fixtures (`rune_ui::tests`,
+`onboarding_check`), which never contact Azure.
 
 **Not verified in this fork:** no first run was performed on any OS; the key
-check was never made against ElevenLabs; the macOS and Windows permission pages
-were not compiled (macOS) or run (Windows) after the change.
+check was made against Azure only by `scripts/mai-probe.py` (2026-12-03), not
+from the window; the Windows permission page was not run.
 [transcription.md](transcription.md) maps the key, the models, and failures.
 
 ### Switch language with keyboard layout
@@ -124,8 +122,8 @@ were not compiled (macOS) or run (Windows) after the change.
 Labs › Switch language with keyboard layout (`keyboard_model_switching.enabled`)
 maps an input source to a transcription language; changing the layout applies
 the mapped language after a short debounce, and a manual choice cancels a
-pending switch. Upstream switched the speech model too; here the model is always
-Scribe. Policy and its tests are in
+pending switch. Upstream switched the speech model too; here there is one
+model, MAI-Transcribe-2.5. Policy and its tests are in
 [keyboard_model_switching.rs](../../src/transcription/keyboard_model_switching.rs);
 the Linux host applies a due choice in `switch_with_keyboard`
 ([linux/app.rs](../../src/linux/app.rs)).
@@ -215,7 +213,7 @@ Completed output                         // output
     ├── Same menu > Clear all history… -> asks in the header; only the red confirm clears
     └── Labs > Keep recordings (off) -> new entries keep their 16 kHz audio   // labs.keep-recordings
         -> also "Keep audio too" in the retention menu while the lab is offered
-        -> the card's "Transcribe again" menu runs it through Scribe again
+        -> the card's "Transcribe again" menu sends it to Azure again
         -> the new text with Copy and Replace; Clear all and retention delete the audio (labs.md, #1032)
         -> Replace keeps the old text as one of 5 earlier versions: Copy, Use this version (#1177)
 Every entry since #1177 -> "Speech model" fact: the model that made its text (+ language when chosen)
@@ -272,7 +270,7 @@ Sidebar                                  // settings.nav
 General                                  // settings
 ├── Basics card -> Shortcut, Language, Microphone, Launch at login
 │   ├── Each row leads with an icon; choices are inline dropdowns, not segments
-│   ├── Language -> a dropdown of the languages Scribe knows (Auto default)
+│   ├── Language -> a dropdown of MAI-Transcribe's languages (Auto default)
 │   └── A row that hides or shows (Advanced, a microphone error)
 │       -> Folds under a clip as the rows below slide over it; no fade in place
 ├── Microphone -> Value names the input in use, with live level bars // settings.microphone
@@ -638,7 +636,7 @@ Stage fails -> Preserve its input        // failed chain discards partial result
 
 With Labs › Switch language with app on, each mode also carries a
 transcription selection (`speech`) — in this fork a language only, the model
-is always Scribe — and the frontmost app's mode switches the language before
+is always MAI-Transcribe-2.5 — and the frontmost app's mode switches the language before
 the next dictation; see
 [Switch models with the app in front](#switch-models-with-the-app-in-front).
 
@@ -657,8 +655,8 @@ Built-in text transformations run natively. Custom transformations come from
 `~/.config/hex/hex.config.ts` and run in Hex's embedded script engine, each
 under its own `timeout` (1 s by default, 30 s when the config uses host APIs,
 60 s cap). OpenCode rewriting sends documented
-context to the configured provider; speech transcription goes to the selected
-model's service, ElevenLabs or Azure ([transcription.md](transcription.md)).
+context to the configured provider; speech transcription goes to Azure
+([transcription.md](transcription.md)).
 
 ```ts
 Transform host APIs                      // personal_commands/{io,fetch,process,trust}.rs
@@ -1417,8 +1415,8 @@ as it is because the shortcut and login entry use it. The workaround is to hide 
 ([Windows guide](../windows.md#known-issues)). No check covers it.
 
 Meetings record on Windows through WASAPI loopback (meetings.md); there is
-no Windows-local transcription — every transcript comes from the selected
-cloud service (ElevenLabs or Azure), as on every OS in this fork. See the
+no Windows-local transcription — every transcript comes from
+MAI-Transcribe-2.5 on Azure, as on every OS in this fork. See the
 [Windows guide](../windows.md). In this fork the Windows code is type-checked by
 cross compilation only and has never been run.
 

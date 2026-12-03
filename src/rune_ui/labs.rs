@@ -555,7 +555,7 @@ struct Row {
     /// typing card explaining this desktop has no input method it can use).
     note: Option<String>,
     /// What the feature costs while it is on (Live words doubling the
-    /// ElevenLabs usage), in the warning colour under the description.
+    /// Azure usage), in the warning colour under the description.
     warning: Option<String>,
     on: bool,
     /// Can't be switched: on while an installed Hex Microphone driver or
@@ -626,11 +626,7 @@ fn rows(ui: &Ui) -> Vec<Row> {
             about: tr(feature.summary()).into(),
             note: None,
             warning: feature.doubles_usage(settings).then(|| {
-                match settings.transcription.model.provider() {
-                    crate::transcription::provider::Provider::ElevenLabs => tr("While Final text is Batch, each dictation is sent to ElevenLabs twice, roughly doubling your usage"),
-                    crate::transcription::provider::Provider::Azure => tr("While Final text is Batch, each dictation is sent to Microsoft twice, roughly doubling your usage"),
-                }
-                .to_owned()
+                tr("While Final text is Batch, each dictation is sent to Microsoft twice, roughly doubling your usage").to_owned()
             }),
             on: feature.on(settings),
             locked: false,

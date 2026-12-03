@@ -1,7 +1,7 @@
-//! `hex model`: the two transcription models, ElevenLabs Scribe (the
-//! default) and MAI-Transcribe-2.5 on Microsoft Azure. Nothing is downloaded
-//! or installed; a model command shows or chooses the model and the
-//! language it is told to expect, or checks that its service can be reached.
+//! `hex model`: the transcription model, MAI-Transcribe-2.5 on your Microsoft
+//! Azure resource. Nothing is downloaded or installed; a model command shows
+//! the model, chooses the language it is told to expect, or checks that Azure
+//! can be reached.
 //!
 //! `list` and `use` go to the running Hex when there is one, so they show
 //! and change what dictation uses; without one they read and write
@@ -16,19 +16,17 @@ use crate::control::{ControlCommand, ControlError, ControlReply};
 
 #[derive(Subcommand, Debug)]
 pub enum ModelCommand {
-    /// The transcription models with their language and whether an API key
-    /// is set: Scribe v3, which runs at ElevenLabs, and MAI-Transcribe-2.5,
-    /// which runs on your Azure resource.
+    /// The transcription model with its language and whether an API key is
+    /// set: MAI-Transcribe-2.5, which runs on your Azure resource.
     List {
         #[command(flatten)]
         output: Output,
     },
-    /// Choose the model dictation uses and the language it is told to
-    /// expect. Audio goes only to the chosen model's service.
+    /// Choose the language dictation is told to expect.
     Use {
-        /// The model id: `scribe_v3` or `mai_transcribe`.
+        /// The model id: `mai_transcribe`.
         model: String,
-        /// An ISO 639-1 or 639-3 code such as `en`, `de`, or `yue`, or
+        /// An ISO 639-1 code MAI-Transcribe takes, such as `en` or `de`, or
         /// `auto` to let the model detect the language (default: the saved
         /// language, or `auto` when the model can't be told it).
         #[arg(long)]
@@ -36,8 +34,8 @@ pub enum ModelCommand {
         #[command(flatten)]
         output: Output,
     },
-    /// Swap the dictation model and language with the saved other ones, as
-    /// the Labs › Model switch shortcut does. Needs a running Hex.
+    /// Swap the dictation language with the saved other one, as the Labs ›
+    /// Model switch shortcut does. Needs a running Hex.
     Switch {
         #[command(flatten)]
         output: Output,
@@ -48,20 +46,19 @@ pub enum ModelCommand {
         #[command(flatten)]
         output: Output,
     },
-    /// Check the selected model's API key with its service.
+    /// Check the API key with Azure.
     ///
-    /// Sends no audio and spends no quota. Exits 1 when no key is set, the
-    /// service refuses it, or it can't be reached.
+    /// Sends no audio and spends no quota. Exits 1 when no key is set, Azure
+    /// refuses it, or it can't be reached.
     Check {
         #[command(flatten)]
         output: Output,
     },
-    /// Transcribe a WAV file here by sending it to the selected model's
-    /// service, and print the text. Exits 4, printing nothing, when no
-    /// speech was heard.
+    /// Transcribe a WAV file here by sending it to Azure, and print the
+    /// text. Exits 4, printing nothing, when no speech was heard.
     Transcribe {
         wav: std::path::PathBuf,
-        /// An ISO 639 code such as `en` or `yue`, or `auto` (default: the
+        /// An ISO 639-1 code such as `en` or `de`, or `auto` (default: the
         /// saved language).
         #[arg(long)]
         language: Option<String>,
@@ -89,15 +86,9 @@ pub(super) fn run(command: ModelCommand) -> u8 {
     }
 }
 
-/// `hex model check`: the selected model's service is asked whether it
-/// takes the key in use.
+/// `hex model check`: Azure is asked whether it takes the key in use.
 fn check() -> ControlReply {
-    match AppSettings::read() {
-        Ok(settings) => key::check(settings.transcription.model.provider()),
-        Err(error) => {
-            ControlReply::error("failed", format!("couldn't read Hex's settings: {error:#}"))
-        }
-    }
+    key::check()
 }
 
 /// `hex model list`: the running Hex's answer, which has its language and
@@ -198,9 +189,9 @@ mod tests {
             Ok(ModelCommand::List { output }) if output.json
         ));
         assert!(matches!(
-            parse(&["use", "scribe_v3", "--language", "de"]),
+            parse(&["use", "mai_transcribe", "--language", "de"]),
             Ok(ModelCommand::Use { model, language: Some(language), .. })
-                if model == "scribe_v3" && language == "de"
+                if model == "mai_transcribe" && language == "de"
         ));
         assert!(matches!(
             parse(&["status"]),
@@ -222,8 +213,8 @@ mod tests {
         ] {
             assert!(parse(&[gone]).is_err(), "`hex model {gone}` still parses");
             assert!(
-                parse(&[gone, "scribe_v3"]).is_err(),
-                "`hex model {gone} scribe_v3` still parses"
+                parse(&[gone, "mai_transcribe"]).is_err(),
+                "`hex model {gone} mai_transcribe` still parses"
             );
         }
     }

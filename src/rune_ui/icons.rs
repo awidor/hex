@@ -99,11 +99,6 @@ line_icon!(
     ]
 );
 line_icon!(
-    HASH,
-    "hex-row-hash",
-    ["M4 9h16", "M4 15h16", "M10 3 8 21", "M16 3l-2 18"]
-);
-line_icon!(
     LANGUAGES,
     "hex-row-languages",
     [

@@ -1,4 +1,5 @@
-//! MAI-Transcribe on Microsoft Azure, the second transcription service.
+//! MAI-Transcribe on Microsoft Azure, the transcription service every
+//! transcript comes from.
 //!
 //! A clip is one HTTPS request to the resource's fast transcription API
 //! ([`client`], `MAI-Transcribe-2.5`); a live session is one WebSocket to the
@@ -24,10 +25,16 @@ use crate::transcription::engine::StreamFeed;
 use crate::transcription::error::{Failure, TranscribeError};
 use crate::transcription::http;
 use crate::transcription::models::{AUTO_LANGUAGE, TranscriptionSelection};
-use crate::transcription::provider::Provider;
 use crate::transcription::transcript::Transcript;
 pub use endpoint::Endpoint;
 
+/// The service as errors, logs, and Settings name it.
+pub const SERVICE: &str = "Azure";
+/// Who receives the audio, as privacy copy names them.
+pub const COMPANY: &str = "Microsoft";
+/// Where a person gets the key and endpoint: the Azure portal's form for the
+/// Microsoft Foundry resource whose Keys and Endpoint page then holds both.
+pub const KEY_PAGE: &str = "https://portal.azure.com/#create/Microsoft.CognitiveServicesAIFoundry";
 /// The batch model's name, as requests give it and Settings shows it. The
 /// wire id stays `mai_transcribe`, so a newer model is this one constant.
 pub const MODEL: &str = "MAI-Transcribe-2.5";
@@ -111,15 +118,15 @@ pub(crate) fn streaming_deployment() -> String {
 
 fn resolve(text: &str) -> Result<Endpoint, TranscribeError> {
     if text.trim().is_empty() {
-        return Err(Provider::Azure.error(Failure::MissingEndpoint));
+        return Err(TranscribeError::new(Failure::MissingEndpoint));
     }
-    endpoint::parse(text).map_err(|why| Provider::Azure.error(Failure::BadEndpoint(why.into())))
+    endpoint::parse(text).map_err(|why| TranscribeError::new(Failure::BadEndpoint(why.into())))
 }
 
 /// Why a request can't be made at all: no key, or no usable endpoint.
 pub fn unready() -> Option<TranscribeError> {
     if !api_key::AZURE.is_set() {
-        return Some(Provider::Azure.error(Failure::MissingKey));
+        return Some(TranscribeError::new(Failure::MissingKey));
     }
     endpoint().err()
 }
@@ -155,7 +162,7 @@ impl MaiTranscriber {
     ) -> Result<Transcript, TranscribeError> {
         let key = api_key::AZURE
             .current()
-            .ok_or_else(|| Provider::Azure.error(Failure::MissingKey))?;
+            .ok_or_else(|| TranscribeError::new(Failure::MissingKey))?;
         let endpoint = endpoint()?;
         self.request_with(
             &http::agent_for(&endpoint.batch),
@@ -174,13 +181,13 @@ impl MaiTranscriber {
         samples: &[f32],
         word_times: bool,
     ) -> Result<Transcript, TranscribeError> {
-        let phrases = crate::dictation::vocabulary::keyterms();
+        let phrases = crate::dictation::vocabulary::phrases();
         let clip = client::Clip {
             samples,
             locale: self.locale(),
             phrases: &phrases,
             word_times,
-            clean: crate::transcription::scribe::no_verbatim(),
+            clean: crate::transcription::settings::clean(),
         };
         let cancel = job_cancel();
         client::transcribe(agent, base, key, &clip, cancel.as_ref())
@@ -205,7 +212,7 @@ impl MaiTranscriber {
         }
         let key = api_key::AZURE
             .current()
-            .ok_or_else(|| Provider::Azure.error(Failure::MissingKey).to_string())?;
+            .ok_or_else(|| TranscribeError::new(Failure::MissingKey).to_string())?;
         let base = endpoint()
             .map_err(|error| error.to_string())?
             .realtime
@@ -290,7 +297,6 @@ mod tests {
             .request(&[0.0; 16_000], false)
             .unwrap_err();
         assert_eq!(error.failure, Failure::MissingKey);
-        assert_eq!(error.provider, Provider::Azure);
     }
 
     #[test]

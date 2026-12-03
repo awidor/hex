@@ -112,7 +112,7 @@ struct SelectionArgs {
 impl SelectionArgs {
     fn resolve(&self) -> Result<TranscriptionSelection> {
         let selection = TranscriptionSelection {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: self.language.clone(),
         };
         validate(&selection)?;
@@ -319,7 +319,7 @@ fn detach_from_console() {
 
 /// Feeds the clip to a live session as capture would, holding back the last
 /// 200 ms as the release tail, then measures each path's release latency.
-/// Each path sends the clip to ElevenLabs once, so a run is billed for the
+/// Each path sends the clip to Azure once, so a run is billed for the
 /// clip twice; the whole-clip time includes connecting.
 fn stream_bench(wav: &Path, speed: f64, selection: &TranscriptionSelection) -> Result<()> {
     // The saved settings decide whether a dictation opens a live session.
@@ -339,7 +339,7 @@ fn stream_bench(wav: &Path, speed: f64, selection: &TranscriptionSelection) -> R
     let mut stream = engine.begin().ok_or_else(|| {
         eyre!(
             "no live session opened: dictation opens one only with Labs › Live text on \
-             or `scribe.final_text` set to `live`"
+             or `transcript.final_text` set to `live`"
         )
     })?;
     let held = samples.len().saturating_sub(3_200);
@@ -584,7 +584,7 @@ mod tests {
         .resolve()
         .unwrap();
 
-        assert_eq!(selection.model, TranscriptionModelId::ScribeV3);
+        assert_eq!(selection.model, TranscriptionModelId::MaiTranscribe);
         assert_eq!(selection.language, "pl");
     }
 

@@ -423,7 +423,7 @@ pub fn root() -> Result<PathBuf> {
     Ok(crate::app_paths::support_dir()?.join("meetings"))
 }
 
-/// A meeting is transcribed by the selected model's service: without its
+/// A meeting is transcribed by Azure: without its
 /// API key (and Azure's endpoint) it can produce nothing, so recording
 /// refuses to start.
 fn require_api_key() -> Result<()> {

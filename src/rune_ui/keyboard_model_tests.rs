@@ -67,7 +67,7 @@ fn keyboard_model_switching_is_a_labs_toggle_wherever_layouts_are_observable() {
 
 /// The select item for `language`: Don't switch comes first.
 fn item(language: &str) -> usize {
-    crate::transcription::models::definition(TranscriptionModelId::ScribeV3)
+    crate::transcription::models::definition(TranscriptionModelId::MaiTranscribe)
         .language_choices()
         .iter()
         .position(|code| *code == language)
@@ -112,7 +112,7 @@ fn keyboard_switching_maps_enabled_sources_to_a_language() {
     assert_eq!(
         mapping(&rt),
         Some(KeyboardModelChoice {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: "es".into(),
         })
     );

@@ -309,7 +309,7 @@ mod tests {
             &["hex", "paste-last"],
             &["hex", "typed-text"],
             &["hex", "settings", "set", "sound_effects", "off"],
-            &["hex", "model", "use", "scribe_v3", "--language", "pl"],
+            &["hex", "model", "use", "mai_transcribe", "--language", "pl"],
             &["hex", "model", "status"],
             &["hex", "window", "show", "history"],
             &["hex", "vocabulary", "add", "Rune"],

@@ -1,7 +1,6 @@
-//! The strings of MAI-Transcribe-2.5 on Azure, the second transcription
-//! service: its rows in Settings › General › Transcription, the copy that
-//! names Microsoft where it receives the audio, and the Get API key link
-//! both services' key rows share.
+//! The strings of MAI-Transcribe-2.5 on Azure: its rows in Settings ›
+//! General › Transcription, the copy that names Microsoft where it receives
+//! the audio, and the Get API key link.
 //! Columns: Polish, Chinese (Simplified), Japanese, German, Spanish, Ukrainian.
 //! French, Portuguese, Russian, Hungarian, and Turkish follow. All are
 //! machine translations, none yet reviewed by a native speaker.
@@ -20,7 +19,6 @@ pub(super) const TRANSLATIONS: &[(&str, [&str; 6])] = &[
     ("Sends these terms to Microsoft with each dictation so it favors them", ["Wysyła te terminy do Microsoft przy każdym dyktowaniu, aby je preferować", "每次听写时将这些词条发送至 Microsoft，使其优先识别", "音声入力ごとにこれらの用語をMicrosoftに送信し、優先的に認識させます", "Sendet diese Begriffe bei jedem Diktat an Microsoft, damit sie bevorzugt werden", "Envía estos términos a Microsoft con cada dictado para que los favorezca", "Надсилає ці терміни до Microsoft з кожною диктовкою, щоб вона надавала їм перевагу"]),
     ("The Azure resource MAI-Transcribe runs on", ["Zasób Azure, na którym działa MAI-Transcribe", "运行 MAI-Transcribe 的 Azure 资源", "MAI-Transcribeが動作するAzureリソース", "Die Azure-Ressource, auf der MAI-Transcribe läuft", "El recurso de Azure en el que se ejecuta MAI-Transcribe", "Ресурс Azure, на якому працює MAI-Transcribe"]),
     ("Transcription uses {read} of {total} terms; the rest are too long to send", ["Transkrypcja używa {read} z {total} terminów; pozostałe są za długie, by je wysłać", "转写使用 {total} 个词条中的 {read} 个；其余词条太长，无法发送", "文字起こしは{total}件中{read}件の用語を使用します。残りは長すぎて送信できません", "Die Transkription verwendet {read} von {total} Begriffen; der Rest ist zu lang zum Senden", "La transcripción usa {read} de {total} términos; el resto son demasiado largos para enviarlos", "Транскрипція використовує {read} із {total} термінів; решта задовгі, щоб їх надіслати"]),
-    ("Which service transcribes what you dictate", ["Która usługa transkrybuje to, co dyktujesz", "由哪个服务转写你的口述内容", "音声入力を文字起こしするサービス", "Welcher Dienst transkribiert, was du diktierst", "Qué servicio transcribe lo que dictas", "Який сервіс транскрибує те, що ви диктуєте"]),
     ("While Final text is Batch, each dictation is sent to Microsoft twice, roughly doubling your usage", ["Gdy Tekst końcowy to Po nagraniu, każde dyktowanie jest wysyłane do Microsoft dwa razy, mniej więcej podwajając zużycie", "当“最终文本”设为“完整转写”时，每次听写会发送至 Microsoft 两次，用量大约翻倍", "最終テキストが「一括」の間、音声入力は1回ごとに2回Microsoftに送信され、使用量がほぼ2倍になります", "Solange Endgültiger Text auf Batch eingestellt ist, wird jedes Diktat zweimal an Microsoft gesendet, was deine Nutzung ungefähr verdoppelt", "Mientras Texto final esté en Al soltar, cada dictado se envía a Microsoft dos veces, duplicando aproximadamente tu consumo", "Поки фінальний текст пакетний, кожна диктовка надсилається до Microsoft двічі, що приблизно подвоює використання"]),
     ("{} is on in Labs, so each dictation is sent to Microsoft twice, roughly doubling your usage. Live sends it once", ["{} jest włączone w Labs, więc każde dyktowanie jest wysyłane do Microsoft dwa razy, mniej więcej podwajając zużycie. Na żywo wysyła je raz", "Labs 中的 {} 已开启，因此每次听写会发送至 Microsoft 两次，用量大约翻倍。“实时文本”只发送一次", "Labsで{}がオンになっているため、音声入力は1回ごとに2回Microsoftに送信され、使用量がほぼ2倍になります。「ライブ」なら1回のみです", "{} ist in Labs aktiviert, daher wird jedes Diktat zweimal an Microsoft gesendet, was deine Nutzung ungefähr verdoppelt. Live sendet es nur einmal", "{} está activado en Labs, así que cada dictado se envía a Microsoft dos veces, duplicando aproximadamente tu consumo. En directo lo envía una vez", "{} увімкнено в Labs, тому кожна диктовка надсилається до Microsoft двічі, що приблизно подвоює використання. Вживу надсилає її один раз"]),
 ];
@@ -39,7 +37,6 @@ pub(super) const FRENCH: &[(&str, &str)] = &[
     ("Sends these terms to Microsoft with each dictation so it favors them", "Envoie ces termes à Microsoft à chaque dictée pour qu'il les privilégie"),
     ("The Azure resource MAI-Transcribe runs on", "La ressource Azure sur laquelle s'exécute MAI-Transcribe"),
     ("Transcription uses {read} of {total} terms; the rest are too long to send", "La transcription utilise {read} des {total} termes ; les autres sont trop longs pour être envoyés"),
-    ("Which service transcribes what you dictate", "Le service qui transcrit ce que vous dictez"),
     ("While Final text is Batch, each dictation is sent to Microsoft twice, roughly doubling your usage", "Tant que Texte final est sur Par lot, chaque dictée est envoyée deux fois à Microsoft, ce qui double à peu près votre consommation"),
     ("{} is on in Labs, so each dictation is sent to Microsoft twice, roughly doubling your usage. Live sends it once", "{} est activé dans Labs, donc chaque dictée est envoyée deux fois à Microsoft, ce qui double à peu près votre consommation. En direct ne l'envoie qu'une fois"),
 ];
@@ -58,7 +55,6 @@ pub(super) const PORTUGUESE: &[(&str, &str)] = &[
     ("Sends these terms to Microsoft with each dictation so it favors them", "Envia estes termos à Microsoft a cada ditado para que ela os favoreça"),
     ("The Azure resource MAI-Transcribe runs on", "O recurso do Azure em que o MAI-Transcribe é executado"),
     ("Transcription uses {read} of {total} terms; the rest are too long to send", "A transcrição usa {read} de {total} termos; os demais são longos demais para enviar"),
-    ("Which service transcribes what you dictate", "Qual serviço transcreve o que você dita"),
     ("While Final text is Batch, each dictation is sent to Microsoft twice, roughly doubling your usage", "Enquanto Texto final estiver em Em lote, cada ditado é enviado à Microsoft duas vezes, o que praticamente dobra o seu uso"),
     ("{} is on in Labs, so each dictation is sent to Microsoft twice, roughly doubling your usage. Live sends it once", "{} está ativado no Labs, então cada ditado é enviado à Microsoft duas vezes, o que praticamente dobra o seu uso. Ao vivo envia uma vez"),
 ];
@@ -77,7 +73,6 @@ pub(super) const RUSSIAN: &[(&str, &str)] = &[
     ("Sends these terms to Microsoft with each dictation so it favors them", "Отправляет эти термины в Microsoft с каждой диктовкой, чтобы он отдавал им предпочтение"),
     ("The Azure resource MAI-Transcribe runs on", "Ресурс Azure, на котором работает MAI-Transcribe"),
     ("Transcription uses {read} of {total} terms; the rest are too long to send", "Расшифровка использует {read} из {total} терминов; остальные слишком длинные для отправки"),
-    ("Which service transcribes what you dictate", "Какой сервис расшифровывает то, что вы диктуете"),
     ("While Final text is Batch, each dictation is sent to Microsoft twice, roughly doubling your usage", "Пока «Итоговый текст» установлен в «Пакетно», каждая диктовка отправляется в Microsoft дважды, что примерно удваивает расход"),
     ("{} is on in Labs, so each dictation is sent to Microsoft twice, roughly doubling your usage. Live sends it once", "В Labs включено «{}», поэтому каждая диктовка отправляется в Microsoft дважды, что примерно удваивает расход. «В реальном времени» отправляет её один раз"),
 ];
@@ -96,7 +91,6 @@ pub(super) const HUNGARIAN: &[(&str, &str)] = &[
     ("Sends these terms to Microsoft with each dictation so it favors them", "Minden diktálásnál elküldi ezeket a kifejezéseket a Microsoftnak, hogy előnyben részesítse őket"),
     ("The Azure resource MAI-Transcribe runs on", "Az Azure-erőforrás, amelyen a MAI-Transcribe fut"),
     ("Transcription uses {read} of {total} terms; the rest are too long to send", "Az átírás {total} kifejezésből {read} kifejezést használ; a többi túl hosszú az elküldéshez"),
-    ("Which service transcribes what you dictate", "Melyik szolgáltatás írja át, amit diktál"),
     ("While Final text is Batch, each dictation is sent to Microsoft twice, roughly doubling your usage", "Amíg a Végső szöveg Kötegelt, minden diktálás kétszer kerül elküldésre a Microsofthoz, ami nagyjából megduplázza a használatot"),
     ("{} is on in Labs, so each dictation is sent to Microsoft twice, roughly doubling your usage. Live sends it once", "A(z) {} be van kapcsolva a Labsban, ezért minden diktálás kétszer kerül elküldésre a Microsofthoz, ami nagyjából megduplázza a használatot. Az Élő csak egyszer küldi el"),
 ];
@@ -115,7 +109,6 @@ pub(super) const TURKISH: &[(&str, &str)] = &[
     ("Sends these terms to Microsoft with each dictation so it favors them", "Bu terimleri her sesli yazmada Microsoft'a gönderir, böylece onları tercih eder"),
     ("The Azure resource MAI-Transcribe runs on", "MAI-Transcribe'ın çalıştığı Azure kaynağı"),
     ("Transcription uses {read} of {total} terms; the rest are too long to send", "Yazıya dökme {total} terimden {read} tanesini kullanır; geri kalanı gönderilemeyecek kadar uzun"),
-    ("Which service transcribes what you dictate", "Sesli yazdıklarınızı hangi hizmetin yazıya döktüğü"),
     ("While Final text is Batch, each dictation is sent to Microsoft twice, roughly doubling your usage", "Son metin Toplu iken her sesli yazma Microsoft'a iki kez gönderilir ve kullanımınızı yaklaşık iki katına çıkarır"),
     ("{} is on in Labs, so each dictation is sent to Microsoft twice, roughly doubling your usage. Live sends it once", "{} Labs'ta açık, bu yüzden her sesli yazma Microsoft'a iki kez gönderilir ve kullanımınızı yaklaşık iki katına çıkarır. Canlı bir kez gönderir"),
 ];

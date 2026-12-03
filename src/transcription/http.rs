@@ -1,13 +1,12 @@
-//! What the two services' HTTPS requests share: one connection pool per
-//! host, warmed as a capture starts; an upload with its one retry; and the
-//! audio encodings they send.
+//! What Azure's HTTPS requests share: one connection pool per host, warmed
+//! as a capture starts; an upload with its one retry; and the audio encodings
+//! they send.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::transcription::cancel::CancelToken;
 use crate::transcription::error::{Failure, TranscribeError};
-use crate::transcription::provider::Provider;
 
 /// How long connecting may take. A dictation waits on this, so it is shorter
 /// than a download's.
@@ -24,7 +23,7 @@ const WARM_FOR: Duration = Duration::from_secs(20);
 /// How long an unused connection stays in the pool: longer than most
 /// dictations are held, so the one opened at the press is there at release.
 const IDLE_CONNECTION: Duration = Duration::from_secs(60);
-/// The most hosts a pool is kept for: both services, and a changed endpoint.
+/// The most hosts a pool is kept for: the endpoint, and a changed one.
 const MAX_AGENTS: usize = 4;
 
 /// The agents requests go through, one per host, so a connection opened
@@ -49,31 +48,24 @@ pub(crate) fn agent_for(base: &str) -> ureq::Agent {
     agent
 }
 
-/// When each service's connection was last warmed, so a held shortcut warms
-/// it once.
-static WARMED: Mutex<[Option<Instant>; 2]> = Mutex::new([None; 2]);
+/// When the connection was last warmed, so a held shortcut warms it once.
+static WARMED: Mutex<Option<Instant>> = Mutex::new(None);
 
-fn slot(provider: Provider) -> usize {
-    match provider {
-        Provider::ElevenLabs => 0,
-        Provider::Azure => 1,
-    }
-}
-
-/// Whether `provider`'s connection was warmed moments ago: the cheap answer
-/// a recording asks for on every pass of its loop.
-pub(crate) fn warmed_recently(provider: Provider) -> bool {
-    WARMED.lock().unwrap_or_else(|error| error.into_inner())[slot(provider)]
+/// Whether the connection was warmed moments ago: the cheap answer a
+/// recording asks for on every pass of its loop.
+pub(crate) fn warmed_recently() -> bool {
+    WARMED
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
         .is_some_and(|at| at.elapsed() < WARM_FOR)
 }
 
 /// Opens the HTTPS connection to `base` in the background, so the upload at
 /// release does not wait for DNS and the TLS handshake. It sends no audio
 /// and no key.
-pub(crate) fn warm(provider: Provider, base: String) {
+pub(crate) fn warm(base: String) {
     {
         let mut warmed = WARMED.lock().unwrap_or_else(|error| error.into_inner());
-        let warmed = &mut warmed[slot(provider)];
         if warmed.is_some_and(|at| at.elapsed() < WARM_FOR) {
             return;
         }
@@ -95,12 +87,10 @@ pub(crate) fn warm(provider: Provider, base: String) {
                 .build();
             match agent.run(request) {
                 Ok(_) => tracing::debug!(
-                    service = provider.name(),
                     warm_ms = started.elapsed().as_millis() as u64,
                     "transcription connection warmed"
                 ),
                 Err(error) => tracing::debug!(
-                    service = provider.name(),
                     reason = crate::net::reason(&error),
                     "transcription connection could not be warmed"
                 ),
@@ -113,7 +103,6 @@ pub(crate) fn warm(provider: Provider, base: String) {
 
 /// One clip's upload.
 pub(crate) struct Upload<'a> {
-    pub(crate) provider: Provider,
     pub(crate) url: &'a str,
     /// The header that carries the key, and the key.
     pub(crate) key: (&'static str, &'a str),
@@ -135,23 +124,21 @@ pub(crate) fn upload(
     cancel: Option<&CancelToken>,
     from_response: fn(u16, &str) -> TranscribeError,
 ) -> Result<String, TranscribeError> {
-    let service = upload.provider.name();
     let timeout = REQUEST_TIMEOUT + Duration::from_millis(upload.audio_ms as u64);
     let started = Instant::now();
     let mut attempt = 1;
     loop {
         if cancel.is_some_and(CancelToken::is_cancelled) {
-            return Err(upload.provider.error(Failure::Cancelled));
+            return Err(TranscribeError::new(Failure::Cancelled));
         }
         match send(agent, upload, timeout, from_response) {
             Ok(body) => {
                 tracing::info!(
-                    service,
                     audio_ms = upload.audio_ms,
                     upload_bytes = upload.body.len(),
                     round_trip_ms = started.elapsed().as_millis() as u64,
                     attempt,
-                    keyterms = upload.terms,
+                    phrases = upload.terms,
                     "transcribed a clip"
                 );
                 return Ok(body);
@@ -188,14 +175,13 @@ fn send(
     timeout: Duration,
     from_response: fn(u16, &str) -> TranscribeError,
 ) -> Result<String, Attempt> {
-    let provider = upload.provider;
     let fail = |error| Attempt {
         error,
         timed_out: false,
     };
     let unreachable = |error: ureq::Error| Attempt {
         timed_out: matches!(error, ureq::Error::Timeout(_)),
-        error: provider.error(Failure::Unreachable(crate::net::reason(&error))),
+        error: TranscribeError::new(Failure::Unreachable(crate::net::reason(&error))),
     };
     let (header, key) = upload.key;
     let request = ureq::http::Request::builder()
@@ -205,7 +191,7 @@ fn send(
         .header("content-type", upload.content_type)
         .header("accept", "application/json")
         .body(upload.body)
-        .map_err(|_| fail(provider.error(Failure::InvalidKey)))?;
+        .map_err(|_| fail(TranscribeError::new(Failure::InvalidKey)))?;
     let request = agent
         .configure_request(request)
         .timeout_global(Some(timeout))

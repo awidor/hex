@@ -20,7 +20,7 @@ use super::{
 };
 
 /// Everything `/transcriptions` admitted for one request before its audio
-/// arrives: the selection (Scribe and a language), the audio-memory slot,
+/// arrives: the selection (MAI-Transcribe and a language), the audio-memory slot,
 /// Global mode's processing slot, and the timing level the lab allowed.
 pub(super) struct Admitted {
     pub selection: crate::transcription::models::TranscriptionSelection,
@@ -143,24 +143,19 @@ pub(super) fn transcription_error(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transcription::error::Failure;
-    use crate::transcription::provider::Provider;
+    use crate::transcription::error::{Failure, TranscribeError};
     use crate::transcription::service::TranscriptionServiceError;
 
     #[test]
     fn a_failed_request_to_a_service_says_why() {
         for (error, expected) in [
             (
-                Provider::ElevenLabs.error(Failure::InvalidKey),
+                TranscribeError::new(Failure::InvalidKey),
                 "refused the API key",
             ),
-            (Provider::ElevenLabs.error(Failure::QuotaExceeded), "quota"),
+            (TranscribeError::new(Failure::QuotaExceeded), "quota"),
             (
-                Provider::ElevenLabs.error(Failure::Unreachable("no network".into())),
-                "couldn't reach ElevenLabs",
-            ),
-            (
-                Provider::Azure.error(Failure::Unreachable("no network".into())),
+                TranscribeError::new(Failure::Unreachable("no network".into())),
                 "couldn't reach Azure",
             ),
         ] {

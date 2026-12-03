@@ -329,7 +329,6 @@ fn on_close(ui: &mut Ui, tx: &mut Tx) {
     ui.close_dialogs();
     // A key typed but not saved doesn't wait in a hidden window.
     ui.api_key.field.clear();
-    ui.azure_key.field.clear();
     // HUD Lab's demo would otherwise stay on screen; reopening starts at
     // General, and coming back to HUD Lab starts the demo again.
     if ui.pane == Pane::HudLab {
@@ -609,10 +608,8 @@ pub(crate) struct Ui {
     #[cfg(all(target_os = "macos", hex_capture))]
     paste_preview: paste_picker::Preview,
     capture: Capture,
-    /// General's API key fields and the keys the host holds: ElevenLabs'
-    /// and the Azure resource's.
+    /// General's API key field and the Azure resource's key the host holds.
     api_key: api_key::ApiKey,
-    azure_key: api_key::ApiKey,
     /// General's Azure endpoint and live deployment fields.
     azure: api_key::AzureFields,
     vocabulary: vocabulary::VocabularyEditor,
@@ -760,7 +757,6 @@ impl Ui {
             paste_preview: paste_picker::Preview::default(),
             capture: Capture::Idle,
             api_key: api_key::ApiKey::default(),
-            azure_key: api_key::ApiKey::default(),
             azure: api_key::AzureFields::default(),
             vocabulary,
             draft_since: None,
@@ -807,17 +803,10 @@ impl Ui {
         matches!(self.service, Service::Fixture(_))
     }
 
-    /// Whether the selected model's service can be asked: its API key is
-    /// set and, for MAI-Transcribe, an Azure endpoint is saved.
+    /// Whether Azure can be asked: the API key is set and an endpoint is
+    /// saved.
     fn transcription_ready(&self) -> bool {
-        use crate::transcription::provider::Provider;
-        match self.settings.transcription.model.provider() {
-            Provider::ElevenLabs => self.api_key.is_set(),
-            Provider::Azure => {
-                self.azure_key.is_set()
-                    && crate::transcription::mai::endpoint_for(&self.settings.mai).is_ok()
-            }
-        }
+        self.api_key.is_set() && crate::transcription::mai::endpoint_for(&self.settings.mai).is_ok()
     }
 
     fn send(&mut self, request: Request) {
@@ -1172,7 +1161,6 @@ impl Ui {
         self.open = None;
         // A key typed but not saved doesn't stay behind in a pane left.
         self.api_key.field.clear();
-        self.azure_key.field.clear();
         models::close(self);
         self.close_dialogs();
         self.output.prompt_copied = false;

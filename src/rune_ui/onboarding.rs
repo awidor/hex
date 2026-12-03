@@ -253,6 +253,7 @@ pub(super) fn mac_fixture(ui: &mut Ui, state: MacStep) {
     ui.platform.permissions = permissions;
     if granted {
         ui.api_key.source = super::api_key::Source::fixture();
+        ui.settings.mai.endpoint = "hex-fixture".into();
     }
     poll(ui);
     if granted {

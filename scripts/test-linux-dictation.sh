@@ -3,16 +3,16 @@ set -euo pipefail
 
 # Captures a clip through a virtual microphone, transcribes it, and pastes it
 # into a focused GTK window, beside Hex's own window. Transcription goes to
-# ElevenLabs Scribe, so ELEVENLABS_API_KEY must be set and each run bills one
-# short clip. The assertions expect the "ask not what your country can do for
+# MAI-Transcribe-2.5 on Azure, so AZURE_SPEECH_API_KEY and
+# AZURE_SPEECH_ENDPOINT must be set and each run bills one short clip. The assertions expect the "ask not what your country can do for
 # you" JFK clip.
 if [[ ${1:-} != --inside ]]; then
   if [[ $# != 2 || $(id -u) == 0 ]]; then
-    echo "Usage: ELEVENLABS_API_KEY=... $0 /path/to/hex /path/to/jfk.wav (non-root)" >&2
+    echo "Usage: AZURE_SPEECH_API_KEY=... AZURE_SPEECH_ENDPOINT=... $0 /path/to/hex /path/to/jfk.wav (non-root)" >&2
     exit 1
   fi
-  if [[ -z ${ELEVENLABS_API_KEY:-} ]]; then
-    echo "Set ELEVENLABS_API_KEY: the test's HOME is empty, so Hex finds no saved key." >&2
+  if [[ -z ${AZURE_SPEECH_API_KEY:-} || -z ${AZURE_SPEECH_ENDPOINT:-} ]]; then
+    echo "Set AZURE_SPEECH_API_KEY and AZURE_SPEECH_ENDPOINT: the test's HOME is empty, so Hex finds no saved key or endpoint." >&2
     exit 1
   fi
   for command in cc pkg-config pulseaudio pactl paplay xdotool xvfb-run timeout; do

@@ -1,9 +1,8 @@
 //! The macOS dictation worker: ordered inference, processing, and output on
 //! their own threads, over the transcription engine's model.
 //!
-//! Every transcript comes from a cloud service (ElevenLabs or Azure): there
-//! is no model to load, park,
-//! or download here, so the worker's engine starts as a cheap client
+//! Every transcript comes from MAI-Transcribe on the person's Azure
+//! resource: there is no model to load, park, or download here, so the worker's engine starts as a cheap client
 //! construction and `WorkerEvent::ModelFailed` can only mean an invalid
 //! selection. What the worker owns is the pipeline around the request:
 //! admission-capped, sequence-ordered output (a fast dictation never pastes
@@ -37,8 +36,8 @@ use crate::transcription::transcriber::Transcriber;
 const MAX_PENDING_OUTPUTS: usize = 16;
 
 pub enum WorkerEvent {
-    /// The engine never started, or a reload's activation failed. Scribe
-    /// holds no weights, so this is never a download or a load failure: a
+    /// The engine never started, or a reload's activation failed.
+    /// MAI-Transcribe holds no weights here, so this is never a download or a load failure: a
     /// missing API key fails the request that needs it instead, with the
     /// dictation's own error.
     ModelFailed(String),
@@ -420,10 +419,10 @@ impl DictationWorker {
         let send_gate = (matches!(target, TranscriptionTarget::Paste) && state.started_by_shortcut)
             .then(crate::dictation::yolo_mode::SendGate::open);
         // Labs › Words on screen: this capture's terms belong to its
-        // whole-clip run and no other job. A live session's keyterms are
-        // fixed when it opens (before the window was read), so a capture
-        // with terms gives up its stream for the whole-clip request, whose
-        // keyterms are read as it is sent; a capture without terms keeps it.
+        // whole-clip run and no other job. A live session takes no phrases,
+        // so a capture with terms gives up its stream for the whole-clip
+        // request, whose phrase list is read as it is sent; a capture
+        // without terms keeps it.
         let screen_terms = context.screen_terms.clone();
         let keeps_stream = screen_terms.is_empty() || !crate::dictation::vocabulary::uses_terms();
         let stream = clip.take_stream().filter(|_| keeps_stream);

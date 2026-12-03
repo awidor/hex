@@ -16,7 +16,8 @@ use super::{DICTATION_ENGINE, SAMPLE_RATE, TimedWord, corrected_words};
 use crate::transcription::engine::TranscriptionEngine;
 use crate::transcription::pieces::{PieceError, Pieces};
 
-/// The transcriber a capture is written with: Scribe, as dictation uses it.
+/// The transcriber a capture is written with: MAI-Transcribe, as dictation
+/// uses it.
 pub(super) struct ChosenTranscriber;
 
 impl ChosenTranscriber {
@@ -373,7 +374,7 @@ mod tests {
     #[test]
     fn a_model_without_word_times_spreads_its_text_over_the_clip() {
         let selection = crate::transcription::models::TranscriptionSelection {
-            model: crate::transcription::models::TranscriptionModelId::ScribeV3,
+            model: crate::transcription::models::TranscriptionModelId::MaiTranscribe,
             ..Default::default()
         };
         let untimed = transcript("make it blue".into(), Vec::new(), 4_000, false, &selection);

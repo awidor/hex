@@ -1,11 +1,9 @@
 //! Labs › Model switch shortcut: the plan to swap the dictation selection
-//! (model and language) with the saved other one, and back.
-//!
-//! The other selection may name either model, so the shortcut can move
-//! dictation between ElevenLabs Scribe and MAI-Transcribe-2.5, and with it
-//! which service the audio is sent to. Nothing here writes settings, and a
-//! switch that fails leaves the running selection and the saved one exactly
-//! as they were.
+//! with the saved other one, and back. There is one model, so the swap
+//! changes the language; the saved choice keeps its `{model, language}`
+//! shape and its name so older settings still load. Nothing here writes
+//! settings, and a switch that fails leaves the running selection and the
+//! saved one exactly as they were.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -113,7 +111,7 @@ mod tests {
 
     fn other(language: &str) -> KeyboardModelChoice {
         KeyboardModelChoice {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: language.into(),
         }
     }
@@ -143,26 +141,17 @@ mod tests {
         assert_eq!(back.other.language, "es");
     }
 
-    /// The other selection may name the other model: the swap moves the
-    /// service too, and the way back returns to it.
+    /// A saved other language the model can't be told is refused.
     #[test]
-    fn a_swap_can_move_dictation_to_the_other_service() {
+    fn a_language_mai_transcribe_cannot_be_told_is_refused() {
         let mut settings = AppSettings::default();
         enabled(
             &mut settings,
             KeyboardModelChoice {
                 model: TranscriptionModelId::MaiTranscribe,
-                language: "de".into(),
+                language: "mt".into(),
             },
         );
-        let plan = planned(&settings).unwrap().unwrap();
-        assert_eq!(plan.to.model, TranscriptionModelId::MaiTranscribe);
-        assert_eq!(plan.other.model, TranscriptionModelId::ScribeV3);
-        // A language MAI-Transcribe can't be told is refused.
-        settings.model_switch_other = Some(KeyboardModelChoice {
-            model: TranscriptionModelId::MaiTranscribe,
-            language: "mt".into(),
-        });
         assert!(matches!(planned(&settings), Err(SwitchError::Invalid(_))));
     }
 
@@ -176,7 +165,7 @@ mod tests {
         assert_eq!(planned(&settings), Ok(None));
     }
 
-    /// A language that isn't one Scribe speaks is refused, and a lab that's
+    /// A language that isn't a code at all is refused, and a lab that's
     /// off reports that instead.
     #[test]
     fn an_invalid_choice_and_a_lab_that_is_off_are_refused() {

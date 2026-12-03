@@ -1,9 +1,8 @@
-//! The API keys as the window knows them, one per service (ElevenLabs and
-//! the Azure resource MAI-Transcribe runs on): where the key in use comes
-//! from, the field a new one is typed into, and the check that asks the
-//! service whether a key works, and the Get API key link to where a key is
-//! made. Settings › General › Transcription and the first run's key step
-//! (ElevenLabs only) share it.
+//! The Azure resource's API key and endpoint as the window knows them: where
+//! the key in use comes from, the fields a new key and endpoint are typed
+//! into, the check that asks Azure whether a key works, and the Get API key
+//! link to where a resource is made. Settings › General › Transcription and
+//! the first run's key step share it.
 //!
 //! The key itself stays in the field and in `transcription::api_key`. The
 //! window shows only its last four characters, and a fixture never reads,
@@ -20,9 +19,8 @@ use super::controls::{Paint, PushSize};
 use crate::desktop::i18n::tr;
 use crate::transcription::api_key;
 use crate::transcription::error::{Failure, TranscribeError};
-use crate::transcription::provider::Provider;
 
-/// How often the window reads where the keys come from while it shows them,
+/// How often the window reads where the key comes from while it shows it,
 /// so one set with `hex key set` appears without a restart.
 const READ_EVERY: f64 = 1.0;
 
@@ -33,14 +31,14 @@ pub(super) enum Source {
     NotSet,
     /// Saved in Hex's data folder, as [`api_key::redacted`] shows it.
     Saved(String),
-    /// The service's environment variable, which is not Hex's to change.
+    /// `AZURE_SPEECH_API_KEY`, which is not Hex's to change.
     Environment,
 }
 
 impl Source {
-    /// The key requests to `provider` are sent with.
-    pub(super) fn read(provider: Provider) -> Self {
-        match provider.keys().current() {
+    /// The key requests are sent with.
+    pub(super) fn read() -> Self {
+        match api_key::AZURE.current() {
             None => Self::NotSet,
             Some(found) => match found.source {
                 api_key::Source::Environment => Self::Environment,
@@ -62,7 +60,7 @@ pub(super) enum Check {
     Idle,
     Checking,
     Works,
-    /// The service's answer, or why it could not be asked.
+    /// Azure's answer, or why it could not be asked.
     Failed(String),
 }
 
@@ -96,7 +94,7 @@ impl Default for ApiKey {
 }
 
 impl ApiKey {
-    /// Whether a key is set for this service.
+    /// Whether a key is set.
     pub(super) fn is_set(&self) -> bool {
         self.source != Source::NotSet
     }
@@ -134,9 +132,9 @@ pub(super) fn save_endpoint(ui: &mut Ui) {
         return;
     }
     if let Err(why) = crate::transcription::mai::endpoint::parse(&typed) {
-        ui.azure.error = Some(sentence(
-            Provider::Azure.error(Failure::BadEndpoint(why.into())),
-        ));
+        ui.azure.error = Some(sentence(TranscribeError::new(Failure::BadEndpoint(
+            why.into(),
+        ))));
         return;
     }
     ui.azure.error = None;
@@ -158,21 +156,6 @@ pub(super) fn save_deployment(ui: &mut Ui) {
     }
 }
 
-/// `provider`'s key in the window.
-pub(super) fn key(ui: &Ui, provider: Provider) -> &ApiKey {
-    match provider {
-        Provider::ElevenLabs => &ui.api_key,
-        Provider::Azure => &ui.azure_key,
-    }
-}
-
-fn key_mut(ui: &mut Ui, provider: Provider) -> &mut ApiKey {
-    match provider {
-        Provider::ElevenLabs => &mut ui.api_key,
-        Provider::Azure => &mut ui.azure_key,
-    }
-}
-
 /// A failure as a sentence: `TranscribeError` and `KeyStore::save` word
 /// theirs to follow a colon.
 pub(super) fn sentence(why: impl std::fmt::Display) -> String {
@@ -185,9 +168,9 @@ pub(super) fn sentence(why: impl std::fmt::Display) -> String {
 }
 
 /// Get API key: a quiet button, with the arrow that says it leaves Hex, that
-/// opens where `provider`'s key is made in the browser. Not `pressable`, it
+/// opens the Azure portal's resource form in the browser. Not `pressable`, it
 /// is drawn at rest, for a story.
-pub(super) fn get_key_button(p: Paint, provider: Provider, key: &str, pressable: bool) -> El {
+pub(super) fn get_key_button(p: Paint, key: &str, pressable: bool) -> El {
     let label = tr("Get API key");
     let button = Button::new(label)
         .variant(ButtonVariant::Ghost)
@@ -203,36 +186,34 @@ pub(super) fn get_key_button(p: Paint, provider: Provider, key: &str, pressable:
                 )
         });
     let button = if pressable {
-        button.on_press(move |ui: &mut Ui| open_key_page(ui, provider))
+        button.on_press(open_key_page)
     } else {
         button
     };
     button.build_small_push(p.k).key(key)
 }
 
-/// Opens `provider`'s key page; a fixture opens nothing. A browser that
-/// can't be opened says so under the key row.
-fn open_key_page(ui: &mut Ui, provider: Provider) {
+/// Opens the key page; a fixture opens nothing. A browser that can't be
+/// opened says so under the key row.
+fn open_key_page(ui: &mut Ui) {
     if !ui.live() {
         return;
     }
-    if let Err(error) = crate::desktop::opencode_catalog::open_url(provider.key_page()) {
-        key_mut(ui, provider).error = Some(sentence(format_args!("{error:#}")));
+    if let Err(error) =
+        crate::desktop::opencode_catalog::open_url(crate::transcription::mai::KEY_PAGE)
+    {
+        ui.api_key.error = Some(sentence(format_args!("{error:#}")));
     }
 }
 
-/// Reads where both keys come from again. True when either changed.
+/// Reads where the key comes from again. True when it changed.
 pub(super) fn refresh(ui: &mut Ui) -> bool {
     if !ui.live() {
         return false;
     }
-    let mut changed = false;
-    for provider in [Provider::ElevenLabs, Provider::Azure] {
-        let source = Source::read(provider);
-        let key = key_mut(ui, provider);
-        changed |= source != key.source;
-        key.source = source;
-    }
+    let source = Source::read();
+    let changed = source != ui.api_key.source;
+    ui.api_key.source = source;
     changed
 }
 
@@ -244,74 +225,71 @@ pub(super) fn poll(ui: &mut Ui, clock: f64, shown: bool) -> bool {
         ui.api_key.read_at = clock;
         changed |= refresh(ui);
     }
-    for provider in [Provider::ElevenLabs, Provider::Azure] {
-        let Some(pending) = &key_mut(ui, provider).pending else {
-            continue;
-        };
-        let result = match pending.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => continue,
-            Err(TryRecvError::Disconnected) => Err(sentence("the check stopped")),
-        };
-        key_mut(ui, provider).pending = None;
-        answer(ui, provider, result);
-        changed = true;
-    }
-    changed
+    let Some(pending) = &ui.api_key.pending else {
+        return changed;
+    };
+    let result = match pending.try_recv() {
+        Ok(result) => result,
+        Err(TryRecvError::Empty) => return changed,
+        Err(TryRecvError::Disconnected) => Err(sentence("the check stopped")),
+    };
+    ui.api_key.pending = None;
+    answer(ui, result);
+    true
 }
 
 /// Takes a check's answer. A passing check started by the first run's
 /// Continue saves the typed key.
-pub(super) fn answer(ui: &mut Ui, provider: Provider, result: Result<(), String>) {
-    let key = key_mut(ui, provider);
+pub(super) fn answer(ui: &mut Ui, result: Result<(), String>) {
+    let key = &mut ui.api_key;
     let saving = std::mem::take(&mut key.saving);
     key.check = match result {
         Ok(()) => Check::Works,
         Err(why) => Check::Failed(why),
     };
     if saving && key.check == Check::Works {
-        store(ui, provider);
+        store(ui);
     }
 }
 
-/// Test: asks the service whether the typed key works, or the key in use
-/// when nothing is typed. The answer arrives through [`poll`].
-pub(super) fn test(ui: &mut Ui, provider: Provider) {
-    start(ui, provider, false);
+/// Test: asks Azure whether the typed key works, or the key in use when
+/// nothing is typed. The answer arrives through [`poll`].
+pub(super) fn test(ui: &mut Ui) {
+    start(ui, false);
 }
 
-/// The first run's Continue: checks the typed ElevenLabs key and saves it
-/// once ElevenLabs accepts it.
+/// The first run's Continue: saves a typed endpoint, then checks the typed
+/// key there and saves it once Azure accepts it.
 pub(super) fn check_and_save(ui: &mut Ui) {
-    start(ui, Provider::ElevenLabs, true);
-}
-
-fn start(ui: &mut Ui, provider: Provider, saving: bool) {
-    if key(ui, provider).checking() {
+    save_endpoint(ui);
+    if ui.azure.error.is_some() {
         return;
     }
-    let typed = key(ui, provider).typed();
-    let set = key(ui, provider).is_set();
-    // Azure checks the key at the saved endpoint, so without one there is
+    start(ui, true);
+}
+
+fn start(ui: &mut Ui, saving: bool) {
+    if ui.api_key.checking() {
+        return;
+    }
+    let typed = ui.api_key.typed();
+    let set = ui.api_key.is_set();
+    // The key is checked at the saved endpoint, so without one there is
     // nothing to ask.
-    let endpoint = match provider {
-        Provider::ElevenLabs => None,
-        Provider::Azure => match crate::transcription::mai::endpoint_for(&ui.settings.mai) {
-            Ok(endpoint) => Some(endpoint),
-            Err(error) => {
-                let key = key_mut(ui, provider);
-                key.error = None;
-                key.check = Check::Failed(sentence(error));
-                return;
-            }
-        },
+    let endpoint = match crate::transcription::mai::endpoint_for(&ui.settings.mai) {
+        Ok(endpoint) => endpoint,
+        Err(error) => {
+            ui.api_key.error = None;
+            ui.api_key.check = Check::Failed(sentence(error));
+            return;
+        }
     };
     let live = ui.live();
     let waker = ui.modes.waker.clone();
-    let key = key_mut(ui, provider);
+    let key = &mut ui.api_key;
     key.error = None;
     if typed.is_none() && !set {
-        key.check = Check::Failed(sentence(provider.error(Failure::MissingKey)));
+        key.check = Check::Failed(sentence(TranscribeError::new(Failure::MissingKey)));
         return;
     }
     key.check = Check::Checking;
@@ -324,10 +302,10 @@ fn start(ui: &mut Ui, provider: Provider, saving: bool) {
     let spawned = std::thread::Builder::new()
         .name("hex-key-check".into())
         .spawn(move || {
-            let secret = typed.or_else(|| provider.keys().current().map(|key| key.secret));
+            let secret = typed.or_else(|| api_key::AZURE.current().map(|key| key.secret));
             let result = match secret {
-                Some(secret) => check(provider, endpoint.as_ref(), &secret),
-                None => Err(provider.error(Failure::MissingKey)),
+                Some(secret) => crate::transcription::mai::check_key_at(&endpoint, &secret),
+                None => Err(TranscribeError::new(Failure::MissingKey)),
             };
             let _ = sender.send(result.map_err(sentence));
             if let Some(waker) = waker {
@@ -343,47 +321,32 @@ fn start(ui: &mut Ui, provider: Provider, saving: bool) {
     }
 }
 
-fn check(
-    provider: Provider,
-    endpoint: Option<&crate::transcription::mai::Endpoint>,
-    secret: &str,
-) -> Result<(), TranscribeError> {
-    match (provider, endpoint) {
-        (Provider::Azure, Some(endpoint)) => {
-            crate::transcription::mai::check_key_at(endpoint, secret)
-        }
-        (Provider::Azure, None) => Err(provider.error(Failure::MissingEndpoint)),
-        (Provider::ElevenLabs, _) => crate::transcription::scribe::check_key(secret),
-    }
-}
-
 /// Save: keeps the typed key for this user, replacing any saved one, and
 /// checks it.
-pub(super) fn save(ui: &mut Ui, provider: Provider) {
-    if key(ui, provider).checking() || !store(ui, provider) {
+pub(super) fn save(ui: &mut Ui) {
+    if ui.api_key.checking() || !store(ui) {
         return;
     }
-    test(ui, provider);
+    test(ui);
 }
 
 /// Saves the typed key and empties the field. False when nothing was typed
 /// or it could not be saved.
-fn store(ui: &mut Ui, provider: Provider) -> bool {
-    let Some(typed) = key(ui, provider).typed() else {
+fn store(ui: &mut Ui) -> bool {
+    let Some(typed) = ui.api_key.typed() else {
         return false;
     };
     let saved = if ui.live() {
-        provider
-            .keys()
+        api_key::AZURE
             .save(&typed)
-            .map(|()| Source::read(provider))
+            .map(|()| Source::read())
             .map_err(|error| sentence(format!("{error:#}")))
     } else if ui.is_fixture() {
         Ok(Source::Saved(api_key::redacted(&typed)))
     } else {
         return false;
     };
-    let key = key_mut(ui, provider);
+    let key = &mut ui.api_key;
     match saved {
         Ok(source) => {
             key.source = source;
@@ -399,23 +362,23 @@ fn store(ui: &mut Ui, provider: Provider) -> bool {
 }
 
 /// Remove: forgets the saved key. A key from the environment stays.
-pub(super) fn remove(ui: &mut Ui, provider: Provider) {
-    let current = key(ui, provider);
+pub(super) fn remove(ui: &mut Ui) {
+    let current = &ui.api_key;
     if current.checking() || !matches!(current.source, Source::Saved(_)) {
         return;
     }
     let source = if ui.live() {
-        match provider.keys().clear() {
-            Ok(_) => Source::read(provider),
+        match api_key::AZURE.clear() {
+            Ok(_) => Source::read(),
             Err(error) => {
-                key_mut(ui, provider).error = Some(sentence(format!("{error:#}")));
+                ui.api_key.error = Some(sentence(format!("{error:#}")));
                 return;
             }
         }
     } else {
         Source::NotSet
     };
-    let key = key_mut(ui, provider);
+    let key = &mut ui.api_key;
     key.source = source;
     key.check = Check::Idle;
     key.error = None;
@@ -432,68 +395,74 @@ mod tests {
         )
     }
 
-    const ELEVENLABS: Provider = Provider::ElevenLabs;
-    const AZURE: Provider = Provider::Azure;
-
     #[test]
     fn a_saved_key_shows_only_its_tail_and_empties_the_field() {
         let mut ui = ui();
+        ui.settings.mai.endpoint = "my-hex".into();
         assert!(!ui.api_key.is_set());
         ui.api_key.field.replace_text("  sk_0123456789abcdef  ");
-        save(&mut ui, ELEVENLABS);
+        save(&mut ui);
         assert_eq!(ui.api_key.source, Source::Saved("••••cdef".into()));
         assert!(ui.api_key.field.text.is_empty());
         assert_eq!(ui.api_key.check, Check::Checking, "a saved key is checked");
-        answer(&mut ui, ELEVENLABS, Ok(()));
+        answer(&mut ui, Ok(()));
         assert_eq!(ui.api_key.check, Check::Works);
-        assert!(!ui.azure_key.is_set(), "each service keeps its own key");
     }
 
     #[test]
     fn testing_with_no_key_says_so_without_asking_the_service() {
         let mut ui = ui();
-        test(&mut ui, ELEVENLABS);
+        ui.settings.mai.endpoint = "my-hex".into();
+        test(&mut ui);
         let Check::Failed(why) = &ui.api_key.check else {
             panic!("expected a failure, got {:?}", ui.api_key.check);
         };
-        assert!(why.starts_with("No ElevenLabs API key is set"), "{why}");
+        assert!(why.starts_with("No Azure API key is set"), "{why}");
     }
 
     #[test]
-    fn an_azure_key_is_checked_only_at_a_saved_endpoint() {
+    fn a_key_is_checked_only_at_a_saved_endpoint() {
         let mut ui = ui();
-        ui.azure_key.field.replace_text("az_0123456789abcdef");
-        test(&mut ui, AZURE);
-        let Check::Failed(why) = &ui.azure_key.check else {
-            panic!("expected a failure, got {:?}", ui.azure_key.check);
+        ui.api_key.field.replace_text("az_0123456789abcdef");
+        test(&mut ui);
+        let Check::Failed(why) = &ui.api_key.check else {
+            panic!("expected a failure, got {:?}", ui.api_key.check);
         };
         assert!(why.starts_with("No Azure endpoint is set"), "{why}");
 
         ui.settings.mai.endpoint = "my-hex".into();
-        test(&mut ui, AZURE);
-        assert_eq!(ui.azure_key.check, Check::Checking);
-        answer(&mut ui, AZURE, Ok(()));
-        assert_eq!(ui.azure_key.check, Check::Works);
-        assert_eq!(ui.api_key.check, Check::Idle);
+        test(&mut ui);
+        assert_eq!(ui.api_key.check, Check::Checking);
+        answer(&mut ui, Ok(()));
+        assert_eq!(ui.api_key.check, Check::Works);
     }
 
     #[test]
-    fn the_first_runs_key_is_saved_only_once_it_passes() {
+    fn the_first_runs_endpoint_and_key_are_saved_only_once_they_pass() {
         let mut ui = ui();
+        ui.azure.endpoint.replace_text("http://my-hex.example.com");
         ui.api_key.field.replace_text("sk_wrong_key_00000000");
         check_and_save(&mut ui);
+        assert!(!ui.api_key.checking(), "an endpoint Hex can't use stops it");
+        assert!(ui.azure.error.is_some());
+
+        ui.azure.endpoint.replace_text("my-hex");
+        check_and_save(&mut ui);
+        assert_eq!(ui.settings.mai.endpoint, "my-hex");
         assert!(ui.api_key.checking());
-        let refused = ELEVENLABS.error(Failure::InvalidKey);
-        answer(&mut ui, ELEVENLABS, Err(sentence(refused)));
+        let refused = TranscribeError::new(Failure::InvalidKey);
+        answer(&mut ui, Err(sentence(refused)));
         assert!(!ui.api_key.is_set(), "a refused key is not saved");
         assert_eq!(ui.api_key.field.text, "sk_wrong_key_00000000");
         assert_eq!(
             ui.api_key.check,
-            Check::Failed("ElevenLabs refused the API key; check it in Settings".into())
+            Check::Failed(
+                "Azure refused the API key; check the key and the endpoint in Settings".into()
+            )
         );
 
         check_and_save(&mut ui);
-        answer(&mut ui, ELEVENLABS, Ok(()));
+        answer(&mut ui, Ok(()));
         assert_eq!(ui.api_key.source, Source::Saved("••••0000".into()));
         assert!(ui.api_key.field.text.is_empty());
     }
@@ -527,13 +496,13 @@ mod tests {
     #[test]
     fn only_a_saved_key_can_be_removed() {
         let mut ui = ui();
-        ui.azure_key.source = Source::Environment;
-        remove(&mut ui, AZURE);
-        assert_eq!(ui.azure_key.source, Source::Environment);
-        ui.azure_key.source = Source::fixture();
-        ui.azure_key.check = Check::Works;
-        remove(&mut ui, AZURE);
-        assert_eq!(ui.azure_key.source, Source::NotSet);
-        assert_eq!(ui.azure_key.check, Check::Idle);
+        ui.api_key.source = Source::Environment;
+        remove(&mut ui);
+        assert_eq!(ui.api_key.source, Source::Environment);
+        ui.api_key.source = Source::fixture();
+        ui.api_key.check = Check::Works;
+        remove(&mut ui);
+        assert_eq!(ui.api_key.source, Source::NotSet);
+        assert_eq!(ui.api_key.check, Check::Idle);
     }
 }

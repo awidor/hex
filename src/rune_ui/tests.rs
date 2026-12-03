@@ -1253,7 +1253,7 @@ fn segments_and_switch_tracks_hover_at_once() {
     let mut rt = runtime("portal", true, TALL_SIZE);
     open_advanced(&mut rt, Pane::General);
     let targets = [
-        rt.find("numbers-format-control-trigger"),
+        rt.find("final-text-control-trigger"),
         rt.find("avoid-bluetooth-microphone/switch"),
     ];
     for (target, name) in targets.into_iter().zip(["select", "switch"]) {
@@ -2554,7 +2554,7 @@ fn transcribe_again_shows_only_with_its_lab_and_replace_updates_the_entry() {
         .find(|entry| entry.id == id)
         .unwrap();
     assert_eq!(entry.final_text, "Ship it now.");
-    assert_eq!(entry.model.as_deref(), Some("Scribe v3"));
+    assert_eq!(entry.model.as_deref(), Some("MAI-Transcribe-2.5"));
     assert!(entry.has_recording(), "replacing keeps the recording");
     assert_eq!(entry.versions.len(), 1);
     assert_eq!(entry.versions[0].final_text, "Ship it.");
@@ -2562,7 +2562,10 @@ fn transcribe_again_shows_only_with_its_lab_and_replace_updates_the_entry() {
 
     // The kept version shows with its model, copies, and comes back.
     let shown = texts(&rt);
-    assert!(shown.iter().any(|text| text == "Scribe v3"), "{shown:?}");
+    assert!(
+        shown.iter().any(|text| text == "MAI-Transcribe-2.5"),
+        "{shown:?}"
+    );
     assert!(shown.iter().any(|text| text.starts_with("Parakeet v3 · ")));
     tap(&mut rt, "version0/actions/copy");
     assert_eq!(rt.copy_request.as_deref(), Some("Ship it."));
@@ -2952,20 +2955,20 @@ fn mode_applications_refuse_one_another_modes_use() {
     assert!(chat(&rt).contains(&"Zed".to_string()));
 }
 
-/// Scribe's language list is longer than its menu shows, so the check on
+/// MAI-Transcribe's language list is longer than its menu shows, so the check on
 /// the saved language would sit below the edge. The press that opens the
 /// menu reveals it.
 #[test]
 fn the_language_menu_opens_on_its_chosen_language() {
     let mut rt = runtime("portal", true, GOLDEN_SIZE);
-    rt.state.settings.transcription.model = TranscriptionModelId::ScribeV3;
+    rt.state.settings.transcription.model = TranscriptionModelId::MaiTranscribe;
     rt.state.settings.transcription.language = "fr".into();
     rt.invalidate();
     settle(&mut rt);
     tap(&mut rt, "transcription-language-control-trigger");
     assert_eq!(rt.state.open, Some(Menu::Pick("transcription-language")));
     let french = crate::transcription::languages::menu_order(
-        &crate::transcription::models::definition(TranscriptionModelId::ScribeV3)
+        &crate::transcription::models::definition(TranscriptionModelId::MaiTranscribe)
             .language_choices(),
     )
     .iter()

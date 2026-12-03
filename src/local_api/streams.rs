@@ -1,5 +1,5 @@
 //! `/streams`: live transcription of an app's own audio through the
-//! dictation engine, which sends it to the selected model's service
+//! dictation engine, which sends it to Azure
 //! (`docs/streams.md`). The
 //! routes are thin; the stream itself, its windows, and dictation priority
 //! live in `crate::transcription::stream`.
@@ -548,7 +548,7 @@ mod tests {
         );
         assert_eq!(status, 400, "{body}");
         assert!(body.contains("unknown-model"), "{body}");
-        assert!(body.contains("scribe_v3"), "{body}");
+        assert!(body.contains("mai_transcribe"), "{body}");
     }
 
     #[test]
@@ -577,7 +577,7 @@ mod tests {
                 "model-mismatch",
             ),
             (
-                r#"{"sampleFormat":"f32le","sampleRate":16000,"model":"scribe_v3","language":"zz"}"#,
+                r#"{"sampleFormat":"f32le","sampleRate":16000,"model":"mai_transcribe","language":"zz"}"#,
                 409,
                 "model-mismatch",
             ),

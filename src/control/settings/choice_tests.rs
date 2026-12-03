@@ -141,10 +141,7 @@ fn every_choice_key_matches_its_enum_serde_names() {
             "chinese_script" => serde_names(&ChineseScript::ALL),
             "indicator_position" => serde_names(&IndicatorPosition::ALL),
             "updates.channel" => serde_names(&UpdateChannel::ALL),
-            "scribe.numbers_format" => {
-                serde_names(&crate::transcription::scribe::NumbersFormat::ALL)
-            }
-            "scribe.final_text" => serde_names(&crate::transcription::scribe::FinalText::ALL),
+            "transcript.final_text" => serde_names(&crate::transcription::settings::FinalText::ALL),
             other => panic!(
                 "Kind::Choice key `{other}` is missing from every_choice_key_matches_its_enum_serde_names"
             ),

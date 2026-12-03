@@ -105,36 +105,18 @@ pub(super) fn entries(ui: &Ui) -> Vec<Entry> {
     }
     add(
         g,
-        "transcription-model",
+        "azure-endpoint",
         false,
-        tr("Model"),
-        tr("Which service transcribes what you dictate"),
+        tr("Azure endpoint"),
+        tr("The Azure resource MAI-Transcribe runs on"),
     );
-    match ui.settings.transcription.model.provider() {
-        crate::transcription::provider::Provider::ElevenLabs => add(
-            g,
-            "api-key",
-            false,
-            tr("ElevenLabs API key"),
-            tr("Audio you dictate is sent to ElevenLabs for transcription"),
-        ),
-        crate::transcription::provider::Provider::Azure => {
-            add(
-                g,
-                "azure-endpoint",
-                false,
-                tr("Azure endpoint"),
-                tr("The Azure resource MAI-Transcribe runs on"),
-            );
-            add(
-                g,
-                "azure-key",
-                false,
-                tr("Azure API key"),
-                tr("Audio you dictate is sent to Microsoft for transcription"),
-            );
-        }
-    }
+    add(
+        g,
+        "api-key",
+        false,
+        tr("Azure API key"),
+        tr("Audio you dictate is sent to Microsoft for transcription"),
+    );
     add(
         g,
         "final-text",
@@ -149,12 +131,6 @@ pub(super) fn entries(ui: &Ui) -> Vec<Entry> {
         tr("Leave out filler words"),
         tr("Also drops false starts and sounds that aren't speech"),
     );
-    // MAI-Transcribe has no choice of how numbers are written.
-    if ui.settings.transcription.model.provider()
-        == crate::transcription::provider::Provider::ElevenLabs
-    {
-        add(g, "numbers-format", false, tr("Numbers"), "");
-    }
     add(g, "vocabulary", false, tr("Vocabulary"), "");
     add(g, "microphone", false, tr("Microphone"), "");
     add(

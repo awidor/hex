@@ -2,11 +2,10 @@
 
 The flake packages this fork of Hex for Linux only, `x86_64-linux` and
 `aarch64-linux`; there is no macOS package. Both targets build from source.
-This fork transcribes only through a cloud API, ElevenLabs Scribe by default
-or MAI-Transcribe-2.5 on Azure: Hex needs a network connection and the selected
-service's API key (see [API Key](#api-key); the Azure model is set up as in
-the [Linux guide](linux.md#model-and-language)), and audio is sent to that
-service on every transcription. What each desktop needs
+This fork transcribes only through a cloud API, MAI-Transcribe-2.5 on the
+user's Azure resource: Hex needs a network connection and the resource's
+endpoint and API key (see [API Key](#api-key)), and audio is sent to Azure on
+every transcription. What each desktop needs
 for shortcuts, paste, and the recording overlay is in the
 [Linux guide](linux.md).
 
@@ -20,7 +19,8 @@ Use the flake from a checkout of this fork. With Nix flakes enabled:
 
 ```sh
 nix build
-nix run . -- key set    # paste your ElevenLabs API key
+nix run . -- settings set mai.endpoint my-resource   # the resource's name or endpoint
+nix run . -- key set                                 # paste the resource's API key
 nix run . -- app
 ```
 
@@ -64,8 +64,10 @@ Hex listeners.
 
 ## API Key
 
-Hex needs an ElevenLabs API key. Without one the listener shows "API key
-required" and does not start; it starts by itself once a key is set.
+Hex needs the Azure resource's API key and endpoint. Without them the
+listener shows "API key required" and does not start; it starts by itself
+once both are set. The endpoint is an ordinary setting (`mai.endpoint`), so
+a module's `settings` may declare it.
 
 Neither module has an option for the key, and a key written into a Nix
 configuration would end up in the world-readable Nix store. Save it as your
@@ -73,19 +75,19 @@ desktop user instead:
 
 ```sh
 hex key set       # paste the key at the prompt, or: hex key set < key.txt
-hex key check     # ask ElevenLabs whether it accepts the key; sends no audio
+hex key check     # ask Azure whether it accepts the key; sends no audio
 ```
 
-`hex key set` writes the owner-only file `elevenlabs.key` in Hex's data folder
+`hex key set` writes the owner-only file `azure-speech.key` in Hex's data folder
 (`~/.local/share/hex` by default), which Hex reads for each request. Settings
 › General › Transcription saves the same file.
 
-Hex also reads the key from the environment variable `ELEVENLABS_API_KEY`,
-but the systemd user unit does not inherit your shell's environment: a
-variable exported in a shell reaches the `hex` commands run in that shell
-(`hex model transcribe`, `hex key check`), not the background service. The
-same holds for `HEX_ELEVENLABS_URL`, which replaces ElevenLabs' base URL. Use
-the saved key file; the [Linux guide](linux.md#api-key) has the details.
+Hex also reads the key from the environment variable `AZURE_SPEECH_API_KEY`
+(and the endpoint from `AZURE_SPEECH_ENDPOINT`), but the systemd user unit
+does not inherit your shell's environment: a variable exported in a shell
+reaches the `hex` commands run in that shell (`hex model transcribe`,
+`hex key check`), not the background service. Use the saved key file; the
+[Linux guide](linux.md#api-key) has the details.
 
 ## NixOS
 
@@ -168,7 +170,8 @@ journalctl --user -u hex.service
       shortcut_mode = "toggle";
       sound_effect_volume = 0.4;
       paste_with_shift = true;
-      "scribe.numbers_format" = "digits";
+      "transcript.clean" = true;
+      "mai.endpoint" = "my-resource";
       "meetings.enabled" = true;
     };
   };
@@ -179,10 +182,9 @@ journalctl --user -u hex.service
 booleans, numbers, text such as shortcuts and choices, `null` to clear an
 optional setting, and attribute sets or lists for its `json` settings. The
 `shortcut` and `language` options are shorthands for `dictation_hotkey` and
-`transcription.language` (an ISO 639 code, or `auto` to let the model detect
-the language). Both models run in the cloud, so there is nothing to download;
-the modules have no model option, and the model is chosen with
-`hex model use` or Settings (`mai.endpoint` is an ordinary setting).
+`transcription.language` (one of MAI-Transcribe's language codes, or `auto`
+to let the model detect the language). The model runs in the cloud, so there
+is nothing to download, and the modules have no model option.
 
 Every activation merges them into Hex with `hex settings apply`, after
 systemd units reload. Declared keys overwrite Hex's values; anything you
@@ -233,7 +235,7 @@ session and the permissions described above.
 session-readiness regressions and builds the package with its normal
 display-free Rust tests. Tests explicitly marked ignored because they require
 a desktop remain ignored. The tests read no API key, so the build sends
-nothing to ElevenLabs, and it exercises no live input.
+nothing to Azure, and it exercises no live input.
 
 The packaging comes from upstream Hex: the initial design builds on
 [PR #29](https://github.com/anomalyco/hex/pull/29), and declarative settings

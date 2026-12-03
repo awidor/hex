@@ -77,6 +77,7 @@ fn onboarding_skip() {
     let mut rt = runtime("mac-onboarding", true, PANE_SIZE);
     rt.update(|ui, _| {
         ui.api_key.source = super::super::api_key::Source::fixture();
+        ui.settings.mai.endpoint = "hex-fixture".into();
         super::super::onboarding_kit::live::fixture_resume(ui, Page::Demo)
     });
     settle(&mut rt);
@@ -227,6 +228,7 @@ fn ready_with_login(
     };
     super::super::onboarding::fixture(&mut ui, Step::Setup);
     ui.api_key.source = super::super::api_key::Source::fixture();
+    ui.settings.mai.endpoint = "hex-fixture".into();
     super::super::onboarding::poll(&mut ui);
     super::super::onboarding_kit::live::fixture(&mut ui, Page::Ready);
     ui

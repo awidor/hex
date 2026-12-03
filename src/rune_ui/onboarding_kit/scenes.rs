@@ -9,9 +9,9 @@ use super::live::Page;
 pub(in crate::rune_ui) enum FirstRun {
     /// A new install: no API key yet.
     Fresh,
-    /// A key was pasted and ElevenLabs is being asked whether it works.
+    /// A key was pasted and Azure is being asked whether it works.
     Checking,
-    /// ElevenLabs refused the pasted key.
+    /// Azure refused the pasted key.
     Refused,
     /// The person went on without a key.
     Skipped,
@@ -28,6 +28,7 @@ pub(in crate::rune_ui) fn first_run(ui: &mut Ui, state: FirstRun, page: Page) {
     onboarding::fixture(ui, crate::desktop::onboarding::Step::Setup);
     if matches!(state, FirstRun::Ready | FirstRun::PasteAccess) {
         ui.api_key.source = api_key::Source::fixture();
+        ui.settings.mai.endpoint = "hex-fixture".into();
     }
     if state == FirstRun::PasteAccess {
         ui.platform.paste = Some(super::super::paste_access::PasteAccess::Ask);
@@ -46,8 +47,10 @@ pub(in crate::rune_ui) fn first_run(ui: &mut Ui, state: FirstRun, page: Page) {
             if state == FirstRun::Refused {
                 api_key::answer(
                     ui,
-                    crate::transcription::provider::Provider::ElevenLabs,
-                    Err("ElevenLabs refused the API key; check it in Settings".into()),
+                    Err(
+                        "Azure refused the API key; check the key and the endpoint in Settings"
+                            .into(),
+                    ),
                 );
             }
         }
@@ -65,6 +68,7 @@ pub(in crate::rune_ui) fn mac_first_run(ui: &mut Ui, step: onboarding::MacStep, 
     onboarding::mac_fixture(ui, step);
     if page != Page::Key {
         ui.api_key.source = super::super::api_key::Source::fixture();
+        ui.settings.mai.endpoint = "hex-fixture".into();
         onboarding::poll(ui);
     }
     super::live::fixture(ui, page);

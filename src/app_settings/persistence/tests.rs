@@ -106,6 +106,23 @@ fn a_retired_yearly_stats_key_never_returns_to_the_file() {
     assert_eq!(saved["labs"]["history_stats"], json!(true));
 }
 
+/// The Scribe builds' `scribe` object is a migration input too: its choices
+/// land in `transcript` and it never returns to the file.
+#[test]
+fn a_retired_scribe_object_never_returns_to_the_file() {
+    let file = SettingsFile::new(br#"{"scribe":{"no_verbatim":true,"final_text":"live"}}"#);
+    AppSettings::load_from(&file.path).unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(&file.path).unwrap()).unwrap();
+    assert!(
+        saved.get("scribe").is_none(),
+        "the retired object is stripped: {saved}"
+    );
+    assert_eq!(
+        saved["transcript"],
+        json!({"clean": true, "final_text": "live"})
+    );
+}
+
 #[test]
 fn a_retired_playground_switch_loads_cleanly_without_backup() {
     for raw in [
@@ -182,7 +199,7 @@ fn saved_mode_choices_and_five_shortcuts_survive_an_unrelated_edit() {
         .into_iter()
         .map(|(key, mode)| json!({"binding": binding(key), "mode": mode}))
         .collect();
-        let speech = json!({"model":"scribe_v3", "language":"es"});
+        let speech = json!({"model":"mai_transcribe", "language":"es"});
         let file = SettingsFile::new(&serde_json::to_vec(&json!({
             "labs": {"app_model_switching": enabled, "second_dictation_shortcut":true, "more_dictation_shortcuts":true},
             "dictation_processing": {"default_mode":{"speech":speech}, "modes":[{"name":"Work", "speech":speech}]},
@@ -212,7 +229,7 @@ fn saved_mode_choices_and_five_shortcuts_survive_an_unrelated_edit() {
 
 /// The embedded service `hex transcribe` and the TypeScript SDK start reads
 /// the saved vocabulary, its boost, and the Labs switches with the decode a
-/// launch uses, writing nothing back. They produce the expected keyterms.
+/// launch uses, writing nothing back. They produce the expected phrases.
 #[test]
 fn the_embedded_service_reads_the_saved_vocabulary() {
     let _restore = RestoredRuntime;
@@ -225,8 +242,8 @@ fn the_embedded_service_reads_the_saved_vocabulary() {
             sounds_like: Vec::new(),
         }]
     );
-    let keyterms = crate::dictation::vocabulary::keyterms_of(&settings.vocabulary);
-    assert_eq!(keyterms, ["Rune"]);
+    let phrases = crate::dictation::vocabulary::phrases_of(&settings.vocabulary);
+    assert_eq!(phrases, ["Rune"]);
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -1040,7 +1057,7 @@ fn launch_publishes_the_saved_selection_before_the_worker_starts() {
     let _restore = RestoredRuntime;
     let file = SettingsFile::new(b"{}");
     let saved = TranscriptionSelection {
-        model: TranscriptionModelId::ScribeV3,
+        model: TranscriptionModelId::MaiTranscribe,
         language: "fr".into(),
     };
     AppSettings {
@@ -1191,7 +1208,7 @@ fn a_model_switch_swap_saves_both_selections() {
     let mut settings = base.clone();
     settings.labs.model_switch_shortcut = true;
     settings.model_switch_other = Some(KeyboardModelChoice {
-        model: TranscriptionModelId::ScribeV3,
+        model: TranscriptionModelId::MaiTranscribe,
         language: "es".into(),
     });
     let before = settings.transcription.clone();
@@ -1202,7 +1219,10 @@ fn a_model_switch_swap_saves_both_selections() {
     let saved = base
         .update_at(&candidate, &file.path, Policy::default())
         .unwrap();
-    assert_eq!(saved.transcription.model, TranscriptionModelId::ScribeV3);
+    assert_eq!(
+        saved.transcription.model,
+        TranscriptionModelId::MaiTranscribe
+    );
     assert_eq!(saved.transcription.language, "es");
     assert_eq!(
         saved.model_switch_other,

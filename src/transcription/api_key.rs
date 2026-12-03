@@ -1,5 +1,5 @@
-//! The API keys, one per service: an environment variable, else an
-//! owner-only file beside `settings.json`.
+//! The Azure resource's API key: an environment variable, else an owner-only
+//! file beside `settings.json`.
 //!
 //! A key is read for each request, so saving one applies to the next
 //! dictation without a restart. It is never logged, never written to
@@ -13,14 +13,11 @@ use std::time::{Duration, Instant};
 
 use color_eyre::eyre::{Result, WrapErr, eyre};
 
-/// ElevenLabs' key: `ELEVENLABS_API_KEY`, else `elevenlabs.key`.
-pub static ELEVENLABS: KeyStore = KeyStore::new("ELEVENLABS_API_KEY", "elevenlabs.key");
 /// The Azure resource's key: `AZURE_SPEECH_API_KEY`, as Microsoft's own
 /// examples name it, else `azure-speech.key`.
 pub static AZURE: KeyStore = KeyStore::new("AZURE_SPEECH_API_KEY", "azure-speech.key");
 
-/// Longest key Hex accepts. ElevenLabs keys are about 50 characters and
-/// Azure's at most 84.
+/// Longest key Hex accepts. Azure's are at most 84 characters.
 const MAX_KEY_CHARS: usize = 512;
 
 /// Where the key in use comes from.
@@ -226,15 +223,9 @@ mod tests {
     }
 
     #[test]
-    fn the_two_services_keys_never_share_a_variable_or_a_file() {
-        assert_ne!(ELEVENLABS.environment, AZURE.environment);
-        assert_ne!(ELEVENLABS.file, AZURE.file);
-    }
-
-    #[test]
     fn the_environment_wins_over_the_saved_key() {
         let directory = directory("environment");
-        let file = directory.join(ELEVENLABS.file);
+        let file = directory.join(AZURE.file);
         save_at(&file, "sk_saved_key_0001").unwrap();
 
         let key = resolve(Some("  sk_environment_0002\n"), Some(&file)).unwrap();
@@ -270,7 +261,7 @@ mod tests {
     #[test]
     fn text_that_cannot_be_a_header_is_not_a_key() {
         let directory = directory("refused");
-        let file = directory.join(ELEVENLABS.file);
+        let file = directory.join(AZURE.file);
         for bad in ["", "   ", "two words", "line\nbreak", "ключ"] {
             assert!(save_at(&file, bad).is_err(), "{bad:?} must be refused");
         }

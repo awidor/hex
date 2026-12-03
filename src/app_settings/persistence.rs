@@ -400,7 +400,7 @@ impl AppSettings {
             let known = json(&decode_value(&mut original).0)?;
             // These are understood migration inputs, not unknown settings.
             for (parent, keys) in [
-                ("", &["text_replacements"][..]),
+                ("", &["text_replacements", "scribe"][..]),
                 ("/transcription", &["recognition_hints"][..]),
                 (
                     "/meetings",

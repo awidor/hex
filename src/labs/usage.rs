@@ -1,15 +1,15 @@
-//! Which Labs features have Hex send a dictation to ElevenLabs twice.
+//! Which Labs features have Hex send a dictation to Azure twice.
 //!
 //! A lab that shows words while you speak opens a live session for every
 //! dictation. While Final text is Batch the whole clip is still uploaded for
-//! the text that is pasted, so ElevenLabs hears, and bills, the audio twice.
+//! the text that is pasted, so Azure hears, and bills, the audio twice.
 
 use super::Feature;
 use crate::app_settings::AppSettings;
-use crate::transcription::scribe::FinalText;
+use crate::transcription::settings::FinalText;
 
 /// The warning `hex labs` prints; the Labs cards show its translation.
-pub const DOUBLED_USAGE: &str = "While Final text is Batch, each dictation is sent to ElevenLabs twice, roughly doubling your usage";
+pub const DOUBLED_USAGE: &str = "While Final text is Batch, each dictation is sent to Microsoft twice, roughly doubling your usage";
 
 impl Feature {
     /// Whether this lab shows a live session's words while you dictate.
@@ -17,11 +17,11 @@ impl Feature {
         matches!(self, Self::LiveText | Self::LiveTyping)
     }
 
-    /// Whether this lab, on, has each dictation sent to ElevenLabs twice
+    /// Whether this lab, on, has each dictation sent to Azure twice
     /// under `settings`: streamed for the words it shows, and uploaded whole
     /// because Final text is Batch.
     pub fn doubles_usage(self, settings: &AppSettings) -> bool {
-        self.shows_live_words() && settings.scribe.final_text == FinalText::Batch
+        self.shows_live_words() && settings.transcript.final_text == FinalText::Batch
     }
 }
 
@@ -48,7 +48,7 @@ mod tests {
 
     fn settings(final_text: FinalText, live_text: bool) -> AppSettings {
         let mut settings = AppSettings::default();
-        settings.scribe.final_text = final_text;
+        settings.transcript.final_text = final_text;
         settings.labs.live_text = live_text;
         settings
     }

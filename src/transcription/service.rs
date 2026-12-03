@@ -426,7 +426,7 @@ fn transcribe(
 ) -> std::result::Result<Transcript, TranscriptionServiceError> {
     check_canceled(canceled)?;
     let mut samples = clip.samples;
-    // A clip with no speech in it is never sent: Scribe would bill the
+    // A clip with no speech in it is never sent: Azure would bill the
     // silence, and the answer is empty either way.
     if crate::transcription::pause_segmenter::below_speech_level(&samples) {
         return Ok(Transcript::default());

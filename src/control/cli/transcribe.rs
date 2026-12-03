@@ -1,5 +1,5 @@
 //! `hex transcribe <file>` and `hex model transcribe <wav>`: a saved
-//! recording sent to the selected model's service (ElevenLabs or Azure),
+//! recording sent to MAI-Transcribe on your Azure resource,
 //! piece by piece — through the running Hex's local API when it runs, or
 //! directly from this process when it doesn't (and always for
 //! `hex model transcribe`). Nothing is pasted, saved to History, or
@@ -69,7 +69,7 @@ fn transcribe(file: &Path, model: Option<String>, language: Option<String>) -> C
         Err(reply) => return reply,
     };
     // The running Hex sends the pieces with its own API key, its vocabulary,
-    // and its Scribe settings, queued behind any dictation. Without one this
+    // and its transcript settings, queued behind any dictation. Without one this
     // process sends them itself; a Hex that can't be read or answered is no
     // reason not to.
     match crate::local_api::discover() {
@@ -214,12 +214,12 @@ fn here(
     selection: &TranscriptionSelection,
     file: &Path,
 ) -> ControlReply {
-    crate::transcription::scribe::apply(settings.scribe);
+    crate::transcription::settings::apply(settings.transcript);
     crate::transcription::mai::apply(&settings.mai);
     if let Some(error) = crate::transcription::models::unready(selection.model) {
         return match error.failure {
             crate::transcription::error::Failure::MissingKey => {
-                ControlReply::error("api-key-missing", key::missing_key_message(error.provider))
+                ControlReply::error("api-key-missing", key::missing_key_message())
             }
             _ => ControlReply::error(key::error_code(&error), error.to_string()),
         };
@@ -539,15 +539,15 @@ mod tests {
     }
 
     #[test]
-    fn only_known_models_can_be_named_and_each_takes_its_languages() {
+    fn only_the_known_model_can_be_named_and_it_takes_its_languages() {
         let settings = AppSettings::default();
         let path = temp("language");
         std::fs::write(&path, wav()).unwrap();
-        let named = prepare_job(
+        let scribe = prepare_job(
             &settings,
             &path,
             Some("scribe_v3".into()),
-            Some("yue".into()),
+            Some("de".into()),
         );
         let mai = prepare_job(
             &settings,
@@ -555,7 +555,7 @@ mod tests {
             Some("mai_transcribe".into()),
             Some("de".into()),
         );
-        // Maltese is a language Scribe takes and MAI-Transcribe doesn't.
+        // Maltese is a language MAI-Transcribe doesn't take.
         let mai_refused = prepare_job(
             &settings,
             &path,
@@ -565,21 +565,18 @@ mod tests {
         let unknown = prepare_job(&settings, &path, Some("parakeet_v3".into()), None);
         let language = prepare_job(&settings, &path, None, Some("cantonese".into()));
         let _ = std::fs::remove_file(&path);
-        assert_eq!(named.unwrap().1.language, "yue");
+        assert_eq!(error(scribe.unwrap_err()).0, "unknown-model");
         let mai = mai.unwrap().1;
         assert_eq!(mai.model, TranscriptionModelId::MaiTranscribe);
         assert_eq!(mai.language, "de");
         assert_eq!(error(mai_refused.unwrap_err()).0, "invalid-value");
         let (code, message) = error(unknown.unwrap_err());
         assert_eq!(code, "unknown-model");
-        assert!(
-            message.contains("scribe_v3") && message.contains("mai_transcribe"),
-            "{message}"
-        );
+        assert!(message.contains("mai_transcribe"), "{message}");
         assert_eq!(error(language.unwrap_err()).0, "invalid-value");
     }
 
-    /// Unit tests have no API key, so nothing here reaches ElevenLabs.
+    /// Unit tests have no API key, so nothing here reaches Azure.
     #[test]
     fn transcribing_here_without_a_key_is_refused_before_any_upload() {
         let settings = AppSettings::default();
@@ -606,7 +603,7 @@ mod tests {
         assert_eq!(code, "failed");
         assert!(message.contains("update Hex"), "{message}");
 
-        let only = "unknown model `parakeet_v2`; the only model is `scribe_v3`";
+        let only = "unknown model `parakeet_v2`; the only model is `mai_transcribe`";
         let (code, message) = error(refusal(400, "unknown-model", Some(only)));
         assert_eq!(code, "unknown-model");
         assert_eq!(message, only);
@@ -619,8 +616,7 @@ mod tests {
         assert_eq!(code, "invalid-value");
 
         // The running Hex names the model's service and its command.
-        let azure =
-            "no Azure API key is set (Settings › General, or `hex key set --provider azure`)";
+        let azure = "no Azure API key is set (Settings › General, or `hex key set`)";
         let (code, message) = error(refusal(409, "api-key-missing", Some(azure)));
         assert_eq!(code, "api-key-missing");
         assert_eq!(message, azure);
@@ -633,7 +629,7 @@ mod tests {
         assert!(message.contains("hex restart"), "{message}");
         assert!(!message.contains("install"), "{message}");
 
-        let why = "ElevenLabs refused the API key; check it in Settings";
+        let why = "Azure refused the API key; check the key and the endpoint in Settings";
         let (code, message) = error(refusal(500, "transcription-failed", Some(why)));
         assert_eq!(code, "failed");
         assert!(message.ends_with(why), "{message}");

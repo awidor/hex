@@ -327,7 +327,12 @@ pub struct AppSettings {
     pub show_dock_icon: bool,
     pub transcription: TranscriptionSelection,
     /// How a transcript is written and which text a dictation pastes.
-    pub scribe: crate::transcription::scribe::ScribeSettings,
+    pub transcript: crate::transcription::settings::TranscriptSettings,
+    /// Retired: the `scribe` object of builds that offered ElevenLabs
+    /// Scribe. Its filler-word and Final text choices move to `transcript`
+    /// once (`SCRIBE_REMOVED_MIGRATION`); it is never written again.
+    #[serde(default, skip_serializing)]
+    pub scribe: Option<RetiredScribe>,
     /// The Azure resource MAI-Transcribe runs on.
     pub mai: crate::transcription::mai::MaiSettings,
     pub chinese_script: ChineseScript,
@@ -422,6 +427,7 @@ const MIGRATIONS: &[&str] = &[
     MEETING_SUMMARIES_MIGRATION,
     MEETING_LABS_SETTINGS_MIGRATION,
     labs::YEARLY_STATS_MERGE_MIGRATION,
+    SCRIBE_REMOVED_MIGRATION,
 ];
 #[cfg(not(hex_capture))]
 const MIGRATIONS: &[&str] = &[
@@ -431,6 +437,7 @@ const MIGRATIONS: &[&str] = &[
     MEETING_SUMMARIES_MIGRATION,
     MEETING_LABS_SETTINGS_MIGRATION,
     labs::YEARLY_STATS_MERGE_MIGRATION,
+    SCRIBE_REMOVED_MIGRATION,
 ];
 /// Scrawl's settings were read into `capture` once. Left out of
 /// `MIGRATIONS` so new settings import them too.
@@ -450,6 +457,17 @@ const MEETING_SUMMARIES_MIGRATION: &str = "meeting-summaries-choice";
 /// notes file, and Expire meeting audio separately became Meetings ›
 /// Settings rows: their switches were read into `meetings.*` once.
 const MEETING_LABS_SETTINGS_MIGRATION: &str = "meeting-labs-settings";
+/// Scribe was removed: its `scribe` choices move to `transcript`, and a
+/// language MAI-Transcribe can't be told becomes Auto.
+const SCRIBE_REMOVED_MIGRATION: &str = "scribe-removed";
+
+/// The `scribe` object builds with ElevenLabs Scribe saved.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(default)]
+pub struct RetiredScribe {
+    no_verbatim: bool,
+    final_text: crate::transcription::settings::FinalText,
+}
 
 fn deserialize_retired_value<'de, D>(
     deserializer: D,
@@ -493,7 +511,8 @@ impl Default for AppSettings {
             chinese_script: ChineseScript::default(),
             cjk_spacing: chinese::default_cjk_spacing(),
             transcription_recents: Vec::new(),
-            scribe: crate::transcription::scribe::ScribeSettings::default(),
+            transcript: crate::transcription::settings::TranscriptSettings::default(),
+            scribe: None,
             mai: crate::transcription::mai::MaiSettings::default(),
             keyboard_model_switching: KeyboardModelSwitching::default(),
             dictation_processing: DictationProcessingSettings::default(),
@@ -543,9 +562,8 @@ pub struct KeyboardModelChoice {
 
 impl KeyboardModelChoice {
     /// What an automatic switch (keyboard layout, frontmost app) selects:
-    /// this language on the model already chosen, so switching never sends
-    /// audio to another service. A language that model doesn't take is
-    /// detected instead.
+    /// this language on the model already chosen. A language that model
+    /// doesn't take is detected instead.
     pub fn selection_for(&self, current: &TranscriptionSelection) -> TranscriptionSelection {
         TranscriptionSelection {
             model: current.model,
@@ -883,7 +901,7 @@ impl AppSettings {
             self.labs.voice_prompt,
         );
         chinese::apply_chinese_output(self.chinese_script, self.cjk_spacing);
-        crate::transcription::scribe::apply(self.scribe);
+        crate::transcription::settings::apply(self.transcript);
         crate::transcription::mai::apply(&self.mai);
         crate::dictation::vocabulary::apply(&self.vocabulary, self.vocabulary_boost);
     }
@@ -949,6 +967,7 @@ impl AppSettings {
         }
         self.migrate_meeting_summaries();
         self.migrate_meeting_labs();
+        self.migrate_scribe_removal();
         self.migrate_yearly_stats_lab();
         #[cfg(hex_capture)]
         if !self.has_migration(ANNOTATE_DEFAULT_MIGRATION) {
@@ -991,6 +1010,23 @@ impl AppSettings {
         self.labs.meeting_descriptive_filenames = None;
         self.labs.meeting_notes_file = None;
         self.labs.expire_meeting_audio = None;
+    }
+
+    /// Scribe's choices that apply to MAI-Transcribe carry over once; a
+    /// language MAI-Transcribe can't be told (Scribe took any) becomes Auto
+    /// rather than an invalid setting.
+    fn migrate_scribe_removal(&mut self) {
+        if !self.has_migration(SCRIBE_REMOVED_MIGRATION) {
+            if let Some(scribe) = self.scribe {
+                self.transcript.clean = scribe.no_verbatim;
+                self.transcript.final_text = scribe.final_text;
+            }
+            let model = crate::transcription::models::definition(self.transcription.model);
+            self.transcription.language =
+                model.language_for(&self.transcription.language).to_owned();
+            self.migrations.push(SCRIBE_REMOVED_MIGRATION.into());
+        }
+        self.scribe = None;
     }
 
     fn has_migration(&self, id: &str) -> bool {
@@ -1583,7 +1619,7 @@ mod tests {
         settings.keyboard_model_switching.mappings.insert(
             "com.apple.keylayout.Spanish".into(),
             KeyboardModelChoice {
-                model: TranscriptionModelId::ScribeV3,
+                model: TranscriptionModelId::MaiTranscribe,
                 language: "es".into(),
             },
         );
@@ -1600,7 +1636,7 @@ mod tests {
         let dir = TestSettingsDir::new("keyboard-mappings");
         let mut settings = AppSettings::default();
         let russian = KeyboardModelChoice {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: "ru".into(),
         };
         settings
@@ -1610,7 +1646,7 @@ mod tests {
         settings.keyboard_model_switching.mappings.insert(
             "Japanese".into(),
             KeyboardModelChoice {
-                model: TranscriptionModelId::ScribeV3,
+                model: TranscriptionModelId::MaiTranscribe,
                 language: "japanese".into(),
             },
         );
@@ -1628,7 +1664,7 @@ mod tests {
         assert!(!settings.labs.app_model_switching);
         assert!(settings.dictation_processing.default_mode.speech.is_none());
         let speech = KeyboardModelChoice {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: "es".into(),
         };
         settings.labs.app_model_switching = true;
@@ -1656,7 +1692,7 @@ mod tests {
         let dir = TestSettingsDir::new("mode-speech");
         let mut settings = AppSettings::default();
         let russian = KeyboardModelChoice {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: "ru".into(),
         };
         settings.dictation_processing.modes = vec![
@@ -1668,7 +1704,7 @@ mod tests {
             DictationMode {
                 name: "Japanese".into(),
                 speech: Some(KeyboardModelChoice {
-                    model: TranscriptionModelId::ScribeV3,
+                    model: TranscriptionModelId::MaiTranscribe,
                     language: "japanese".into(),
                 }),
                 ..DictationMode::default()
@@ -1686,7 +1722,7 @@ mod tests {
         let dir = TestSettingsDir::new("folded-hints");
         let mut file = serde_json::to_value(AppSettings {
             transcription: TranscriptionSelection {
-                model: TranscriptionModelId::ScribeV3,
+                model: TranscriptionModelId::MaiTranscribe,
                 language: "en".into(),
             },
             vocabulary: vec![VocabularyEntry {
@@ -2264,7 +2300,10 @@ mod tests {
                 .unwrap();
         settings.apply_one_time_migrations();
         assert!(settings.has_migration(STREAMING_ENGLISH_MIGRATION));
-        assert_eq!(settings.transcription.model, TranscriptionModelId::ScribeV3);
+        assert_eq!(
+            settings.transcription.model,
+            TranscriptionModelId::MaiTranscribe
+        );
         assert_eq!(settings.transcription.language, "en");
         assert!(AppSettings::default().has_migration(STREAMING_ENGLISH_MIGRATION));
     }
@@ -2652,7 +2691,7 @@ mod tests {
     fn transcription_selection_round_trips() {
         let settings = AppSettings {
             transcription: TranscriptionSelection {
-                model: crate::transcription::models::TranscriptionModelId::ScribeV3,
+                model: crate::transcription::models::TranscriptionModelId::MaiTranscribe,
                 language: "zh".into(),
             },
             ..AppSettings::default()
@@ -2671,7 +2710,7 @@ mod tests {
         settings.dictation_processing.default_mode.name = "Unsaved mode".into();
         let before = serde_json::to_value(&settings).unwrap();
         let candidate = TranscriptionSelection {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: "fr".into(),
         };
         let error = settings
@@ -2702,7 +2741,7 @@ mod tests {
             ..AppSettings::default()
         };
         let selection = TranscriptionSelection {
-            model: TranscriptionModelId::ScribeV3,
+            model: TranscriptionModelId::MaiTranscribe,
             language: "fr".into(),
         };
         settings
@@ -2719,7 +2758,7 @@ mod tests {
     fn automatic_language_selection_round_trips_explicitly() {
         let settings = AppSettings {
             transcription: TranscriptionSelection {
-                model: crate::transcription::models::TranscriptionModelId::ScribeV3,
+                model: crate::transcription::models::TranscriptionModelId::MaiTranscribe,
                 language: crate::transcription::models::AUTO_LANGUAGE.into(),
             },
             ..AppSettings::default()
@@ -2734,7 +2773,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_saved_by_upstream_hex_load_as_scribe_with_their_language() {
+    fn settings_saved_by_upstream_hex_load_as_mai_with_their_language() {
         // A local model, the speech-engine device, and the streaming-English
         // migration are all upstream's; none is an error.
         let settings: AppSettings = serde_json::from_str(
@@ -2746,41 +2785,72 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(settings.transcription.model, TranscriptionModelId::ScribeV3);
+        assert_eq!(
+            settings.transcription.model,
+            TranscriptionModelId::MaiTranscribe
+        );
         assert_eq!(settings.transcription.language, "de");
         assert!(crate::transcription::models::validate(&settings.transcription).is_ok());
         let saved = serde_json::to_value(&settings).unwrap();
-        assert_eq!(saved["transcription"]["model"], "scribe_v3");
+        assert_eq!(saved["transcription"]["model"], "mai_transcribe");
         assert!(saved.get("transcription_device").is_none());
     }
 
     #[test]
-    fn scribe_settings_default_to_the_accurate_path_and_round_trip() {
-        use crate::transcription::scribe::{FinalText, NumbersFormat, ScribeSettings};
+    fn transcript_settings_default_to_the_accurate_path_and_round_trip() {
+        use crate::transcription::settings::{FinalText, TranscriptSettings};
 
-        let defaults = AppSettings::default().scribe;
-        assert_eq!(defaults, ScribeSettings::default());
+        let defaults = AppSettings::default().transcript;
         assert_eq!(defaults.final_text, FinalText::Batch);
-        assert!(!defaults.no_verbatim);
-        // A file from before the fork has no `scribe` at all.
+        assert!(!defaults.clean);
         let old: AppSettings = serde_json::from_str("{}").unwrap();
-        assert_eq!(old.scribe, ScribeSettings::default());
+        assert_eq!(old.transcript, TranscriptSettings::default());
 
-        let settings: AppSettings = serde_json::from_str(
-            r#"{"scribe": {"no_verbatim": true, "numbers_format": "digits", "final_text": "live"}}"#,
-        )
-        .unwrap();
+        let settings: AppSettings =
+            serde_json::from_str(r#"{"transcript": {"clean": true, "final_text": "live"}}"#)
+                .unwrap();
         assert_eq!(
-            settings.scribe,
-            ScribeSettings {
-                no_verbatim: true,
-                numbers_format: NumbersFormat::Digits,
+            settings.transcript,
+            TranscriptSettings {
+                clean: true,
                 final_text: FinalText::Live,
             }
         );
         let saved = serde_json::to_value(&settings).unwrap();
-        assert_eq!(saved["scribe"]["numbers_format"], "digits");
-        assert_eq!(saved["scribe"]["final_text"], "live");
+        assert_eq!(saved["transcript"]["clean"], true);
+        assert_eq!(saved["transcript"]["final_text"], "live");
+    }
+
+    #[test]
+    fn scribe_choices_move_to_transcript_once_and_the_scribe_object_goes() {
+        use crate::transcription::settings::FinalText;
+
+        let mut settings: AppSettings = serde_json::from_value(serde_json::json!({
+            "transcription": {"model": "scribe_v3", "language": "mt"},
+            "scribe": {"no_verbatim": true, "numbers_format": "digits", "final_text": "live"},
+        }))
+        .unwrap();
+        settings.apply_one_time_migrations();
+        assert!(settings.transcript.clean);
+        assert_eq!(settings.transcript.final_text, FinalText::Live);
+        assert_eq!(
+            settings.transcription.model,
+            TranscriptionModelId::MaiTranscribe
+        );
+        assert_eq!(
+            settings.transcription.language,
+            crate::transcription::models::AUTO_LANGUAGE,
+            "MAI-Transcribe can't be told Maltese"
+        );
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert!(saved.get("scribe").is_none());
+
+        // Once recorded, a later choice sticks and a language MAI takes is kept.
+        settings.transcript.clean = false;
+        settings.transcription.language = "de".into();
+        settings.apply_one_time_migrations();
+        assert!(!settings.transcript.clean);
+        assert_eq!(settings.transcription.language, "de");
     }
 
     #[test]

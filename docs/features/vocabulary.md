@@ -15,13 +15,11 @@ General › Vocabulary   // vocabulary.settings; in the basics card, after the s
 │   ├── On unless `vocabulary_boost` is off; turning it off saves off, on saves normal
 │   ├── Labs › Vocabulary biasing off -> "Transcription uses these only with
 │   │   Labs › Vocabulary biasing on; rewriting and search always do"
-│   ├── On, and the service takes fewer terms than the list holds ->
-│   │   "Transcription uses 40 of 41 terms; ElevenLabs doesn't take the rest"
-│   │   (MAI-Transcribe-2.5 selected: "…; the rest are too long to send")
+│   ├── On, and Azure takes fewer terms than the list holds ->
+│   │   "Transcription uses 40 of 41 terms; the rest are too long to send"
 │   │   (ModelDefinition::vocabulary_terms_read, the same count a request takes)
-│   └── Else -> "Sends these terms to ElevenLabs with each dictation so it favors them"
-│       (MAI-Transcribe-2.5 selected: "…to Microsoft…"; its batch requests carry
-│       them as a phrase list, its live sessions none)
+│   └── Else -> "Sends these terms to Microsoft with each dictation so it favors them"
+│       (batch requests carry them as a phrase list, live sessions none)
 ├── Sheet rows -> Term | Sounds like (comma-separated) | ×; scroll past 8
 ├── Empty list -> Opens with one blank row focused; opening never animates rows
 ├── Add term -> New empty row, focused; the list glides to its end and the row
@@ -37,14 +35,15 @@ General › Vocabulary   // vocabulary.settings; in the basics card, after the s
     (settings.json `vocabulary_boost`, default normal) -> off sends no terms;
     light, normal, and strong send the same terms
 
-Transcription (ElevenLabs Scribe keyterms)  // vocabulary.transcription; dictation::vocabulary::keyterms
+Transcription (MAI's phrase list)  // vocabulary.transcription; dictation::vocabulary::phrases
 ├── Only with Labs › Vocabulary biasing on (`labs.vocabulary_biasing`, off by
 │   default; labs.md) AND Use in transcription on -> else no request carries
-│   the list; ElevenLabs bills keyterms extra
-├── Every batch request and live session reads the list at its start:
-│   dictation, meetings, captures, the local API
-├── The terms Scribe accepts, in list order; limits, what is skipped, and the
-│   proof are in transcription.md#vocabulary-as-keyterms
+│   the list
+├── Every batch request reads the list at its start: dictation, meetings,
+│   captures, the local API; live sessions take none
+├── The terms Azure accepts (at most 10,000 of at most 50 characters), in
+│   list order; what is skipped and the proof are in
+│   transcription.md#vocabulary-as-a-phrase-list
 └── "Sounds like" spellings are not sent; rewriting and search use them
 
 Recognition hints, folded in                // vocabulary.hints
@@ -65,7 +64,7 @@ hex vocabulary                           // vocabulary.cli
 Words on screen (Labs, macOS, off)       // vocabulary.screen; screen_vocabulary.rs
 ├── Labs › Words on screen: the uncommon names and terms visible in the
 │   focused window are read once for a dictation and join that one
-│   dictation's keyterms, ahead of the saved list (at most 24)
+│   dictation's phrase list, ahead of the saved list (at most 24)
 ├── A term already saved keeps its casing and "sounds like" spellings
 ├── Nothing is saved or logged; the terms leave with the capture
 └── check: a_captures_screen_terms_take_top_priority_slots_and_leave_with_it
@@ -93,7 +92,7 @@ A mode's own vocabulary                  // vocabulary.modes; DictationMode::voc
 │   window editor yet (Output lists it as the mode's first step; Edit with
 │   agent's prompt explains it)
 ├── Its terms come first, then the shared list's, each term once (any case),
-│   so the keyterm limits keep them
+│   so the phrase-list limit keeps them
 ├── OpenCode rewriting -> every OS, the mode chosen for the dictation
 └── Transcription -> macOS dictation only: the mode of the app and page the
     context monitor last saw when the live session or whole-clip request
@@ -196,9 +195,9 @@ trip in control.rs; `vocabulary_lists_terms_with_their_spellings` in
 [rune_ui/tests.rs](../../src/rune_ui/tests.rs). Scenes:
 `mac-settings-vocabulary`, `mac-settings-vocabulary-empty`.
 
-No test covers the Labs gate or the switch inside `keyterms()`. Unverified in
-this fork: the sheet and its switch (macOS: not compiled; Windows:
+No test covers the Labs gate or the switch inside `phrases()`. Unverified in
+this fork: the sheet and its switch (macOS: compiles, never run; Windows:
 type-checked by cross compilation only; Linux: compiled and unit-tested), and
-any effect of keyterms on a transcript — the pre-merge ElevenLabs run accepted them but did not inspect their effect ([transcription.md](transcription.md#not-verified)). **The 2026-12 upstream merge is unverified:** the full test suite is still being fixed, goldens need regeneration on Linux, and nothing was runtime-tested after the merge; the screen-vocabulary, files, menu, and learn-from-corrections blocks above describe merged-in upstream behavior checked only by unit tests. Not yet
+any effect of the phrase list on a transcript — the 2026-12-03 Azure probe checked only how many terms a request takes ([transcription.md](transcription.md#not-verified)). **The 2026-12 upstream merge is unverified:** the full test suite is still being fixed, goldens need regeneration on Linux, and nothing was runtime-tested after the merge; the screen-vocabulary, files, menu, and learn-from-corrections blocks above describe merged-in upstream behavior checked only by unit tests. Not yet
 observed: the sheet edited in a running Hex, a CLI edit against a running Hex,
 or a rewrite with a live provider.

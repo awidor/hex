@@ -7,9 +7,10 @@
 //! module shows the story's pages over the window and feeds them that real
 //! state each frame.
 //!
-//! The story opens on the key step: Hex transcribes with ElevenLabs, so it
-//! asks for an API key before anything else. Continue checks the key with
-//! ElevenLabs off the UI thread and saves it once accepted; Skip for now
+//! The story opens on the key step: Hex transcribes with MAI-Transcribe on
+//! the person's Azure resource, so it asks for its endpoint and API key
+//! before anything else. Continue saves the endpoint, checks the key with
+//! Azure off the UI thread, and saves it once accepted; Skip for now
 //! goes on without one, and the practice, which needs a key, is passed
 //! over. A key already set passes the step.
 
@@ -30,7 +31,7 @@ use super::stories::{FRAME, Flow, Onboard, Step, advance_to};
 use crate::desktop::onboarding::{
     Input, ItemStatus, Practice, SetupItem, SetupStatus, Step as TourStep,
 };
-use crate::transcription::scribe::FinalText;
+use crate::transcription::settings::FinalText;
 
 /// How often the first run looks at the permissions.
 const CHECK_EVERY: f64 = 0.25;
@@ -78,8 +79,15 @@ pub(crate) struct Live {
     _live_words: crate::dictation::live_text::Demand,
 }
 
-/// What the key step shows of the window's API key ([`api_key`]).
+/// What the key step shows of the window's Azure endpoint and API key
+/// ([`api_key`]).
 pub(crate) struct KeyStep {
+    /// The endpoint as typed.
+    pub(crate) endpoint: TextEdit,
+    /// The endpoint requests go to, once one is saved or in the environment.
+    pub(crate) endpoint_saved: Option<String>,
+    /// Why the typed endpoint can't be used.
+    pub(crate) endpoint_error: Option<String>,
     /// The key as typed, masked.
     pub(crate) field: TextEdit,
     pub(crate) check: Check,
@@ -92,6 +100,9 @@ pub(crate) struct KeyStep {
 impl Default for KeyStep {
     fn default() -> Self {
         Self {
+            endpoint: TextEdit::default(),
+            endpoint_saved: None,
+            endpoint_error: None,
             field: TextEdit::default().secure(),
             check: Check::Idle,
             error: None,
@@ -208,11 +219,11 @@ fn granted(status: SetupStatus, paste: Option<PasteAccess>) -> bool {
         && paste.is_none_or(PasteAccess::settled)
 }
 
-/// Whether words show while the shortcut is held: Scribe's live session
+/// Whether words show while the shortcut is held: the live session
 /// runs only when its text is shown (Labs › Live text) or pasted (Final
 /// text: Live).
 fn streams(ui: &Ui) -> bool {
-    ui.settings.labs.live_text || ui.settings.scribe.final_text == FinalText::Live
+    ui.settings.labs.live_text || ui.settings.transcript.final_text == FinalText::Live
 }
 
 /// Opens the first run over the tour, at the tour's step: at launch when
@@ -289,7 +300,7 @@ pub(in crate::rune_ui) fn open(ui: &mut Ui) {
 /// A page of the first run, for scenes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::rune_ui) enum Page {
-    /// The key step: Hex asks for an ElevenLabs API key.
+    /// The key step: Hex asks for the Azure endpoint and API key.
     Key,
     /// The demo, finished: `"With Hex"`'s happy ending.
     Demo,
@@ -403,6 +414,10 @@ pub(in crate::rune_ui) fn poll(ui: &mut Ui, tx: &mut Tx) -> bool {
         ui.api_key.check.clone(),
         ui.api_key.error.clone(),
     );
+    let (endpoint, endpoint_error) = (ui.azure.endpoint.clone(), ui.azure.error.clone());
+    let endpoint_saved = crate::transcription::mai::endpoint_for(&ui.settings.mai)
+        .ok()
+        .map(|endpoint| endpoint.batch);
     // The macOS checks run a few times a second, not every frame.
     let checked = ui
         .first_run
@@ -450,6 +465,9 @@ pub(in crate::rune_ui) fn poll(ui: &mut Ui, tx: &mut Tx) -> bool {
     live.key.field = field;
     live.key.check = check;
     live.key.error = error;
+    live.key.endpoint = endpoint;
+    live.key.endpoint_saved = endpoint_saved;
+    live.key.endpoint_error = endpoint_error;
     // Linux and Windows ask for no permissions: both rows are ready.
     if !asks_permissions {
         live.microphone = ItemStatus::Ready;
@@ -566,14 +584,19 @@ pub(super) fn finish(ui: &mut Ui) {
     ui.tour = None;
 }
 
-/// The key step's field.
+/// The key step's key field.
 pub(super) fn key_field(ui: &mut Ui) -> &mut TextEdit {
     &mut ui.api_key.field
 }
 
-/// Continue on the key step: asks ElevenLabs whether the typed key works,
-/// off the UI thread, and saves it once accepted. The story moves on when
-/// the key is set.
+/// The key step's endpoint field.
+pub(super) fn endpoint_field(ui: &mut Ui) -> &mut TextEdit {
+    &mut ui.azure.endpoint
+}
+
+/// Continue on the key step: saves a typed endpoint, then asks Azure there
+/// whether the typed key works, off the UI thread, and saves it once
+/// accepted. The story moves on when the key and endpoint are set.
 pub(in crate::rune_ui) fn continue_key(ui: &mut Ui) {
     if ui.api_key.has_typed() {
         api_key::check_and_save(ui);
@@ -589,6 +612,8 @@ pub(in crate::rune_ui) fn skip_key(ui: &mut Ui) {
     ui.api_key.field.clear();
     ui.api_key.check = Check::Idle;
     ui.api_key.error = None;
+    ui.azure.endpoint.clear();
+    ui.azure.error = None;
     onboarding::input(ui, Input::SkipKey);
     if let Some(s) = ui.first_run.as_mut() {
         if let Some(live) = s.live.as_mut() {

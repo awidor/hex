@@ -1,7 +1,6 @@
 //! Azure's error answers, read into [`TranscribeError`].
 
 use crate::transcription::error::{Failure, TranscribeError, clip_message};
-use crate::transcription::provider::Provider;
 
 /// The error Azure answered with `status` and `body`.
 pub(super) fn from_response(status: u16, body: &str) -> TranscribeError {
@@ -19,7 +18,7 @@ pub(super) fn from_response(status: u16, body: &str) -> TranscribeError {
         500.. => Failure::Server { status },
         _ => Failure::Rejected { status, detail },
     };
-    Provider::Azure.error(failure)
+    TranscribeError::new(failure)
 }
 
 /// The code and message of an Azure error body, whichever shape it takes:

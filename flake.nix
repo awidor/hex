@@ -1,5 +1,5 @@
 {
-  description = "Hex voice dictation through ElevenLabs Scribe (personal fork of anomalyco/hex)";
+  description = "Hex voice dictation through MAI-Transcribe-2.5 on Azure (personal fork of anomalyco/hex)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

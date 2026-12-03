@@ -214,7 +214,7 @@ mod tests {
             ["status", "show", "paste-last", "update", "toggle", "quit"]
         );
         // The menu offers no speech models: there is one, reached online.
-        assert_eq!(TrayCommand::from_id("model:scribe_v3"), None);
+        assert_eq!(TrayCommand::from_id("model:mai_transcribe"), None);
         assert_eq!(
             TrayCommand::from_id("paste-last"),
             Some(TrayCommand::PasteLast)

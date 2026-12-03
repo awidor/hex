@@ -4,12 +4,9 @@
 
 use std::fmt;
 
-use crate::transcription::provider::Provider;
-
-/// A failed request to one of the transcription services.
+/// A failed request to Azure.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TranscribeError {
-    pub provider: Provider,
     pub failure: Failure,
 }
 
@@ -18,14 +15,13 @@ pub struct TranscribeError {
 pub enum Failure {
     /// No API key is saved and none is in the environment.
     MissingKey,
-    /// Azure only: no endpoint is saved or in the environment.
+    /// No endpoint is saved or in the environment.
     MissingEndpoint,
-    /// Azure only: the endpoint is not one Hex can send to.
+    /// The endpoint is not one Hex can send to.
     BadEndpoint(String),
     /// The service does not know the key.
     InvalidKey,
-    /// The key is real but may not do this: a restricted ElevenLabs key
-    /// (the text names the permission), or an Azure resource that refuses it.
+    /// The key is real but the resource refuses it this request.
     MissingPermission(String),
     /// The account has no transcription quota left.
     QuotaExceeded,
@@ -33,7 +29,7 @@ pub enum Failure {
     RateLimited,
     /// The service could not be reached: no network, DNS, TLS, or a timeout.
     Unreachable(String),
-    /// Azure only: nothing at the endpoint takes the request (HTTP 404).
+    /// Nothing at the endpoint takes the request (HTTP 404).
     NotFound(String),
     /// The service refused the request itself (another 4xx).
     Rejected { status: u16, detail: String },
@@ -46,6 +42,10 @@ pub enum Failure {
 }
 
 impl TranscribeError {
+    pub fn new(failure: Failure) -> Self {
+        Self { failure }
+    }
+
     /// Whether sending the same request again may succeed. A refused key,
     /// spent quota, or a bad request never does.
     pub(crate) fn retryable(&self) -> bool {
@@ -64,12 +64,11 @@ impl TranscribeError {
 
 impl fmt::Display for TranscribeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let service = self.provider.name();
+        let service = crate::transcription::mai::SERVICE;
         match &self.failure {
             Failure::MissingKey => write!(
                 formatter,
-                "no {service} API key is set (Settings › General, or `hex key set{}`)",
-                self.provider.key_flag()
+                "no {service} API key is set (Settings › General, or `hex key set`)"
             ),
             Failure::MissingEndpoint => formatter.write_str(
                 "no Azure endpoint is set (Settings › General, or `hex settings set mai.endpoint <url>`)",
@@ -77,29 +76,14 @@ impl fmt::Display for TranscribeError {
             Failure::BadEndpoint(why) => {
                 write!(formatter, "the Azure endpoint can't be used: {why}")
             }
-            Failure::InvalidKey => match self.provider {
-                Provider::ElevenLabs => {
-                    formatter.write_str("ElevenLabs refused the API key; check it in Settings")
-                }
-                Provider::Azure => formatter.write_str(
-                    "Azure refused the API key; check the key and the endpoint in Settings",
-                ),
-            },
-            Failure::MissingPermission(detail) => match self.provider {
-                Provider::ElevenLabs if detail.is_empty() => formatter.write_str(
-                    "the ElevenLabs API key lacks the Speech to Text permission; create a key that has it",
-                ),
-                Provider::ElevenLabs => write!(
-                    formatter,
-                    "the ElevenLabs API key lacks a permission ({detail}); create a key with Speech to Text access"
-                ),
-                Provider::Azure if detail.is_empty() => {
-                    formatter.write_str("the Azure resource refused this key access")
-                }
-                Provider::Azure => {
-                    write!(formatter, "the Azure resource refused access: {detail}")
-                }
-            },
+            Failure::InvalidKey => formatter
+                .write_str("Azure refused the API key; check the key and the endpoint in Settings"),
+            Failure::MissingPermission(detail) if detail.is_empty() => {
+                formatter.write_str("the Azure resource refused this key access")
+            }
+            Failure::MissingPermission(detail) => {
+                write!(formatter, "the Azure resource refused access: {detail}")
+            }
             Failure::QuotaExceeded => {
                 write!(formatter, "the {service} account has no transcription quota left")
             }
@@ -177,30 +161,16 @@ mod tests {
     }
 
     #[test]
-    fn an_azure_failure_never_names_elevenlabs() {
-        for failure in all_failures() {
-            let message = Provider::Azure.error(failure.clone()).to_string();
-            assert!(!message.contains("ElevenLabs"), "{failure:?}: {message}");
-        }
-    }
-
-    #[test]
     fn only_a_rejected_or_abandoned_request_drops_its_audio() {
         for failure in all_failures() {
             let rejected = matches!(failure, Failure::Rejected { .. });
             assert_eq!(
-                Provider::Azure
-                    .error(failure.clone())
-                    .worth_retrying_later(),
+                TranscribeError::new(failure.clone()).worth_retrying_later(),
                 !rejected,
                 "{failure:?}"
             );
         }
-        assert!(
-            !Provider::ElevenLabs
-                .error(Failure::Cancelled)
-                .worth_retrying_later()
-        );
+        assert!(!TranscribeError::new(Failure::Cancelled).worth_retrying_later());
     }
 
     #[test]
@@ -211,7 +181,7 @@ mod tests {
                 Failure::Unreachable(_) | Failure::Server { .. } | Failure::RateLimited
             );
             assert_eq!(
-                Provider::ElevenLabs.error(failure.clone()).retryable(),
+                TranscribeError::new(failure.clone()).retryable(),
                 passing,
                 "{failure:?}"
             );

@@ -940,7 +940,7 @@ mod tests {
         let (status, body) = send(
             address,
             "hex_test",
-            "/transcriptions?model=scribe_v3",
+            "/transcriptions?model=mai_transcribe",
             "audio/wav",
             &upload,
             Duration::from_secs(10),

@@ -1,6 +1,7 @@
 # Meetings: Speakers, Subtitles, And Video On MAI-Transcribe-2.5
 
-Plan, December 2026. Nothing here is built yet. The owner's decisions
+Plan, December 2026. Phase 1 (Scribe removed) is built; the rest is not yet.
+The owner's decisions
 (2026-12-03): MAI-Transcribe-2.5 becomes the only transcription model and
 Scribe v3 is removed now. Meetings diarize both tracks. Video gets subtitles as a soft track
 muxed into a copy of the file. The new meeting features ship as normal
@@ -8,8 +9,11 @@ features, not Labs.
 
 MAI-Transcribe-2.5 is already in real use: the owner uses Hex with it on a
 real Azure resource (reported 2026-12-03), so removing Scribe takes away no
-path in use. Diarization, long-audio windows, and the diarization length limit
-have not reached Azure yet; Phase 2's probe measures them.
+path in use. The 2026-12-03 probe (`scripts/mai-probe.py --diarize`,
+[features/transcription.md](../features/transcription.md#verified-against-azure))
+measured diarization: phrase-level `speaker` (words carry none), and whole
+recordings diarized up to 120 minutes / 230 MB at about 0.57 s per minute of
+audio, sometimes with one spurious extra speaker at 60 and 120 minutes.
 
 ## What MAI-Transcribe-2.5 Gives Us
 
@@ -24,7 +28,7 @@ POST {batch}/speechtotext/transcriptions:transcribe?api-version=2025-10-15
 │   └── "supports shorter recordings than transcription without diarization": no number given
 ├── modelOptions.timestamps: "word" -> phrases[].words[] with offsets
 ├── phrases[].locale -> language per phrase (code switching, automatic language ID)
-├── phraseList.phrases -> up to 10,000 words on 2.5 (Hex sends Scribe's 1,000-term limit today)
+├── phraseList.phrases -> at most 10,000 nonempty terms of at most 50 characters (probed)
 ├── audio: WAV, MP3, FLAC, Ogg-Opus; < 2 h and < 250 MB
 └── $0.10 per audio hour; 600 requests/min, 100 audio hours/day by default
 ```
@@ -36,8 +40,10 @@ Two facts shape everything below:
   live transcript can't be diarized. Speakers come from one request per track
   (or a few overlapping windows) after Stop.
 - **The diarization length limit isn't documented.** At 16 kHz mono 16-bit,
-  one hour of WAV is 115 MB. The window length is a constant chosen from the
-  probe (Phase 2), starting at 30 minutes.
+  one hour of WAV is 115 MB. The probe diarized 120 minutes (230 MB) in one
+  request, so a track goes whole up to 110 minutes; a longer one is cut into
+  windows with 2 minutes of overlap whose speakers are matched by shared
+  speaking time.
 
 ## Phases
 
@@ -75,8 +81,8 @@ Keep, changed
 ├── TranscriptionModelId: one id, mai_transcribe, the default
 │   └── a saved scribe_v3 or any other name loads as mai_transcribe; the language is kept
 │       when MAI has it, else auto (e.g. mt, km); requests naming scribe_v3 are refused
-├── settings.json `scribe` -> transcription.clean (was no_verbatim), transcription.final_text;
-│   numbers_format dropped; one-time migration recorded in `migrations`;
+├── settings.json `scribe` -> `transcript.clean` (was no_verbatim), `transcript.final_text`;
+│   numbers_format dropped; one-time migration `scribe-removed` in `migrations`;
 │   hex settings keys renamed (every_persisted_setting_has_a_cli_key)
 ├── elevenlabs.key: left on disk, never read; the docs say it can be deleted
 ├── Onboarding key step -> "Connect Azure": endpoint + key, checked with mai::check_key_at
@@ -84,9 +90,9 @@ Keep, changed
 ├── Settings › General › Transcription: no Model row, no Numbers row; endpoint, key,
 │   live deployment, language, final text, filler words
 ├── Labs › Model switch shortcut -> swaps the language only (keys keep their names)
-├── Labs › Vocabulary biasing: MAI 2.5 limits (10,000 words; the live model takes none);
-│   the "billed extra" copy is dropped unless Azure's pricing says phrase lists cost more
-├── hex key: no --provider; control replies drop `provider` -> bump CONTROL_VERSION, docs/cli.md
+├── Labs › Vocabulary biasing: MAI 2.5 limits (10,000 terms of ≤ 50 characters; the live
+│   model takes none); the "billed extra" copy is dropped
+├── hex key: no --provider; control replies drop `provider` -> CONTROL_VERSION 8, docs/cli.md
 ├── Local API: the model parameter takes mai_transcribe only; /capabilities unchanged
 └── Annotate (crates/capture) narration copy: Azure, not ElevenLabs
 ```

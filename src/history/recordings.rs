@@ -160,7 +160,7 @@ pub(super) fn sweep(directory: &Path, below: u64, keep: impl Fn(u64) -> bool) {
 /// when that holds the selection asked for, yielding to dictation, or uses
 /// its own transcriber for this run. Blocks; call it off the UI thread.
 pub fn retranscribe(path: &Path, selection: TranscriptionSelection) -> Result<String, String> {
-    // A selection Scribe cannot be asked for fails at once, without a
+    // A selection MAI-Transcribe cannot be asked for fails at once, without a
     // request, however much speech the recording holds.
     if let Err(error) = crate::transcription::models::validate(&selection) {
         return Err(format!("{error:#}"));
@@ -301,7 +301,7 @@ mod tests {
         )
         .unwrap();
         let recording = path(&directory, 1);
-        // A selection Scribe cannot be asked for fails at once, without a
+        // A selection MAI-Transcribe cannot be asked for fails at once, without a
         // request; the answer must still come back (#1089).
         let selection = TranscriptionSelection {
             language: "not a code".into(),

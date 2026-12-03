@@ -1,7 +1,8 @@
 //! The shared vocabulary: names Hex should know (people, projects,
 //! products), each with spellings a transcript may show instead ("sounds
 //! like"). Search uses it to find a term's likely mis-transcriptions, and
-//! transcription reads its terms as Scribe keyterms through [`keyterms`].
+//! transcription reads its terms as MAI-Transcribe's phrase list through
+//! [`phrases`].
 
 use std::cell::{Cell, RefCell};
 use std::io::Read as _;
@@ -178,24 +179,23 @@ fn transcription_entries() -> Vec<VocabularyEntry> {
     SCREEN_TERMS.with(|terms| prioritize_screen(&shared, &terms.borrow()))
 }
 
-/// The vocabulary terms a transcription is biased toward as keyterms, while
-/// biasing is on: keyterms are billed extra, so they are sent only when
-/// asked for.
-pub(crate) fn keyterms() -> Vec<String> {
+/// The vocabulary terms a transcription is biased toward as a phrase list,
+/// while biasing is on.
+pub(crate) fn phrases() -> Vec<String> {
     if !crate::labs::vocabulary_biasing() {
         return Vec::new();
     }
     if VocabularyBoost::from_index(BOOST.load(Ordering::Relaxed)) == VocabularyBoost::Off {
         return Vec::new();
     }
-    keyterms_of(&transcription_entries())
+    phrases_of(&transcription_entries())
 }
 
-/// The terms of `entries` Scribe accepts as keyterms, first in list order.
-/// "Sounds like" spellings are not sent: Scribe has no use for them.
-pub(crate) fn keyterms_of(entries: &[VocabularyEntry]) -> Vec<String> {
+/// The terms of `entries` Azure accepts as phrases, first in list order.
+/// "Sounds like" spellings are not sent: the model has no use for them.
+pub(crate) fn phrases_of(entries: &[VocabularyEntry]) -> Vec<String> {
     let terms: Vec<String> = entries.iter().map(|entry| entry.term.clone()).collect();
-    crate::transcription::scribe::client::keyterms(&terms)
+    crate::transcription::mai::client::phrases(&terms)
         .map(str::to_string)
         .collect()
 }
@@ -264,8 +264,8 @@ pub fn entries() -> Vec<VocabularyEntry> {
         .clone()
 }
 
-/// Whether the transcription would read vocabulary terms at all: Scribe
-/// takes them as keyterms with a boost other than Off, while Labs ›
+/// Whether the transcription would read vocabulary terms at all: they go
+/// out as a phrase list with a boost other than Off, while Labs ›
 /// Vocabulary biasing is on. Read as a capture becomes real, before reading
 /// the screen, and again before giving up its live stream.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

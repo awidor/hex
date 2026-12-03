@@ -33,7 +33,7 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 ├── Voice Filter (Dev) yes experimental.hex_microphone (macOS, Linux) Voice Filter joins the sidebar; feeds the Hex Microphone (macOS driver, Linux PipeWire source)
 │                                        a stable build never feeds it; with the macOS driver installed it keeps the pane with Uninstall alone
 ├── ~~Playground~~ REMOVED upstream in the 2026-12 merge: the story browser is gone; `hex app -- --list-scenes` and `--snap` render scenes headlessly instead
-├── Live text       no    labs.live_text                         provisional words beside the HUD while dictating, from a `scribe_v3_live` session opened for each
+├── Live text       no    labs.live_text                         provisional words beside the HUD while dictating, from a live session (MAI-Transcribe-2-Streaming) opened for each
 │                                        capture and billed for all it hears (transcription.md#what-is-sent-where); while Final text is Batch the
 │                                        clip is uploaded too, and the card warns that usage roughly doubles (transcription.md#final-text)
 ├── Failure notices no    labs.failure_notices                   when a dictation fails, its explanation sits beside the HUD for about 6 s, or until the next capture starts
@@ -43,9 +43,9 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 ├── Appearance      no    labs.appearance + labs.appearance_theme (system/light/dark, default system)  the main window is forced light or dark instead of following the system; the onboarding HUD preview and the Sounds sheet's HUD replay inside the window, and every overlay window, keep following the OS. On Windows the title bar follows too, through its background and light/dark mode; Windows 10 has no caption colour, so DWM keeps its own light or dark caption background (builds before 19041 keep the OS caption) while its text and buttons follow
 ├── ~~Release notes link~~ GRADUATED upstream in the 2026-12 merge: selecting the version in the sidebar reads a published build's notes; this fork publishes no builds
 ├── Live chapters   no    labs.live_chapters           (macOS)   chapters a meeting while it records, boundary pass after Stop
-├── Vocabulary biasing no labs.vocabulary_biasing                the saved vocabulary terms go to ElevenLabs as Scribe keyterms, which it bills extra,
-│                                        or to Azure as MAI-Transcribe-2.5's phrase list; off, no request carries them
-│                                        (#452/#457; transcription.md#vocabulary-as-keyterms)
+├── Vocabulary biasing no labs.vocabulary_biasing                the saved vocabulary terms go to Azure as MAI-Transcribe-2.5's phrase list with
+│                                        each batch request; off, no request carries them
+│                                        (#452/#457; transcription.md#vocabulary-as-a-phrase-list)
 ├── Switch language with keyboard layout  no  keyboard_model_switching.enabled  (macOS, Windows, X11; `hex labs` name keyboard-model-switching)
 │                                        the input source picks its mapped transcription language (#216); General shows the mappings while on
 ├── Switch language with app no  labs.app_model_switching    (macOS, Windows; `hex labs` name app-model-switching)
@@ -63,7 +63,7 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 ├── Spoken formatting no labs.spoken_formatting      spoken "new line"/"line break", "new paragraph", "open/close quote", "quote … unquote" become line breaks and quotation marks; Spanish "nuevo párrafo", "nueva línea", "abre/cierra comillas", … too (#630, #1040)
 ├── Spoken symbols  no    labs.spoken_symbols          spoken "hashtag", "underscore", "comma", … become symbols joined to their words: "#release", "my_variable", "done, thanks"; Spanish "arroba", "guion bajo", "coma", … too (#678, #1040)
 ├── Remove filler words no labs.filler_words          English dictations lose um, umm, uh, uhh, erm, er, ah in Hex's own text step, with no AI model (#631);
-│                                        separate from Scribe's Leave out filler words setting (transcription.md#scribe-settings)
+│                                        separate from the request's Leave out filler words setting (transcription.md#transcript-settings)
 ├── ~~Subtitle export~~ GRADUATED upstream in the 2026-12 merge: hex meetings show --srt|--vtt is always available (#633)
 ├── Second dictation shortcut no labs.second_dictation_shortcut + second_dictation_hotkey
 │                                        another shortcut dictates like the main one (#627); General shows its recorder while on
@@ -93,22 +93,22 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 │                                        // checks: local_api::processing route tests (409, 403, 400, 429, processed, absent);
 │                                        // not observed on macOS or Windows, and no /transcriptions success: unit tests have no API key
 ├── Timestamps in API transcripts no labs.api_timestamps (every OS) apps using Hex's local API can add
-│                                        timestamps=segment|word to POST /transcriptions for Scribe's word times and the
+│                                        timestamps=segment|word to POST /transcriptions for MAI's word times and the
 │                                        segments Hex groups them into (startMs, endMs); off, a timed request answers 403
 │                                        timestamps-disabled and responses stay as before
 │                                        // checks: local_api::timestamps (parse, 403 before the body, response fields,
 │                                        // clamping, empty arrays, a_timed_request_with_the_lab_on_is_always_answerable);
-│                                        // no transcript with times from ElevenLabs (transcription.md#not-verified)
+│                                        // no transcript with times from Azure through this route (transcription.md#not-verified)
 ├── ~~Transcribe files~~ GRADUATED upstream in the 2026-12 merge: `hex transcribe <file>` is always available, no lab. The merge also
 │                                        widened it past WAV: it reads WAV, M4A/MP4/MOV (AAC, ALAC), CAF, AIFF, MP3, FLAC, Ogg and WebM in pieces of at most 30 s,
 │                                        detecting the format from the contents, and the 64 MiB WAV cap is gone. Otherwise as before: Hex running sends it to
-│                                        POST /transcriptions, which that Hex uploads with its API key, keyterms, and Scribe settings, giving way to dictation; Hex stopped,
-│                                        this `hex` process uploads it with the saved Scribe settings, and a missing key is refused before any upload; no paste, History, or processing
+│                                        POST /transcriptions, which that Hex uploads with its API key, phrase list, and transcript settings, giving way to dictation; Hex stopped,
+│                                        this `hex` process uploads it with the saved transcript settings, and a missing key is refused before any upload; no paste, History, or processing
 │                                        // checks: a_file_that_is_not_media_is_refused_before_any_transcription, a_wav_uses_the_selected_model_and_language,
 │                                        // an_empty_transcript_is_no_speech, only_known_models_can_be_named_and_each_takes_its_languages,
 │                                        // transcribing_here_without_a_key_is_refused_before_any_upload, a_refusal_follows_hexs_code_rather_than_its_status
 │                                        // (control/cli/transcribe.rs); no transcript answer was observed on a media file, and nothing ran on macOS or Windows
-├── Keep recordings no    labs.keep_recordings         History entries keep their dictation audio; Play hears it, and Transcribe again sends it to the selected model's service
+├── Keep recordings no    labs.keep_recordings         History entries keep their dictation audio; Play hears it, and Transcribe again sends it to Azure
 │                                        in a language chosen for that run (#1032)
 ├── Hide menu bar icon no labs.hide_menu_bar_icon      (macOS) the menu-bar icon hides while no meeting is under way; shortcuts keep working, reopening Hex shows Settings (#1064)
 ├── Pause from menu bar no labs.pause_menu             (macOS) the menu bar's action block offers Pause Hex; while paused every capture shortcut and the secure-input hotkeys are inert, the event tap passes keys through, and Resume waits for a neutral keyboard (#82)
@@ -119,7 +119,7 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 ├── ~~Meeting finished event~~ GRADUATED upstream in the 2026-12 merge: GET /meetings/events is always available (#964)
 ├── ~~Follow live transcript~~ GRADUATED upstream in the 2026-12 merge: a recording meeting's transcript always follows its newest line (#1332)
 ├── Import audio    no    labs.meeting_import           (macOS)   Meetings offers Import audio…: a WAV, M4A, MP3, AIFF, or CAF
-│                                        file is decoded on the Mac, its audio sent to ElevenLabs for the transcript as a
+│                                        file is decoded on the Mac, its audio sent to Azure for the transcript as a
 │                                        recording's final pass is (needs the API key), saved as a normal meeting (Speaker
 │                                        turns), exported as Markdown, and given notes as a finished recording
 ├── ~~Descriptive meeting file names~~ GRADUATED upstream in the 2026-12 merge into a permanent Meetings settings row (meetings.export.descriptive_filenames)
@@ -205,9 +205,9 @@ New with the 2026-12 upstream merge (every one unit-tested at most; none observe
 ├── Faster live text no labs.faster_live_text         live words sooner, and the paste taken from the same shorter lookahead, at a little more GPU work
 ├── Learn from corrections no labs.learn_from_corrections (macOS) fixing a name in text Hex just pasted adds the corrected spelling to
 │                                        Vocabulary; Hex watches only that field, up to 5 minutes, and sends nothing anywhere
-├── Words on screen no labs.screen_vocabulary         (macOS)   the focused window's uncommon words join one dictation's keyterms, never saved (vocabulary.md)
+├── Words on screen no labs.screen_vocabulary         (macOS)   the focused window's uncommon words join one dictation's phrase list, never saved (vocabulary.md)
 ├── Model switch shortcut no labs.model_switch_shortcut + model_switch_hotkey   one shortcut swaps dictation to another language
-│                                        (model_switch_other) and back; this fork swaps the LANGUAGE only, the model is always Scribe (transcription/other_model.rs)
+│                                        (model_switch_other) and back; this fork swaps the LANGUAGE only; there is one model (transcription/other_model.rs)
 ├── Keep mic open after dictating no labs.keep_microphone_open + labs.keep_microphone_open_seconds   with Turn off the mic when not
 │                                        dictating on, the microphone stays open for a while after each dictation, so the next one starts at once
 ├── Stats on History no labs.history_stats_strip      the six headline Dictation stats numbers as one compact strip above History's list; needs Dictation stats
@@ -340,7 +340,7 @@ features on (`Labs` line on macOS, `labs` array in the macOS and Linux JSON,
 
 Every toggle applies at once, from the window or `hex labs on|off` (issue
 568, from @maharshi365): Live text is asked as each dictation starts, which
-is also when its `scribe_v3_live` session opens
+is also when its live session opens
 ([transcription.md](transcription.md#what-is-sent-where)), and its
 plate is always installed (prewarmed on macOS whatever the setting, so a
 plate turned on after launch never flashes the last dictation's words,
@@ -365,7 +365,7 @@ switch, or Auto and the languages Settings names
 ([transcription.md](transcription.md#language)). The choice saves to the
 mode's `speech` (in `dictation_processing.modes[]`, and Global's in
 `dictation_processing.default_mode`) as
-`{"model": "scribe_v3", "language": ...}`; loading forgets a choice that does
+`{"model": "mai_transcribe", "language": ...}`; loading forgets a choice that does
 not validate and keeps the mode.
 When the app in front changes, `transcription/app_model_switching` matches it
 to a mode by application and, 300 ms after the last change, the host saves
@@ -677,10 +677,10 @@ transcription engine holds at submission, falling back to the saved selection
 when none is held. On Linux and Windows, a dictation finished before the
 engine has handled a language change (`TranscriptionEngine::reload`, queued
 behind the commands already sent) uses the previous
-language for this check. It is rule-based, runs on the text Scribe returned,
-and adds no request; Scribe's own Leave out filler words setting
-(`scribe.no_verbatim`, [transcription.md](transcription.md#scribe-settings))
-is separate: it is a field of the request, applied by ElevenLabs. The English fillers "um", "umm", "uh", "uhh",
+language for this check. It is rule-based, runs on the text Azure returned,
+and adds no request; the request's own Leave out filler words setting
+(`transcript.clean`, [transcription.md](transcription.md#transcript-settings))
+is separate: it is a field of the request, applied by MAI-Transcribe. The English fillers "um", "umm", "uh", "uhh",
 "erm", "er", and "ah" are removed as whole words, lowercase or capitalised
 only, so "umbrella", "ahead", "error", "Uhura", "uh-huh", and "ER" stay. The
 comma or ellipsis that comes with a filler goes too, the spaces around it
@@ -1234,7 +1234,7 @@ the row renders only in macOS builds, so no golden changes.
 Skip long pauses (`skip-pauses`, issue 899, Linux and Windows): a dictation's
 whole clip is uploaded to the batch model (Final text: Batch, or the fallback
 after a failed or late live session;
-[transcription.md](transcription.md#final-text)), and ElevenLabs bills every
+[transcription.md](transcription.md#final-text)), and Azure bills every
 second of it, silence included. While on, the engine's whole-clip
 run (`TranscriptionEngine::finish` in
 [transcription/engine.rs](../../src/transcription/engine.rs)) reads
@@ -1258,7 +1258,7 @@ pause cut leaves the clip untouched. Checks:
 `skip_pauses_is_its_own_bit_and_off_by_default` in [labs.rs](../../src/labs.rs).
 These run the cut on synthetic audio. Not yet observed: a real dictation with
 the toggle on, or what the cut saves in upload time and billed audio (no
-request was made to ElevenLabs); the Labs page goldens need
+request was made to Azure); the Labs page goldens need
 regenerating on Linux with the new row.
 
 Stop when the call ends — **graduated upstream in the 2026-12 merge into a
@@ -1386,14 +1386,14 @@ Labs › Keep recordings on                     // labs.keep-recordings
 │   ├── Language -> Auto, then the languages Settings names; it starts at the
 │   │   saved language and applies to that run only, never to settings (#1068)
 │   ├── Transcribe again -> "Transcribing" on a worker: the saved WAV is sent to
-│   │   ElevenLabs again (transcription.md#what-is-sent-where) by a
+│   │   Azure again (transcription.md#what-is-sent-where) by a
 │   │   transcription service of its own, through the dictation engine when it
 │   │   holds that language, yielding to dictation, else with its own
 │   │   transcriber; given up after 10 minutes ("Transcribing took too long.")
 │   ├── Done -> "Transcribed again", the text ("No speech was found." when
 │   │   empty, with no Copy or Replace), Copy, Replace
 │   │   └── Replace -> the entry's text becomes it (processing record dropped),
-│   │       with its model (Scribe v3) and chosen language; the audio stays; the
+│   │       with its model (MAI-Transcribe-2.5) and chosen language; the audio stays; the
 │   │       old text becomes the newest of at most 5 "Earlier versions" (#1177)
 │   ├── Earlier versions -> each with its language (when one was chosen) and
 │   │   age, Copy and "Use this version" (swaps it back; the current text
@@ -1401,7 +1401,7 @@ Labs › Keep recordings on                     // labs.keep-recordings
 │   │   Stored in the entry: they count toward the 16 MiB text cap and leave
 │   │   with it (retention, Delete, Clear all); hidden while the toggle is off
 │   └── Failed -> "Could not transcribe again: <why>" (the recording is gone or
-│       unreadable, or ElevenLabs' reason: transcription.md#retry-and-failures)
+│       unreadable, or Azure's reason: transcription.md#retry-and-failures)
 └── Toggle off -> nothing new is saved and Transcribe again and Play hide; existing
     audio stays until it expires or History is cleared
 ```
@@ -1429,8 +1429,8 @@ exactly as before: no copy of the clip is made. Checks:
 `history_json_names_a_recording_only_where_one_is_kept` in
 [transcript_cli_tests.rs](../../src/control/transcript_cli_tests.rs);
 `transcribe_again_returns_once_the_run_ends` in
-[history/recordings.rs](../../src/history/recordings.rs) (a selection Scribe
-cannot be asked for fails without a request);
+[history/recordings.rs](../../src/history/recordings.rs) (a selection
+MAI-Transcribe cannot be asked for fails without a request);
 `transcribe_again_shows_only_with_its_lab_and_replace_updates_the_entry` and
 `leaving_an_entry_or_turning_off_keep_recordings_stops_playback` in
 [tests.rs](../../src/rune_ui/tests.rs);
@@ -1439,7 +1439,7 @@ cannot be asked for fails without a request);
 [history/versions.rs](../../src/history/versions.rs) (newest first, five at
 most, switch back, text cap, Clear all). Not yet observed: a real dictation kept
 and played or transcribed again in a window, on any OS; Transcribe again has
-never been run against ElevenLabs.
+never been run against Azure.
 
 Hide menu bar icon (`hide-menu-bar-icon`, issue 1064, macOS): for people
 who only use the shortcut and want the menu-bar space back. The status item
@@ -2023,9 +2023,9 @@ processing-unavailable` even while the lab is off; with a processor installed
 and the lab off, `process` answers `403 processing-disabled`. These are decided
 before `/transcriptions` reads the audio body and before `/finish` finishes
 the stream; a refused `/finish` leaves the stream running. A `/transcriptions`
-request that passes them still needs an ElevenLabs API key, or it answers
+request that passes them still needs the Azure API key, or it answers
 `409 api-key-missing` before its audio is read
-([transcription.md](transcription.md#api-key)). Processing runs one
+([transcription.md](transcription.md#api-key-and-endpoint)). Processing runs one
 at a time across the local API, so a request that arrives while another holds
 the slot answers `429 queue-full`; the slot is released when the run ends,
 fails, or is interrupted. `GET /capabilities` always includes `outputProcessing`,
@@ -2053,7 +2053,7 @@ repeated values, the aliases, `429 queue-full` while one run holds the slot,
 `processed` present with the existing fields unchanged, absent responses, and
 `outputProcessing`; `api_processing_is_its_own_bit_and_off_by_default` in
 [labs.rs](../../src/labs.rs). Not observed: a real `/transcriptions` success
-needs an API key and a request to ElevenLabs, which was never made, so its
+needs an API key and a request to Azure, which was never made, so its
 `processed` field is covered through the shared seam and the `/streams` finish
 route rather than an end-to-end transcription; nothing ran on macOS or Windows.
 
@@ -2067,11 +2067,11 @@ the authenticated local API's `POST /transcriptions` accepts
 `startMs`, and `endMs` in whole milliseconds from the start of the submitted
 audio.
 
-Word times are Scribe's own: a timed request asks ElevenLabs for
-`timestamps_granularity=word`
-([transcription.md](transcription.md#what-is-sent-where)). Scribe names no
-segments, so a segment is its words grouped into a sentence by `parse` in
-[scribe/client.rs](../../src/transcription/scribe/client.rs): a word ending in
+Word times are MAI's own: a timed request asks Azure for `"timestamps":
+"word"` ([transcription.md](transcription.md#what-is-sent-where)). MAI's
+phrases are not sentences, so a segment is its words grouped into a sentence
+by `add_phrase` in
+[mai/client.rs](../../src/transcription/mai/client.rs): a word ending in
 `.`, `?`, or `!` (or their full-width forms), or a pause of 1 s or more before
 the next word, closes it, and it runs from its first word's start to its last
 word's end. Nothing estimates a time from text length. An end past the
@@ -2085,10 +2085,10 @@ live; a `hex service` process without the app reads the saved
 `labs.api_timestamps` once (the embedded helper on its first request), so a
 change reaches a running helper after it restarts.
 
-Scribe times every word (`ScribeTranscriber::timestamps`), so with the lab on
-both levels are always answerable. The service keeps `422
+MAI times every word (`Transcriber::timestamps`), so with the lab on both
+levels are always answerable. The service keeps `422
 unsupported-timestamps` for an engine that cannot time the level asked for
-(`check_timings`, decided before the request is sent); Scribe never gives it.
+(`check_timings`, decided before the request is sent); MAI never gives it.
 A word request is never downgraded to segments. A timed request without an
 API key answers `409 api-key-missing` like an untimed one. With `process=global`,
 the timings describe the raw transcript and `processed` stays separate.
@@ -2099,15 +2099,16 @@ body, the response fields (and no new field without a request), clamping,
 empty arrays, and, with the lab on, both levels refused only for the missing
 API key (`a_timed_request_with_the_lab_on_is_always_answerable`); `transcription::service`'s
 `a_timed_request_is_answered_only_at_the_models_own_level` covers the 422
-decision; `words_keep_their_times_and_group_into_sentences` and
-`a_long_pause_ends_a_segment_without_punctuation` in
-[scribe/client.rs](../../src/transcription/scribe/client.rs) cover the
-grouping on canned answers in ElevenLabs' documented shape;
+decision; `words_take_their_punctuation_from_the_text_and_form_sentences`
+and `a_long_pause_ends_a_segment_without_punctuation` in
+[mai/client/tests.rs](../../src/transcription/mai/client/tests.rs) cover the
+grouping on canned answers in Microsoft's documented shape;
 `api_timestamps_is_its_own_bit_and_off_by_default` and
 `every_feature_is_off_by_default_and_round_trips` in
-[labs.rs](../../src/labs.rs) cover the switch. Not observed: ElevenLabs
-answering with times (no real request was made), what it answers for a clip
-with no speech, and the route on macOS or Windows.
+[labs.rs](../../src/labs.rs) cover the switch. Azure answered a timed
+request with word times when probed (`scripts/mai-probe.py`, 2026-12-03);
+not observed: this route answering with them, and the route on macOS or
+Windows.
 
 Meeting finished event — **graduated upstream in the 2026-12 merge:
 GET /meetings/events is always available, no lab.** The behavior below is
@@ -2334,8 +2335,8 @@ vocabulary list itself (rewriting and search), and Linux's Terminal paste.
 - Live text: a dictation shows what you have said so far while
   you dictate, as one click-through line just past the recording HUD (every
   OS; see [Streaming Finish](dictation.md#streaming-finish)). The words come
-  from a `scribe_v3_live` session opened for the dictation, which ElevenLabs
-  bills for all it hears; they are provisional unless Final text is Live
+  from a live session (MAI-Transcribe-2-Streaming) opened for the dictation,
+  which Azure bills for all it hears; they are provisional unless Final text is Live
   ([transcription.md](transcription.md#what-is-sent-where)). While Final text
   is Batch the whole clip is uploaded as well, so the card (and Live typing's)
   warns that each dictation is sent twice, roughly doubling the usage
@@ -2410,7 +2411,7 @@ vocabulary list itself (rewriting and search), and Linux's Terminal paste.
   Cancel, including post-release processing, so short taps and chords create
   none and another input method keeps the seat while Hex is idle. A newer
   capture's Begin takes over from an older job, which then pastes. Live
-  typing opens a `scribe_v3_live` session for the capture, as Live text does
+  typing opens a live session for the capture, as Live text does
   ([transcription.md](transcription.md#what-is-sent-where)); a session that
   cannot connect or fails shows no provisional words from then on, and
   the final text still commits through the input method. Hex's own
@@ -2551,7 +2552,7 @@ vocabulary list itself (rewriting and search), and Linux's Terminal paste.
   keep it available regardless).
 - Import audio (macOS): Meetings offers **Import audio…** beside Start
   recording. A local WAV, M4A, MP3, AIFF, or CAF file is decoded to 16 kHz
-  mono float WAV by the AVFoundation bridge, then sent to ElevenLabs and
+  mono float WAV by the AVFoundation bridge, then sent to Azure and
   transcribed in the saved language as a normal meeting
   ([transcription.md](transcription.md#what-is-sent-where)); without an API
   key the import is refused before anything is decoded. Its turns are labelled Speaker,
@@ -2586,18 +2587,18 @@ vocabulary list itself (rewriting and search), and Linux's Terminal paste.
   ([rune_ui/meetings.rs](../../src/rune_ui/meetings.rs)). The decoder tests are
   macOS-only (`check-macos.yml`), and this fork's macOS code has not been
   compiled or run. Not verified on a real Mac: the native picker, an import
-  transcribed by ElevenLabs, and quitting
+  transcribed by Azure, and quitting
   at each mid-import moment have no automated end-to-end check.
 - Vocabulary biasing: the [vocabulary](vocabulary.md)'s terms are sent to
-  ElevenLabs as Scribe keyterms with each batch request and live session,
-  which ElevenLabs bills extra
-  ([transcription.md](transcription.md#vocabulary-as-keyterms)). Its toggle is
-  `labs.vocabulary_biasing`. Off (the default), or with the boost Off,
-  `dictation::vocabulary::keyterms` returns nothing, so no request or session
-  carries the list; rewriting and search still use it, and the Vocabulary sheet
-  says so. Check: `keyterms_are_the_terms_scribe_accepts_in_list_order` in
-  [dictation/vocabulary.rs](../../src/dictation/vocabulary.rs) covers which
-  terms are sent, not the gate.
+  Azure as MAI-Transcribe-2.5's phrase list with each batch request (the
+  live model takes none)
+  ([transcription.md](transcription.md#vocabulary-as-a-phrase-list)). Its
+  toggle is `labs.vocabulary_biasing`. Off (the default), or with the boost
+  Off, `dictation::vocabulary::phrases` returns nothing, so no request
+  carries the list; rewriting and search still use it, and the Vocabulary
+  sheet says so. Check: `phrases_skip_terms_azure_would_refuse_and_stop_at_its_limit`
+  in [mai/client/tests.rs](../../src/transcription/mai/client/tests.rs)
+  covers which terms are sent, not the gate.
 - Terminal paste (Windows): paste with Ctrl+Shift+V instead of Ctrl+V for
   apps that ignore a synthetic Ctrl+V (issue 477 / PR 478). Its toggle is the
   shared `paste_with_shift`; Linux keeps it as a General › Advanced row.

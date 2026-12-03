@@ -512,16 +512,15 @@ fn try_hex(_audio: &RecordedAudio) -> Result<Option<TranscriptData>> {
 
 fn apple(wav: &Path) -> TranscriptData {
     // Hex fork: nothing is transcribed on the computer — every transcript
-    // comes from ElevenLabs through the host's injected transcriber. The
-    // on-device engine (SpeechAnalyzer here, parakeet on Windows) is never
-    // invoked, however the configuration reads.
+    // comes from MAI-Transcribe on Azure through the host's injected
+    // transcriber. The on-device engine (SpeechAnalyzer here, parakeet on
+    // Windows) is never invoked, however the configuration reads.
     let _ = wav;
     TranscriptData {
         source: "offline".into(),
         missing: Some(crate::model::MissingTranscript {
-            reason:
-                "On-device transcription is not part of this build; narration goes to ElevenLabs."
-                    .into(),
+            reason: "On-device transcription is not part of this build; narration goes to Azure."
+                .into(),
             retry: false,
         }),
         ..Default::default()

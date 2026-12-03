@@ -1142,7 +1142,7 @@ mod tests {
         for (method, path) in [
             ("GET", "/models"),
             ("GET", "/models?language=en"),
-            ("POST", "/models/scribe_v3/prepare"),
+            ("POST", "/models/mai_transcribe/prepare"),
             ("POST", "/models/parakeet_v3/prepare?language=en"),
         ] {
             let gone = request_with_method(document.port, Some(&document.token), method, path);
@@ -1668,7 +1668,7 @@ mod tests {
             let mut stream = TcpStream::connect(address).unwrap();
             stream
                 .write_all(
-                    b"POST /transcriptions?model=scribe_v3 HTTP/1.1\r\nContent-Type: audio/wav\r\nContent-Length: 3\r\n\r\nabc",
+                    b"POST /transcriptions?model=mai_transcribe HTTP/1.1\r\nContent-Type: audio/wav\r\nContent-Length: 3\r\n\r\nabc",
                 )
                 .unwrap();
         });
@@ -1754,47 +1754,54 @@ mod tests {
     }
 
     #[test]
-    fn the_model_parameter_is_optional_and_only_scribe() {
+    fn the_model_parameter_is_optional_and_only_mai_transcribe() {
         use crate::transcription::models::{AUTO_LANGUAGE, TranscriptionModelId};
         for (path, language) in [
             ("/transcriptions", AUTO_LANGUAGE),
             ("/transcriptions?timestamps=word", AUTO_LANGUAGE),
-            ("/transcriptions?model=scribe_v3", AUTO_LANGUAGE),
+            ("/transcriptions?model=mai_transcribe", AUTO_LANGUAGE),
             ("/transcriptions?language=auto", AUTO_LANGUAGE),
             ("/transcriptions?language=de", "de"),
-            ("/transcriptions?model=scribe_v3&language=yue", "yue"),
+            ("/transcriptions?model=mai_transcribe&language=fr", "fr"),
         ] {
             let selection = transcription_selection(path)
                 .unwrap_or_else(|response| panic!("{path}: {:?}", refusal(response)));
-            assert_eq!(selection.model, TranscriptionModelId::ScribeV3, "{path}");
+            assert_eq!(
+                selection.model,
+                TranscriptionModelId::MaiTranscribe,
+                "{path}"
+            );
             assert_eq!(selection.language, language, "{path}");
         }
         // A model Hex once ran on this computer is unknown, and the answer
         // names the one that works.
-        for model in ["parakeet_v3", "whisper_large_v3_turbo", "apple_speech", ""] {
+        for model in ["scribe_v3", "parakeet_v3", "whisper_large_v3_turbo", ""] {
             let path = format!("/transcriptions?model={model}&language=en");
             let (status, body) = refusal(transcription_selection(&path).unwrap_err());
             assert_eq!(status, 400, "{model:?}");
             assert_eq!(body["code"], "unknown-model", "{model:?}");
             assert!(
-                body["message"].as_str().unwrap().contains("`scribe_v3`"),
+                body["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("`mai_transcribe`"),
                 "{body}"
             );
         }
     }
 
     #[test]
-    fn a_language_is_auto_or_a_code_scribe_can_be_told() {
-        for language in ["english", "EN", "en-US", ""] {
-            let path = format!("/transcriptions?model=scribe_v3&language={language}");
+    fn a_language_is_auto_or_a_code_mai_transcribe_can_be_told() {
+        for language in ["english", "EN", "en-US", "", "mt"] {
+            let path = format!("/transcriptions?model=mai_transcribe&language={language}");
             let (status, body) = refusal(transcription_selection(&path).unwrap_err());
             assert_eq!(status, 400, "{language:?}");
             assert_eq!(body["code"], "unsupported-language", "{language:?}");
             assert!(body["message"].as_str().unwrap().contains("auto"), "{body}");
         }
         for repeated in [
-            "/transcriptions?model=scribe_v3&model=scribe_v3",
-            "/transcriptions?model=nope&model=scribe_v3",
+            "/transcriptions?model=mai_transcribe&model=mai_transcribe",
+            "/transcriptions?model=nope&model=mai_transcribe",
             "/transcriptions?language=en&language=de",
         ] {
             let (status, body) = refusal(transcription_selection(repeated).unwrap_err());
@@ -1809,7 +1816,7 @@ mod tests {
         let (_service, without_key) = context(&directory, KeyGate::gated(|_| false));
         for path in [
             "/transcriptions",
-            "/transcriptions?model=scribe_v3&language=de",
+            "/transcriptions?model=mai_transcribe&language=de",
         ] {
             let action = handle_request(upload(path, "audio/wav", 1024), &without_key);
             let RequestAction::Respond(response) = action else {
@@ -1842,7 +1849,7 @@ mod tests {
         let (_service, with_key) = context(&directory, KeyGate::gated(|_| true));
         for (path, language) in [
             ("/transcriptions", "auto"),
-            ("/transcriptions?model=scribe_v3&language=pl", "pl"),
+            ("/transcriptions?model=mai_transcribe&language=pl", "pl"),
         ] {
             let action = handle_request(upload(path, "audio/wav", 1024), &with_key);
             let RequestAction::Transcribe {
@@ -1853,7 +1860,7 @@ mod tests {
             else {
                 panic!("{path}: a keyed request must be admitted");
             };
-            assert_eq!(selection.model.as_str(), "scribe_v3", "{path}");
+            assert_eq!(selection.model.as_str(), "mai_transcribe", "{path}");
             assert_eq!(selection.language, language, "{path}");
             assert_eq!(content_length, 1024);
         }
@@ -1861,34 +1868,7 @@ mod tests {
     }
 
     #[test]
-    fn each_model_is_gated_by_its_own_service() {
-        use crate::transcription::models::TranscriptionModelId;
-        let directory = temp_directory();
-        let (_service, azure_only) = context(
-            &directory,
-            KeyGate::gated(|model| model == TranscriptionModelId::MaiTranscribe),
-        );
-        let action = handle_request(
-            upload(
-                "/transcriptions?model=mai_transcribe&language=de",
-                "audio/wav",
-                1024,
-            ),
-            &azure_only,
-        );
-        let RequestAction::Transcribe { selection, .. } = action else {
-            panic!("MAI-Transcribe is set up, so its request is admitted");
-        };
-        assert_eq!(selection.model, TranscriptionModelId::MaiTranscribe);
-        let action = handle_request(
-            upload("/transcriptions?model=scribe_v3", "audio/wav", 1024),
-            &azure_only,
-        );
-        let RequestAction::Respond(response) = action else {
-            panic!("Scribe has no key, so its request must not read its audio");
-        };
-        assert_eq!(refusal(response).1["code"], "api-key-missing");
-        // A language MAI-Transcribe can't be told is refused as such.
+    fn a_language_mai_transcribe_cannot_be_told_is_refused_as_such() {
         let (status, body) = refusal(
             transcription_selection("/transcriptions?model=mai_transcribe&language=mt")
                 .unwrap_err(),
@@ -1897,7 +1877,6 @@ mod tests {
             (status, body["code"].as_str()),
             (400, Some("unsupported-language"))
         );
-        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

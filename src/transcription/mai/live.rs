@@ -21,8 +21,7 @@ use base64::Engine as _;
 
 use crate::transcription::cancel::CancelToken;
 use crate::transcription::http::pcm_s16le;
-use crate::transcription::provider::Provider;
-use crate::transcription::realtime::{self, Protocol, Session, Socket, State};
+use crate::transcription::realtime::{self, Session, Socket, State};
 
 const PATH: &str = "/mai/v1/realtime";
 /// MAI refuses to commit an (almost) empty buffer.
@@ -51,14 +50,17 @@ pub fn open(config: Config, cancel: &CancelToken) -> Result<Session, String> {
     Session::open(Mai(config), provisional, cancel)
 }
 
-struct Mai(Config);
+/// Microsoft's realtime protocol, as the session thread speaks it.
+pub(crate) struct Mai(Config);
 
-impl Protocol for Mai {
-    const PROVIDER: Provider = Provider::Azure;
-    const THREAD: &'static str = "mai-live";
-    const MIN_COMMIT_SAMPLES: usize = MIN_COMMIT_SAMPLES;
+impl Mai {
+    /// The session thread's name.
+    pub(crate) const THREAD: &'static str = "mai-live";
+    /// The least uncommitted audio MAI takes a commit of. A finish with less
+    /// sends no commit: the commits already answered are the text.
+    pub(crate) const MIN_COMMIT_SAMPLES: usize = MIN_COMMIT_SAMPLES;
 
-    fn url(&self) -> Result<url::Url, String> {
+    pub(crate) fn url(&self) -> Result<url::Url, String> {
         let base = self.0.base.trim_end_matches('/');
         if !(base.starts_with("wss://") || base.starts_with("ws://")) {
             return Err("the Azure live address is not wss://".into());
@@ -67,11 +69,11 @@ impl Protocol for Mai {
             .map_err(|_| "the Azure live address is not a URL".to_string())
     }
 
-    fn key(&self) -> (&'static str, &str) {
+    pub(crate) fn key(&self) -> (&'static str, &str) {
         ("api-key", &self.0.key)
     }
 
-    fn refused(&self, status: u16) -> String {
+    pub(crate) fn refused(&self, status: u16) -> String {
         match status {
             401 | 403 => "Azure refused the API key".to_string(),
             404 => format!(
@@ -83,14 +85,14 @@ impl Protocol for Mai {
         }
     }
 
-    fn start(&self, socket: &mut Socket) -> Result<(), String> {
+    pub(crate) fn start(&self, socket: &mut Socket) -> Result<(), String> {
         let deadline = Instant::now() + realtime::CONNECT_TIMEOUT;
         wait_for(socket, "session.created", deadline)?;
         realtime::send(socket, &configure(&self.0))?;
         wait_for(socket, "session.updated", deadline)
     }
 
-    fn audio(&self, samples: &[f32]) -> String {
+    pub(crate) fn audio(&self, samples: &[f32]) -> String {
         serde_json::json!({
             "type": "input_audio_buffer.append",
             "audio": base64::engine::general_purpose::STANDARD.encode(pcm_s16le(samples)),
@@ -98,11 +100,15 @@ impl Protocol for Mai {
         .to_string()
     }
 
-    fn commit(&self) -> String {
+    pub(crate) fn commit(&self) -> String {
         serde_json::json!({"type": "input_audio_buffer.commit"}).to_string()
     }
 
-    fn receive(&self, message: &serde_json::Value, state: &mut State) -> Result<(), String> {
+    pub(in crate::transcription) fn receive(
+        &self,
+        message: &serde_json::Value,
+        state: &mut State,
+    ) -> Result<(), String> {
         let kind = message["type"].as_str().unwrap_or_default();
         let field = |name: &str| message[name].as_str().unwrap_or_default();
         match kind.strip_prefix(EVENT) {
@@ -110,7 +116,7 @@ impl Protocol for Mai {
             Some("intermediate") => state.show(field("intermediate")),
             Some("completed") => state.completed(field("transcript")),
             Some("failed") => return Err(failure(message)),
-            _ if is_empty_commit(message) => state.answer(None),
+            _ if is_empty_commit(message) => state.nothing_committed(),
             _ if kind == "error" => return Err(failure(message)),
             _ => {}
         }
@@ -144,7 +150,7 @@ fn configure(config: &Config) -> String {
 /// Reads the handshake until `kind` arrives; an error event ends it.
 fn wait_for(socket: &mut Socket, kind: &str, deadline: Instant) -> Result<(), String> {
     loop {
-        let message = realtime::next_message(socket, Provider::Azure, deadline)?;
+        let message = realtime::next_message(socket, deadline)?;
         let got = message["type"].as_str().unwrap_or_default();
         if got == kind {
             return Ok(());

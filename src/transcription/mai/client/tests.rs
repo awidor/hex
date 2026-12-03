@@ -100,6 +100,20 @@ fn defaults_send_no_locale_or_phrases_and_ask_for_no_times() {
 }
 
 #[test]
+fn phrases_skip_terms_azure_would_refuse_and_stop_at_its_limit() {
+    let mut terms = vec![
+        " Hex ".to_string(),
+        String::new(),
+        "x".repeat(51),
+        "é".repeat(50),
+    ];
+    terms.extend((0..MAX_PHRASES).map(|n| format!("term {n}")));
+    let sent: Vec<&str> = phrases(&terms).collect();
+    assert_eq!(sent.len(), MAX_PHRASES);
+    assert_eq!(sent[..3], ["Hex", &"é".repeat(50), "term 0"]);
+}
+
+#[test]
 fn a_clip_shorter_than_100ms_is_padded_with_silence() {
     let file = wav(&[0.25; 400]);
     let mut reader = hound::WavReader::new(std::io::Cursor::new(file)).unwrap();
@@ -242,7 +256,7 @@ fn a_refused_key_fails_at_once() {
 
     let error = transcribe(&agent(), &base, "az_bad", &clip(&samples, &[]), None).unwrap_err();
 
-    assert_eq!(error, Provider::Azure.error(Failure::InvalidKey));
+    assert_eq!(error, TranscribeError::new(Failure::InvalidKey));
     assert_eq!(server.join().unwrap().len(), 1);
 }
 

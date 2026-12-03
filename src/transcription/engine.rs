@@ -1,4 +1,5 @@
-//! The thread that owns the Scribe transcriber and sends all of its requests.
+//! The thread that owns the MAI-Transcribe transcriber and sends all of its
+//! requests.
 //!
 //! A capture that wants live text, or its final text from the live model, is
 //! fed to a realtime session while the shortcut is held. Every finish carries
@@ -1171,7 +1172,7 @@ impl Worker {
         };
         // Asked as the stream opens: whether its text is the transcript or
         // only shown while the whole clip decides.
-        let provisional = !crate::transcription::scribe::final_from_live();
+        let provisional = !crate::transcription::settings::final_from_live();
         let ended = model.with_stream(cancel, provisional, |stream| {
             let mut capped = PauseCap::new(stream);
             let ended = drive_stream(
@@ -1939,7 +1940,8 @@ mod tests {
 
     #[test]
     fn a_parked_engine_holds_its_selection_and_loads_it_before_the_first_job() {
-        // A language Scribe cannot be told fails the load deterministically.
+        // A language MAI-Transcribe cannot be told fails the load
+        // deterministically.
         let selection = crate::transcription::models::TranscriptionSelection {
             language: "not a code".into(),
             ..Default::default()

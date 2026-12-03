@@ -13,7 +13,6 @@ use super::error::from_response;
 use crate::transcription::cancel::CancelToken;
 use crate::transcription::error::{Failure, TranscribeError};
 use crate::transcription::http::{self, boundary, pcm_s16le};
-use crate::transcription::provider::Provider;
 use crate::transcription::transcript::{
     SEGMENT_GAP_MS, Transcript, TranscriptSegment, ends_sentence,
 };
@@ -21,8 +20,23 @@ use crate::transcription::transcript::{
 const PATH: &str = "/speechtotext/transcriptions:transcribe?api-version=2025-10-15";
 const KEY_HEADER: &str = "Ocp-Apim-Subscription-Key";
 /// A shorter clip is padded with silence to this many 16 kHz samples
-/// (100 ms), as Scribe's are.
+/// (100 ms).
 const MIN_SAMPLES: usize = 1_600;
+
+/// The most phrases a request takes ("context inventory": at most 10,000
+/// nonempty terms of at most 50 characters, as Azure answered on 2026-12-03).
+pub const MAX_PHRASES: usize = 10_000;
+const MAX_PHRASE_CHARS: usize = 50;
+
+/// The phrases Azure accepts, first in list order, up to its limit. A longer
+/// term would fail the whole request, so it is skipped.
+pub fn phrases(terms: &[String]) -> impl Iterator<Item = &str> {
+    terms
+        .iter()
+        .map(|term| term.trim())
+        .filter(|term| !term.is_empty() && term.chars().count() <= MAX_PHRASE_CHARS)
+        .take(MAX_PHRASES)
+}
 
 /// One clip and how to hear it.
 pub struct Clip<'a> {
@@ -52,7 +66,6 @@ pub fn transcribe(
     let answer = http::upload(
         agent,
         &http::Upload {
-            provider: Provider::Azure,
             url: &url,
             key: (KEY_HEADER, key),
             content_type: &content_type,
@@ -88,10 +101,10 @@ pub fn check_key(agent: &ureq::Agent, base: &str, secret: &str) -> Result<(), Tr
         .header("content-type", content_type)
         .header("accept", "application/json")
         .body(body)
-        .map_err(|_| Provider::Azure.error(Failure::InvalidKey))?;
+        .map_err(|_| TranscribeError::new(Failure::InvalidKey))?;
     let mut response = agent
         .run(request)
-        .map_err(|error| Provider::Azure.error(Failure::Unreachable(crate::net::reason(&error))))?;
+        .map_err(|error| TranscribeError::new(Failure::Unreachable(crate::net::reason(&error))))?;
     let status = response.status().as_u16();
     // Authenticated; only the audio is missing.
     if (200..300).contains(&status) || matches!(status, 400 | 415 | 422) {
@@ -223,11 +236,11 @@ struct Word {
 /// The transcript in a `200` answer.
 ///
 /// A phrase is all that MAI heard in one language, so segments are built
-/// from its word times, as Scribe's are. MAI's words can come without the
+/// from its word times (a 1 s gap starts one). MAI's words can come without the
 /// punctuation and capitals of the phrase's text, so each word is cut out of
 /// that text instead.
 fn parse(text: &str) -> Result<Transcript, TranscribeError> {
-    let malformed = |reason: String| Provider::Azure.error(Failure::Malformed(reason));
+    let malformed = |reason: String| TranscribeError::new(Failure::Malformed(reason));
     let body: Body = serde_json::from_str(text)
         .map_err(|error| malformed(format!("line {}, column {}", error.line(), error.column())))?;
     if body.combined_phrases.is_none() && body.duration_milliseconds.is_none() {

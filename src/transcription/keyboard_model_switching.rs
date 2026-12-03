@@ -187,7 +187,7 @@ mod tests {
     }
 
     fn spanish() -> KeyboardModelChoice {
-        choice(TranscriptionModelId::ScribeV3, "es")
+        choice(TranscriptionModelId::MaiTranscribe, "es")
     }
 
     #[test]
@@ -197,7 +197,7 @@ mod tests {
         let mut switcher = Switcher::new(settings.clone(), Some("Spanish".into()));
         assert_eq!(switcher.take_due(now + Duration::from_secs(1)), None);
         // The mapping is edited to another language.
-        let catalan = choice(TranscriptionModelId::ScribeV3, "ca");
+        let catalan = choice(TranscriptionModelId::MaiTranscribe, "ca");
         settings.mappings.insert("Spanish".into(), catalan.clone());
         assert!(switcher.configure(settings, now));
         assert_eq!(switcher.take_due(now), Some(catalan));
@@ -221,9 +221,10 @@ mod tests {
     #[test]
     fn a_language_only_edit_of_the_active_mapping_applies_now() {
         let now = Instant::now();
-        let mut settings = mapped(&[("Russian", choice(TranscriptionModelId::ScribeV3, "en"))]);
+        let mut settings =
+            mapped(&[("Russian", choice(TranscriptionModelId::MaiTranscribe, "en"))]);
         let mut switcher = Switcher::new(settings.clone(), Some("Russian".into()));
-        let russian = choice(TranscriptionModelId::ScribeV3, "ru");
+        let russian = choice(TranscriptionModelId::MaiTranscribe, "ru");
         settings.mappings.insert("Russian".into(), russian.clone());
         assert!(switcher.configure(settings, now));
         assert_eq!(switcher.take_due(now), Some(russian));
@@ -251,13 +252,14 @@ mod tests {
         assert_eq!(switcher.take_due(now), None);
         assert!(switcher.source_changed(Some("Spanish".into()), now));
         assert_eq!(switcher.take_due(now + DEBOUNCE), Some(spanish()));
-        settings
-            .mappings
-            .insert("ABC".into(), choice(TranscriptionModelId::ScribeV3, "en"));
+        settings.mappings.insert(
+            "ABC".into(),
+            choice(TranscriptionModelId::MaiTranscribe, "en"),
+        );
         assert!(!switcher.configure(settings.clone(), now));
         assert_eq!(switcher.take_due(now), None);
         // The mapping is edited to another language.
-        let catalan = choice(TranscriptionModelId::ScribeV3, "ca");
+        let catalan = choice(TranscriptionModelId::MaiTranscribe, "ca");
         settings.mappings.insert("Spanish".into(), catalan.clone());
         assert!(switcher.configure(settings.clone(), now));
         assert_eq!(switcher.take_due(now), Some(catalan));
@@ -269,7 +271,7 @@ mod tests {
     #[test]
     fn cycling_past_a_source_only_switches_to_the_last_mapping() {
         let now = Instant::now();
-        let french = choice(TranscriptionModelId::ScribeV3, "fr");
+        let french = choice(TranscriptionModelId::MaiTranscribe, "fr");
         let mut switcher = Switcher::new(
             mapped(&[("French", french), ("Spanish", spanish())]),
             Some("ABC".into()),

@@ -30,7 +30,7 @@ const TAIL_TIMEOUT: Duration = Duration::from_secs(6);
 /// SpeechAnalyzer, so only on macOS (Windows transcribes after the recording).
 pub fn wanted() -> bool {
     // Hex fork: live narration never streams to the on-device SpeechAnalyzer;
-    // every transcript comes from ElevenLabs after the recording.
+    // every transcript comes from MAI-Transcribe on Azure after the recording.
     false
 }
 

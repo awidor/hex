@@ -93,7 +93,7 @@ fn settings_rows_follow_each_os() {
     ] {
         assert!(!present(&mac, key), "macOS General has no {key}");
     }
-    // Every transcript is a cloud request to Scribe, so no OS has a Speech
+    // Every transcript is a cloud request to Azure, so no OS has a Speech
     // engine row.
     assert!(
         !present(&mac, "speech-engine"),

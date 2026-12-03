@@ -5,7 +5,7 @@ has never been run. Nothing on this page is verified here: it describes what
 the code is written to do, not behaviour anyone has observed.
 
 The Windows port is a Rune desktop app (a tray process; see
-[The app](#the-app)) with WASAPI capture, transcription by ElevenLabs Scribe,
+[The app](#the-app)) with WASAPI capture, transcription by MAI-Transcribe-2.5 on Azure,
 a global shortcut, and generation-safe automatic paste. Its daily-use surface
 includes live microphone, language, and shortcut settings, Hold and Toggle
 shortcut modes with a double-tap lock, Paste Last Dictation, recording tones,
@@ -16,8 +16,7 @@ policy as macOS, then run ordered built-in or user-defined TypeScript
 transformations.
 
 Every transcript comes from a cloud service: Hex sends the audio of each
-dictation to the selected model's API (ElevenLabs Scribe by default, or
-MAI-Transcribe-2.5 on your Azure resource) with your API key. Nothing is transcribed on the PC,
+dictation to MAI-Transcribe-2.5 on your Azure resource with its API key. Nothing is transcribed on the PC,
 and nothing works without a network connection. See
 [Transcription and the API key](#transcription-and-the-api-key).
 
@@ -39,25 +38,26 @@ when nothing records; it does not stop for them.
 
 The Settings card reads **Enabled** when the shortcut works system-wide in
 every app, **Disabled** when it does nothing, and **API key required** while
-the selected model's API key (an ElevenLabs key by default) is not set.
+the Azure API key or endpoint is not set.
 
 ## Transcription and the API key
 
-- There are two models, both in the cloud: `scribe_v3` (ElevenLabs, the
-  default) and `mai_transcribe` (MAI-Transcribe-2.5 on your Azure resource;
-  see [features/transcription.md](features/transcription.md#mai-transcribe-25-on-azure)).
+- There is one model, in the cloud: `mai_transcribe` (MAI-Transcribe-2.5 on
+  your Azure resource; see [features/transcription.md](features/transcription.md)).
   There is no speech model on the PC and nothing to download.
-- Audio is sent to the selected model's service on every transcription: each dictation, each
+- Audio is sent to Azure on every transcription: each dictation, each
   meeting chunk (the other participants' voices included), an Annotate
   recording's narration, `hex record`, `hex model transcribe`, and every
-  local API request that carries audio. The service handles that audio and
-  its text under its own retention policy.
-- An API key is required. Save one with `hex key set` (it reads the key from
-  standard input) or in Settings › General › Transcription, or put it in the
-  environment variable `ELEVENLABS_API_KEY`, which wins over a saved key. Hex
-  reads the key for each request, so a key saved while Hex runs applies to the
-  next dictation.
-- The saved key is the file `%APPDATA%\hex\elevenlabs.key`. On Windows the
+  local API request that carries audio. Microsoft says MAI-Transcribe's fast
+  transcription keeps neither the audio nor the text.
+- The resource's endpoint and API key are required. Save them in the first
+  run's "Connect Azure" step or Settings › General › Transcription, or with
+  `hex settings set mai.endpoint <name>` and `hex key set` (it reads the key
+  from standard input), or put them in the environment variables
+  `AZURE_SPEECH_ENDPOINT` and `AZURE_SPEECH_API_KEY`, which win over saved
+  ones. Hex reads the key for each request, so a key saved while Hex runs
+  applies to the next dictation.
+- The saved key is the file `%APPDATA%\hex\azure-speech.key`. On Windows the
   code sets no permissions on it: the file has whatever access the per-user
   `%APPDATA%\hex` folder gives it. `%APPDATA%` is the Roaming profile folder,
   which a managed network can copy to a server at sign-in. The key is never
@@ -66,20 +66,17 @@ the selected model's API key (an ElevenLabs key by default) is not set.
 - Without a key the listener's status reads **API key required** and the
   listener does not start; it starts by itself once a key is set.
   `hex key status` shows where the key comes from, `hex key check` asks
-  ElevenLabs whether it works without sending audio, and `hex key clear`
+  Azure whether it works without sending audio, and `hex key clear`
   removes the saved key.
 - Settings › General › Transcription also holds Language
   (`transcription.language`, `auto` by default), Final text
-  (`scribe.final_text`), Leave out filler words (`scribe.no_verbatim`), and
-  Numbers (`scribe.numbers_format`).
+  (`transcript.final_text`), and Leave out filler words (`transcript.clean`).
 - When a dictation's transcription fails for a reason the same audio could
-  survive (no network, a timeout, an ElevenLabs failure, a rate limit, a
-  missing or refused key, no quota), Hex keeps the clip as a WAV in
+  survive (no network, a timeout, an Azure failure, a rate limit, a
+  missing or refused key, a missing endpoint, no quota), Hex keeps the clip as a WAV in
   `%APPDATA%\hex\failed-dictations\` (at most 20 clips, for at most 7 days).
   The failure message names the file and the command
   `hex model transcribe <file>`.
-- `HEX_ELEVENLABS_URL` names another ElevenLabs host to send requests to, for
-  example a data-residency one.
 
 ## Build From Source
 
@@ -152,8 +149,9 @@ Privacy**) and hide the detected entry, or turn off activity sharing there.
 ## Streaming Dictation
 
 By default a dictation is recorded while the shortcut is held, and on release
-its whole clip is uploaded and `scribe_v3` returns the text (Final text:
-Batch). Hex opens a realtime session (`scribe_v3_live`, a WebSocket) for a
+its whole clip is uploaded and MAI-Transcribe-2.5 returns the text (Final
+text: Batch). Hex opens a realtime session (MAI-Transcribe-2-Streaming, a
+WebSocket) for a
 dictation only when the session's text is used: with Labs › Live text on,
 which shows provisional words while you speak, or with Final text set to
 Live, which pastes the session's committed text instead of uploading the clip
@@ -172,7 +170,7 @@ HTTPS requests is not applied to it. See [dictation](features/dictation.md).
 These run from a checkout with `cargo run --`, or as `hex` from a built pair.
 
 List the WASAPI inputs, save and check the API key, and transcribe a WAV
-file (the file's audio is sent to ElevenLabs):
+file (the file's audio is sent to Azure):
 
 ```powershell
 cargo run -- devices
@@ -182,11 +180,11 @@ cargo run -- model status
 cargo run -- model transcribe .\sample.wav
 ```
 
-`model check` is the same check as `key check`: it asks ElevenLabs about the
+`model check` is the same check as `key check`: it asks Azure about the
 key and sends no audio. For Polish, set the language and record one capture:
 
 ```powershell
-cargo run -- model use scribe_v3 --language pl
+cargo run -- model use mai_transcribe --language pl
 cargo run -- record --language pl --copy
 ```
 
@@ -218,14 +216,14 @@ cargo run -- listen --language pl
 
 `record` opens the microphone before prompting. Press Enter once to start,
 then again to stop. Captures shorter than 300 ms are discarded; anything
-longer is sent to ElevenLabs and the text is printed (`--copy` also puts it on
+longer is sent to Azure and the text is printed (`--copy` also puts it on
 the clipboard). `--device` accepts a case-insensitive fragment from
 `devices`.
 
 ## Data And Logs
 
 Runtime data is stored under `%APPDATA%\hex` (`settings.json`,
-`history.json`, `elevenlabs.key`, `failed-dictations\`, `local-api.json`),
+`history.json`, `azure-speech.key`, `failed-dictations\`, `local-api.json`),
 except logs, which belong to this computer and live in
 `%LOCALAPPDATA%\hex\logs`: on managed networks Windows copies the Roaming
 folder to a server at every sign-in. An older Hex's `logs` folder moves there
@@ -356,7 +354,7 @@ The app starts Hex's local HTTP API (`LocalApi::start_for_app` in
 `%APPDATA%\hex\local-api.json`. It serves `POST /control` for the `hex`
 commands, `POST /transcriptions`, `/dictations`, and
 [`/streams`](streams.md). A request that carries audio sends that audio on to
-ElevenLabs with your key; without a key it answers `409 api-key-missing`.
+Azure with your key; without a key or endpoint it answers `409 api-key-missing`.
 
 ## macOS Parity
 
@@ -383,12 +381,12 @@ None of it has been run in this fork.
 | Interface language | Implemented on every OS; English, Polish, Simplified and Traditional Chinese, Japanese, German, Spanish, Ukrainian, Portuguese (Brazil), French, and Russian |
 | Resident tray and Launch at login | Implemented; the tray menu (shared with Linux) has the recording state, Show Hex, Paste last dictation, the meeting items while Meetings is on, Enable / Disable Hex, and Quit Hex |
 | Application modes with per-mode corrections, OpenCode rewriting, and transformations | Implemented on the shared ordered processing policy; global and contextual profiles persist their own corrections, OpenCode model, reasoning variant, deadline, and ordered built-in/TypeScript transformations, while modes match by application name |
-| Vocabulary | Sent to Scribe as keyterms while Labs › Vocabulary biasing is on and the boost is not Off; "sounds like" spellings are not sent |
+| Vocabulary | Sent to MAI-Transcribe-2.5 as a phrase list while Labs › Vocabulary biasing is on and the boost is not Off; "sounds like" spellings are not sent |
 | Release microphone while idle | Implemented; mutually exclusive with audio pre-roll, as documented in Settings |
 | While-dictating audio control (mute other apps or pause media) | Implemented via WASAPI session volumes and GSMTC |
 | Web-domain mode rules and browser context via UI Automation | Implemented; the page URL comes from the browser's UIA document element, bounded so a hung provider degrades to application-only context |
-| First-run onboarding | Implemented; the shared first run asks for the ElevenLabs API key before anything else, and Hex starts listening only once setup is recorded |
-| Meetings | Implemented (Labs, off by default): the microphone plus system audio through WASAPI loopback (`src/meeting/windows.rs`). Every chunk, the other participants' voices included, is sent to ElevenLabs. See [meetings](features/meetings.md) |
+| First-run onboarding | Implemented; the shared first run asks for the Azure endpoint and API key before anything else, and Hex starts listening only once setup is recorded |
+| Meetings | Implemented (Labs, off by default): the microphone plus system audio through WASAPI loopback (`src/meeting/windows.rs`). Every chunk, the other participants' voices included, is sent to Azure. See [meetings](features/meetings.md) |
 | Local HTTP API | Started by the app; see [Local HTTP API](#local-http-api) |
 | Live session with whole-clip fallback | Implemented; a session is opened only with Labs › Live text on or Final text set to Live |
 

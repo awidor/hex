@@ -80,8 +80,8 @@ const fn read_only(key: &'static str, kind: Kind, about: &'static str, why: &'st
 }
 
 const UNIT: Kind = Kind::Number { min: 0.0, max: 1.0 };
-const MODEL_CHANGE: &str = "choose them with `hex model use <scribe_v3|mai_transcribe> \
-         --language <code>`, or with `hex settings apply`";
+const MODEL_CHANGE: &str = "choose them with `hex model use mai_transcribe --language <code>`, \
+         or with `hex settings apply`";
 
 pub(super) const KEYS: &[Key] = &[
     key(
@@ -103,15 +103,14 @@ pub(super) const KEYS: &[Key] = &[
     key(
         "labs.model_switch_shortcut",
         Kind::Bool,
-        "Labs: a shortcut that swaps the dictation model and language with the saved other ones \
-         and back",
+        "Labs: a shortcut that swaps the dictation language with the saved other one and back",
     ),
     optional(
         "model_switch_other",
         Kind::Json,
         "The other selection the model-switch shortcut swaps to, as {model, language} with the \
-         model scribe_v3 or mai_transcribe (with labs.model_switch_shortcut); none (the \
-         default) swaps nothing",
+         model mai_transcribe (with labs.model_switch_shortcut); none (the default) swaps \
+         nothing",
     ),
     key(
         "release_microphone_while_idle",
@@ -315,14 +314,14 @@ pub(super) const KEYS: &[Key] = &[
     read_only(
         "transcription.model",
         Kind::Text,
-        "The transcription model, and so the service audio is sent to: scribe_v3 (ElevenLabs \
-         Scribe, the default) or mai_transcribe (MAI-Transcribe-2.5 on your Azure resource)",
+        "The transcription model: mai_transcribe (MAI-Transcribe-2.5 on your Azure resource), \
+         the only one",
         MODEL_CHANGE,
     ),
     read_only(
         "transcription.language",
         Kind::Text,
-        "The language the model is told to expect: an ISO 639 code such as en or yue, or auto to detect it",
+        "The language the model is told to expect: an ISO 639-1 code MAI-Transcribe takes, such as en or de, or auto to detect it",
         MODEL_CHANGE,
     ),
     key(
@@ -339,23 +338,17 @@ pub(super) const KEYS: &[Key] = &[
          use; empty means MAI-Transcribe-2-Streaming",
     ),
     key(
-        "scribe.no_verbatim",
+        "transcript.clean",
         Kind::Bool,
-        "Leave filler words, false starts, and non-speech sounds out of transcripts (both models)",
+        "Leave filler words, false starts, and non-speech sounds out of transcripts",
     ),
     key(
-        "scribe.numbers_format",
-        Kind::Choice(&["auto", "digits", "words"]),
-        "How Scribe writes numbers: as digits, as words, or auto to let it choose \
-         (MAI-Transcribe chooses itself)",
-    ),
-    key(
-        "scribe.final_text",
+        "transcript.final_text",
         Kind::Choice(&["batch", "live"]),
         "The text a dictation pastes: batch (the whole clip sent at release, the most accurate) \
          or live (the live session's text, the fastest; the whole clip is still sent when the \
-         session fails), for both models. With batch, labs.live_text and labs.live_typing have \
-         each dictation sent to the model's service twice",
+         session fails). With batch, labs.live_text and labs.live_typing have each dictation \
+         sent to Azure twice",
     ),
     key(
         "chinese_script",
@@ -440,8 +433,8 @@ pub(super) const KEYS: &[Key] = &[
     key(
         "labs.vocabulary_biasing",
         Kind::Bool,
-        "Labs: send the vocabulary with each transcription so it favors those terms (ElevenLabs \
-         keyterms, which it bills extra, or MAI-Transcribe-2.5's phrase list)",
+        "Labs: send the vocabulary with each transcription as MAI-Transcribe-2.5's phrase list, \
+         so it favors those terms (up to 10,000 terms of at most 50 characters)",
     ),
     key(
         "labs.vocabulary_menu",
