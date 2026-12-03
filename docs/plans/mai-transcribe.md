@@ -7,10 +7,11 @@ design as built, what each Hex feature maps to, and what is still unverified.
 The user-facing behavior is mapped in
 [features/transcription.md](../features/transcription.md#mai-transcribe-25-on-azure).
 
-**Status: implemented, never run against Azure.** Every request shape below
-is written from Microsoft's public-preview documentation and exercised only
-by unit tests against fake servers on loopback. No request has reached a
-real Azure resource, and no dictation with this model has run on any OS.
+**Status: implemented and in use.** Every request shape below is written
+from Microsoft's public-preview documentation and unit-tested against fake
+servers on loopback. The owner uses Hex with MAI-Transcribe-2.5 on a real Azure resource (reported 2026-12-03); which paths that covers (batch, live text, meetings, captures) and on which OS isn't recorded. The checklist under
+[Verify With A Real Resource](#verify-with-a-real-resource) has not been
+worked through.
 
 ## Decisions
 

@@ -24,15 +24,23 @@ Known to be undone or unverified:
   dictation retried with `hex model transcribe`. The 2026-12 upstream sync's tests pass on macOS and Linux CI (goldens regenerated and reviewed there), but no dictation or install of the merged tree has run anywhere.
 - Latency is unmeasured. `scripts/scribe-latency.py` times the batch and live
   paths; it needs a key and every run is billed.
-- MAI-Transcribe-2.5 has never reached a real Azure resource: run
-  `scripts/mai-probe.py` (key check, batch, phrase-list limit, live session)
-  and work through [the plan's verification list](docs/plans/mai-transcribe.md#verify-with-a-real-resource),
-  then dictate with it, with and without live text.
+- MAI-Transcribe-2.5: the owner uses Hex with it on a real Azure resource
+  (reported 2026-12-03); which paths and OS that covers isn't recorded. Still
+  unconfirmed: the rest of [the plan's verification list](docs/plans/mai-transcribe.md#verify-with-a-real-resource)
+  (phrase-list limit, error bodies, latency), checked with
+  `scripts/mai-probe.py`.
 - The realtime WebSockets (Scribe and MAI) connect directly and ignore the
   proxy Hex uses for HTTPS.
 - Windows: the code is type-checked by cross compilation only. It has never
   been run.
 - macOS: the code was edited without being compiled or run.
+
+## Meetings On MAI-Transcribe-2.5
+
+[docs/plans/meetings-speakers-and-video.md](docs/plans/meetings-speakers-and-video.md):
+remove Scribe v3 so MAI-Transcribe-2.5 is the only model, then diarize both
+meeting tracks after Stop, write subtitles from word times, import any audio
+or video on every OS, and mux the subtitles into a copy of the video.
 
 ## Validate The Rune Desktop App
 

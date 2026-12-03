@@ -14,9 +14,7 @@ selected one.
 
 Most of this file describes Scribe, which every behavior below applies to
 unless it says otherwise; [MAI-Transcribe-2.5 On Azure](#mai-transcribe-25-on-azure)
-covers what differs for Azure. MAI-Transcribe-2.5 has only been exercised
-against fake servers on loopback in unit tests: no request has ever been sent
-to a real Azure resource, and no dictation with it has run on any OS.
+covers what differs for Azure. The owner uses Hex with MAI-Transcribe-2.5 on a real Azure resource (reported 2026-12-03); which paths that covers (batch, live text, meetings, captures) and on which OS isn't recorded.
 
 The batch and realtime request paths were verified against the real ElevenLabs service once, on 2026-11-11, before the upstream merge (see [Verified Against ElevenLabs](#verified-against-elevenlabs)). Everything else is implemented behavior with unit tests against fake servers on loopback. **The 2026-12 upstream merge is not yet verified:** the full test suite is still being fixed, the goldens need regeneration on Linux, and nothing was runtime-tested after the merge; every check and observation below is pre-merge. See [Not Verified](#not-verified).
 
@@ -841,11 +839,11 @@ in mai/live/tests.rs; `an_azure_key_is_checked_only_at_a_saved_endpoint` and
 control/settings.rs; `each_model_is_gated_by_its_own_service` in
 local_api/key.rs; `a_swap_can_move_dictation_to_the_other_service` in
 other_model.rs. All run against fake servers on loopback, scripted from
-Microsoft's documentation. **Not verified against Azure at all:** no request
-of any kind has reached a real resource, so the request shapes, the key
-check's 400-without-audio answer, `profanityFilterMode`, the phrase-list
-limit, the realtime protocol's event names and order, the empty-commit error
-code, latency, and cost are all unconfirmed.
+Microsoft's documentation. The owner uses Hex with MAI-Transcribe-2.5 on a real Azure resource (reported 2026-12-03); which paths that covers (batch, live text, meetings, captures) and on which OS isn't recorded. No check
+below was recorded against it, so the key check's 400-without-audio answer,
+the phrase-list limit, the realtime protocol's event names and order (if
+live text wasn't used), the empty-commit error code, error bodies, latency,
+and cost remain unconfirmed.
 [`scripts/mai-probe.py`](../../scripts/mai-probe.py) probes them with a real
 key (billed); [the plan](../plans/mai-transcribe.md) lists what to check.
 

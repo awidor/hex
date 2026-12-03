@@ -60,13 +60,15 @@ or imply otherwise.
   it. `scripts/scribe-latency.py` times the batch and
   live paths with the requests Hex sends; it needs a key and every run is
   billed.
-- MAI-Transcribe (2.5 batch, 2-Streaming live) has only run against fake servers on
-  loopback in unit tests: no request of any kind has reached a real Azure
-  resource, and no dictation with it has run on any OS. The request shapes,
-  the key check, and the realtime protocol are written from Microsoft's
-  documentation (`docs/plans/mai-transcribe.md`); `scripts/mai-probe.py`
-  checks them against a real resource (it needs `AZURE_SPEECH_API_KEY` and
-  `AZURE_SPEECH_ENDPOINT`, and every run is billed).
+- MAI-Transcribe (2.5 batch, 2-Streaming live): the owner uses Hex with it on
+  a real Azure resource (reported 2026-12-03); which paths (batch, live text,
+  meetings, captures) and which OS that covers isn't recorded, so don't claim
+  a specific one was exercised. The request shapes, the key check, and the
+  realtime protocol are written from Microsoft's documentation
+  (`docs/plans/mai-transcribe.md`) and unit-tested against fake servers on
+  loopback; `scripts/mai-probe.py` checks them against a real resource (it
+  needs `AZURE_SPEECH_API_KEY` and `AZURE_SPEECH_ENDPOINT`, and every run is
+  billed).
 - In this fork a new feature need not land in Labs: it may be a normal
   setting when the owner asks for that (MAI-Transcribe-2.5 is a normal choice in
   Settings › General › Transcription, not a lab). The Labs rules below still
@@ -1850,11 +1852,11 @@ seam once there are two real adapters or a current test requires substitution.
   real dictation in the app, a meeting chunk, and a failed-then-retried clip
   with an API key before relying on any of them, and record the latency with
   `scripts/scribe-latency.py`.
-- MAI-Transcribe-2.5 has never reached a real Azure resource. Before relying on
-  it: run `scripts/mai-probe.py` against a resource in Sweden Central or
-  Southeast Asia (key check, batch, live), fix what differs from
-  Microsoft's documentation, then make a real dictation with it, with and
-  without live text.
+- MAI-Transcribe-2.5 is in the owner's daily use (reported 2026-12-03), with
+  the paths covered unrecorded. Still unconfirmed against Azure: the
+  phrase-list limit, error bodies, latency, and diarization
+  (`docs/plans/meetings-speakers-and-video.md`); `scripts/mai-probe.py`
+  checks them.
 - The 2026-12 upstream sync (981 commits) compiles and passes its tests on
   macOS and on Linux CI, where the goldens were regenerated and reviewed and
   the X11, Wayland-paste, and service-IPC exercises pass. Before relying on
