@@ -1864,6 +1864,12 @@ seam once there are two real adapters or a current test requires substitution.
   realtime protocol, error bodies for quota and rate limits, and latency are
   still unconfirmed (`scripts/mai-probe.py` checks them). Make one real
   dictation in the app after the Scribe removal before relying on it.
+- Meeting speakers, imports, and subtitles ran against Azure only from the
+  command line on macOS (2026-12-03: `hex meeting transcribe|import|
+  subtitle-video`, `hex transcribe --vtt|--embed`). Record a real call and
+  stop it in the app, import from the pane, and add subtitles to a video
+  from the pane before relying on them. Linux and Windows run the same code,
+  checked there only by CI's build and unit tests.
 - The 2026-12 upstream sync (981 commits) compiles and passes its tests on
   macOS and on Linux CI, where the goldens were regenerated and reviewed and
   the X11, Wayland-paste, and service-IPC exercises pass. Before relying on
