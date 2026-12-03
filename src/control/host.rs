@@ -831,8 +831,18 @@ mod tests {
         let ControlReply::Models { models } = ask(&host, ControlCommand::ModelList) else {
             panic!("the model list");
         };
-        assert_eq!(models.len(), 1);
+        assert_eq!(models.len(), 2);
         assert!(models[0].selected);
+        assert_eq!(
+            models[0].provider,
+            crate::transcription::provider::Provider::ElevenLabs
+        );
+        assert_eq!(models[1].id, "mai_transcribe_2");
+        assert!(!models[1].selected);
+        assert_eq!(
+            models[1].provider,
+            crate::transcription::provider::Provider::Azure
+        );
     }
 
     #[test]
