@@ -2338,6 +2338,11 @@ fn platform_goldens() {
     check_golden("meetings-actions", true, PANE_SIZE);
     check_golden("meetings-delete", false, PANE_SIZE);
     check_golden("meetings-rename", true, PANE_SIZE);
+    // A diarized meeting's voices, naming one, and a failed pass.
+    check_golden("meetings-speakers", true, PANE_SIZE);
+    check_golden("meetings-speakers", false, PANE_SIZE);
+    check_golden("meetings-speakers-naming", true, PANE_SIZE);
+    check_golden("meetings-speakers-failed", false, PANE_SIZE);
     check_golden("meetings-empty", false, PANE_SIZE);
     check_golden("meetings-calls", true, PANE_SIZE);
     check_golden("meetings-calls", false, PANE_SIZE);
