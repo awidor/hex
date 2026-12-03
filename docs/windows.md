@@ -15,8 +15,9 @@ completed dictation through the same deadline-bounded OpenCode processing
 policy as macOS, then run ordered built-in or user-defined TypeScript
 transformations.
 
-Every transcript comes from ElevenLabs: Hex sends the audio of each dictation
-to the Scribe cloud API with your API key. Nothing is transcribed on the PC,
+Every transcript comes from a cloud service: Hex sends the audio of each
+dictation to the selected model's API (ElevenLabs Scribe by default, or
+MAI-Transcribe-2 on your Azure resource) with your API key. Nothing is transcribed on the PC,
 and nothing works without a network connection. See
 [Transcription and the API key](#transcription-and-the-api-key).
 

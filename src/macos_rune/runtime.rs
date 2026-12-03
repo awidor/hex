@@ -306,10 +306,7 @@ impl Runtime {
     /// Follows the keyboard layout switcher's due choice, if any.
     fn switch_with_keyboard(&mut self, now: Instant) {
         if let Some(choice) = self.keyboard_switcher.take_due_when_idle(now) {
-            let selection = TranscriptionSelection {
-                model: choice.model,
-                language: choice.language,
-            };
+            let selection = choice.selection_for(&self.settings.transcription);
             if selection == self.settings.transcription {
                 // The current selection already is the mapping's.
                 self.keyboard_switcher.commit();
@@ -355,10 +352,7 @@ impl Runtime {
         else {
             return;
         };
-        match self.apply_transcription(TranscriptionSelection {
-            model: choice.model,
-            language: choice.language,
-        }) {
+        match self.apply_transcription(choice.selection_for(&self.settings.transcription)) {
             Ok(()) => self.app_switcher.commit(),
             Err(_) => self.app_switcher.fail(now),
         }
@@ -411,7 +405,8 @@ impl Runtime {
                     ListenerStatus::Stopped
                 } else if running {
                     ListenerStatus::Enabled
-                } else if !crate::transcription::models::is_ready() {
+                } else if !crate::transcription::models::is_ready(self.settings.transcription.model)
+                {
                     ListenerStatus::ApiKeyRequired
                 } else {
                     ListenerStatus::WaitingForSetup

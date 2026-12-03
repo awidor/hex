@@ -1,5 +1,6 @@
 //! `/streams`: live transcription of an app's own audio through the
-//! dictation engine, which sends it to ElevenLabs (`docs/streams.md`). The
+//! dictation engine, which sends it to the selected model's service
+//! (`docs/streams.md`). The
 //! routes are thin; the stream itself, its windows, and dictation priority
 //! live in `crate::transcription::stream`.
 
@@ -180,7 +181,7 @@ fn create(
     let Some(format) = SampleFormat::parse(&request.sample_format) else {
         return HttpResponse::code(400, "unsupported-sample-format");
     };
-    // `model` is optional; when given it must be the one Hex has.
+    // `model` is optional; when given it must be the one dictation uses.
     let model = match request.model.as_deref() {
         None => None,
         Some(model) => match model.parse::<crate::transcription::models::TranscriptionModelId>() {
@@ -193,8 +194,8 @@ fn create(
         Err(code) => return HttpResponse::code(503, code),
     };
     // Without an engine no stream can run at all. Without a key its audio,
-    // sent to ElevenLabs, could only fail at the first window.
-    if let Err(response) = context.key.gate() {
+    // sent to the model's service, could only fail at the first window.
+    if let Err(response) = context.key.gate(selection.model) {
         return response;
     }
     if model.is_some_and(|model| model != selection.model)
@@ -354,7 +355,7 @@ mod tests {
     static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
     fn start(stream_engine: Option<crate::transcription::stream::EngineSource>) -> LocalApi {
-        start_with_key(stream_engine, super::super::KeyGate::gated(|| true))
+        start_with_key(stream_engine, super::super::KeyGate::gated(|_| true))
     }
 
     fn start_with_key(
@@ -529,7 +530,7 @@ mod tests {
     fn creating_a_stream_without_an_api_key_is_refused_before_any_audio() {
         let api = start_with_key(
             Some(crate::transcription::stream::tests::fake_source()),
-            super::super::KeyGate::gated(|| false),
+            super::super::KeyGate::gated(|_| false),
         );
         let (status, body) = post_json(&api, "/streams", CREATE);
         assert_eq!(status, 409, "{body}");

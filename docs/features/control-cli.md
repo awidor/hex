@@ -50,9 +50,10 @@ Agent or terminal                                  // control.cli; every OS
 │   ├── Setup gates the listener -> not-ready
 │   └── Recording, a pending start, or a capture still finishing -> done,
 │       but the listener drops the job: no keys are sent and no state changes
-├── hex transcribe <file> [--model scribe_v3] [--language <code|auto>]
+├── hex transcribe <file> [--model scribe_v3|mai_transcribe_2] [--language <code|auto>]
 │   ├── Reads WAV, M4A/MP4/MOV (AAC, ALAC), CAF, AIFF, MP3, FLAC, Ogg and
-│   │   WebM, in pieces of at most 30 s; every piece is sent to ElevenLabs
+│   │   WebM, in pieces of at most 30 s; every piece is sent to the model's
+│   │   service (ElevenLabs, or Azure for mai_transcribe_2)
 │   │   (transcription.md#file-transcription); always available, no lab gate
 │   ├── A file that is not media, or a truncated one -> refused before any
 │   │   transcription
@@ -80,22 +81,28 @@ Agent or terminal                                  // control.cli; every OS
 │       ├── Hex running -> SettingsApply: saved and adopted live, like set
 │       └── Hex stopped -> written to settings.json under the service lock
 │           (Linux); a Hex holding it is waited for (≤ 35 s) instead
-├── hex model list | use scribe_v3 [--language <code|auto>] | status | check
-│   | transcribe <wav> [--language <code|auto>]      // alias: hex models
-│   ├── One model, scribe_v3 (ElevenLabs Scribe); nothing is downloaded or
-│   │   installed (transcription.md#language)
-│   ├── list -> the running Hex's answer (its language and its API key);
-│   │   none running -> what this process would use
-│   ├── use -> sets the language; the running Hex applies it to its next
+├── hex model list | use <scribe_v3|mai_transcribe_2> [--language <code|auto>]
+│   | switch | status | check | transcribe <wav> [--language <code|auto>]
+│   │                                                // alias: hex models
+│   ├── Two models: scribe_v3 (ElevenLabs Scribe, the default) and
+│   │   mai_transcribe_2 (MAI-Transcribe-2 on the user's Azure resource);
+│   │   nothing is downloaded or installed (transcription.md#language)
+│   ├── list -> the running Hex's answer (both models, which is selected,
+│   │   and each one's API key and service, as `provider`); none running ->
+│   │   what this process would use
+│   ├── use -> sets the model and language; the running Hex applies it to its next
 │   │   dictation; none running -> saved to settings.json here; without
 │   │   --language the saved one stays
 │   ├── status -> the saved selection, this process's API key, and where
 │   │   audio is sent; runs here, with or without Hex
-│   ├── check -> the same check as hex key check
-│   └── transcribe -> sends the WAV to ElevenLabs from this process and
+│   ├── check -> hex key check for the selected model's service
+│   └── transcribe -> sends the WAV to the selected model's service from this process and
 │       prints the text; no speech -> exit 4; the retry for a kept failed
 │       clip (transcription.md#kept-failed-clips)
-├── hex key set [KEY | -] | status | clear | check   // transcription.md#api-key
+├── hex key set [KEY | -] | status | clear | check [--provider elevenlabs|azure]
+│   │                                                // transcription.md#api-key
+│   ├── --provider azure -> the Azure key (azure-speech.key, AZURE_SPEECH_API_KEY);
+│   │   check also needs the endpoint: endpoint-missing, endpoint-not-found
 │   ├── Run in this process; the running Hex reads the key for each request,
 │   │   so a change applies to its next dictation without a restart
 │   ├── The key is never printed: only its source and last four characters

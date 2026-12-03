@@ -1,6 +1,7 @@
-//! `hex model`: the one transcription model, ElevenLabs Scribe. Nothing is
-//! downloaded or installed; a model command shows or sets the language
-//! Scribe is told to expect, or checks that ElevenLabs can be reached.
+//! `hex model`: the two transcription models, ElevenLabs Scribe (the
+//! default) and MAI-Transcribe-2 on Microsoft Azure. Nothing is downloaded
+//! or installed; a model command shows or chooses the model and the
+//! language it is told to expect, or checks that its service can be reached.
 //!
 //! `list` and `use` go to the running Hex when there is one, so they show
 //! and change what dictation uses; without one they read and write
@@ -15,26 +16,28 @@ use crate::control::{ControlCommand, ControlError, ControlReply};
 
 #[derive(Subcommand, Debug)]
 pub enum ModelCommand {
-    /// The transcription model with its language and whether an API key is
-    /// set. There is one model: Scribe v3, which runs at ElevenLabs.
+    /// The transcription models with their language and whether an API key
+    /// is set: Scribe v3, which runs at ElevenLabs, and MAI-Transcribe-2,
+    /// which runs on your Azure resource.
     List {
         #[command(flatten)]
         output: Output,
     },
-    /// Set the language Scribe is told to expect.
+    /// Choose the model dictation uses and the language it is told to
+    /// expect. Audio goes only to the chosen model's service.
     Use {
-        /// The model id: `scribe_v3`.
+        /// The model id: `scribe_v3` or `mai_transcribe_2`.
         model: String,
         /// An ISO 639-1 or 639-3 code such as `en`, `de`, or `yue`, or
-        /// `auto` to let Scribe detect the language (default: the saved
-        /// language).
+        /// `auto` to let the model detect the language (default: the saved
+        /// language, or `auto` when the model can't be told it).
         #[arg(long)]
         language: Option<String>,
         #[command(flatten)]
         output: Output,
     },
-    /// Swap the dictation language with the saved other one, as the Labs ›
-    /// Model switch shortcut does. Needs a running Hex.
+    /// Swap the dictation model and language with the saved other ones, as
+    /// the Labs › Model switch shortcut does. Needs a running Hex.
     Switch {
         #[command(flatten)]
         output: Output,
@@ -45,16 +48,17 @@ pub enum ModelCommand {
         #[command(flatten)]
         output: Output,
     },
-    /// Check the API key with ElevenLabs.
+    /// Check the selected model's API key with its service.
     ///
-    /// Sends no audio and spends no quota. Exits 1 when no key is set,
-    /// ElevenLabs refuses it, or ElevenLabs can't be reached.
+    /// Sends no audio and spends no quota. Exits 1 when no key is set, the
+    /// service refuses it, or it can't be reached.
     Check {
         #[command(flatten)]
         output: Output,
     },
-    /// Transcribe a WAV file here by sending it to ElevenLabs, and print
-    /// the text. Exits 4, printing nothing, when no speech was heard.
+    /// Transcribe a WAV file here by sending it to the selected model's
+    /// service, and print the text. Exits 4, printing nothing, when no
+    /// speech was heard.
     Transcribe {
         wav: std::path::PathBuf,
         /// An ISO 639 code such as `en` or `yue`, or `auto` (default: the
@@ -76,12 +80,23 @@ pub(super) fn run(command: ModelCommand) -> u8 {
         } => use_model(&model, language.as_deref(), output),
         ModelCommand::Switch { output } => send(ControlCommand::ModelSwitch, output),
         ModelCommand::Status { output } => status(output),
-        ModelCommand::Check { output } => print(key::check(), output),
+        ModelCommand::Check { output } => print(check(), output),
         ModelCommand::Transcribe {
             wav,
             language,
             output,
         } => transcribe::run_here(&wav, language, output),
+    }
+}
+
+/// `hex model check`: the selected model's service is asked whether it
+/// takes the key in use.
+fn check() -> ControlReply {
+    match AppSettings::read() {
+        Ok(settings) => key::check(settings.transcription.model.provider()),
+        Err(error) => {
+            ControlReply::error("failed", format!("couldn't read Hex's settings: {error:#}"))
+        }
     }
 }
 
@@ -94,7 +109,7 @@ fn list(output: Output) -> u8 {
     match AppSettings::read() {
         Ok(settings) => print(
             ControlReply::Models {
-                models: crate::control::model_infos(&settings.transcription),
+                models: crate::control::model_infos(&settings),
             },
             output,
         ),
@@ -108,7 +123,7 @@ fn status(output: Output) -> u8 {
         Ok(settings) => settings,
         Err(error) => return fail(&format!("couldn't read settings: {error:#}")),
     };
-    let selected = crate::control::model_infos(&settings.transcription)
+    let selected = crate::control::model_infos(&settings)
         .into_iter()
         .find(|model| model.selected);
     match selected {

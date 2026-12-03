@@ -46,6 +46,7 @@ pub(in crate::rune_ui) fn first_run(ui: &mut Ui, state: FirstRun, page: Page) {
             if state == FirstRun::Refused {
                 api_key::answer(
                     ui,
+                    crate::transcription::provider::Provider::ElevenLabs,
                     Err("ElevenLabs refused the API key; check it in Settings".into()),
                 );
             }

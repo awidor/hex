@@ -20,6 +20,14 @@ pub struct Transcript {
     pub words: Vec<TranscriptSegment>,
 }
 
+/// A pause this long between words starts a new segment.
+pub(crate) const SEGMENT_GAP_MS: i64 = 1_000;
+
+/// Whether `word` ends a sentence, and so its segment.
+pub(crate) fn ends_sentence(word: &str) -> bool {
+    word.ends_with(['.', '?', '!', '。', '？', '！'])
+}
+
 /// The timing level a caller asked a model for. It is always native: nothing
 /// estimates one from text length, chunk boundaries, or the other level.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

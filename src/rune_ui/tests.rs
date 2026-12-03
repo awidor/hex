@@ -3619,6 +3619,7 @@ fn goldens() {
     check_golden("modes-opencode-not-running", false, PANE_SIZE);
     check_golden("output-trust", false, PANE_SIZE);
     check_golden("vocabulary-budget", false, PANE_SIZE);
+    check_golden("transcription-mai", false, PANE_SIZE);
     check_golden("windows-labs", false, PANE_SIZE);
     check_golden("linux-labs", false, PANE_SIZE);
     check_golden("history-menu", true, PANE_SIZE);

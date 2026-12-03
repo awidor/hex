@@ -1,36 +1,19 @@
-//! A realtime Speech to Text session (`scribe_v3_live`) as the engine's live
-//! stream: audio goes up as it is recorded, partial text comes back for live
-//! text, and a commit at release returns the final text.
+//! A realtime Speech to Text session (`scribe_v3_live`): ElevenLabs'
+//! protocol for the shared [`realtime`](crate::transcription::realtime)
+//! session, which owns the socket, the commits, and the text.
 //!
-//! One thread owns the WebSocket. The engine thread only queues audio and
-//! reads the latest text, so connecting, a slow network, or a dead one never
-//! holds a capture: a failed session reports itself on the next feed or at
-//! the finish, and the engine transcribes the whole clip instead.
-//!
-//! The session commits by itself at a pause once a segment is long
-//! ([`CommitPolicy`]). ElevenLabs otherwise commits on its own after about
-//! 35 s of audio, mid-word, and against the real service the commit that
-//! followed such an automatic one came back empty: the words after it were
-//! lost. A session that sees an automatic commit anyway, or gets no text for
-//! words it had shown, reports itself unusable so the whole clip decides.
-//!
-//! The session connects directly; the computer's HTTP proxy (`net::proxy`)
-//! is not used for the WebSocket.
-
-use std::io::ErrorKind;
-use std::net::{TcpStream, ToSocketAddrs as _};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+//! ElevenLabs commits on its own after about 35 s of audio, mid-word, and
+//! against the real service the commit that followed such an automatic one
+//! came back empty: the words after it were lost. So every answer to a commit
+//! Hex did not send makes the session unusable, and the whole clip decides.
 
 use base64::Engine as _;
-use tungstenite::client::IntoClientRequest as _;
-use tungstenite::stream::MaybeTlsStream;
-use tungstenite::{Message, WebSocket};
 
-use super::client::{keyterm_ok, pcm_s16le};
+use super::client::keyterm_ok;
 use crate::transcription::cancel::CancelToken;
-use crate::transcription::engine::{Partial, StreamFeed};
+use crate::transcription::http::pcm_s16le;
+use crate::transcription::provider::Provider;
+use crate::transcription::realtime::{Protocol, Session, State};
 
 /// The realtime model.
 pub const MODEL: &str = "scribe_v3_live";
@@ -38,36 +21,8 @@ const PATH: &str = "/v1/speech-to-text/realtime";
 /// Realtime keyterm limits (the keyterm prompting guide).
 const MAX_KEYTERMS: usize = 50;
 const MAX_KEYTERM_CHARS: usize = 20;
-/// How long resolving, connecting, and both handshakes may take together.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
-/// How long one read waits before queued audio is sent: the most a chunk
-/// lingers on this computer.
-const READ_POLL: Duration = Duration::from_millis(15);
-const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-/// The most audio in one message (half a second), under the API's chunk limit.
-const MAX_CHUNK_SAMPLES: usize = 8_000;
-/// How long a finish waits for the committed text. The engine cancels the
-/// stream sooner (its own finish deadline); this bounds every other caller.
-const COMMIT_TIMEOUT: Duration = Duration::from_secs(10);
-/// How often a waiting finish looks at its cancel token.
-const CANCEL_POLL: Duration = Duration::from_millis(20);
-
-/// Uncommitted audio after which the session commits at the next pause.
-const COMMIT_AFTER_SAMPLES: usize = 15 * 16_000;
-/// The pause that commit waits for.
-const COMMIT_PAUSE_SAMPLES: usize = 4_800;
-/// Uncommitted audio after which a shorter pause is enough.
-const COMMIT_SOON_SAMPLES: usize = 22 * 16_000;
-const COMMIT_SOON_PAUSE_SAMPLES: usize = 1_920;
-/// Uncommitted audio after which the session commits without a pause, well
-/// before ElevenLabs' own commit at about 35 s.
-const COMMIT_NOW_SAMPLES: usize = 28 * 16_000;
 /// ElevenLabs refuses a commit of less uncommitted audio than this.
 const MIN_COMMIT_SAMPLES: usize = 4_800;
-
-/// Why a finish did not use a session's text: the session only ever showed
-/// provisional words, and the whole clip decides the transcript.
-pub const PROVISIONAL: &str = "live text is provisional; the whole clip decides";
 
 /// How to open a session.
 pub struct Config {
@@ -81,346 +36,46 @@ pub struct Config {
     pub provisional: bool,
 }
 
-enum Outgoing {
-    Audio(Vec<f32>),
-    Commit,
+/// Starts connecting in the background and returns at once. Audio fed
+/// meanwhile is sent once the session is up.
+pub fn open(config: Config, cancel: &CancelToken) -> Result<Session, String> {
+    let provisional = config.provisional;
+    Session::open(Scribe(config), provisional, cancel)
 }
 
-#[derive(Default)]
-struct State {
-    /// Every committed segment so far, joined by spaces.
-    committed: String,
-    /// The uncommitted segment's text.
-    tentative: String,
-    /// Commits this session sent, and how many of them were answered.
-    commits_sent: u64,
-    commits_answered: u64,
-    /// The finish's commit was sent.
-    final_sent: bool,
-    /// ElevenLabs committed without being asked.
-    auto_committed: bool,
-    /// The finish's commit came back empty although words had been shown.
-    dropped_tail: bool,
-    failed: Option<String>,
-}
+struct Scribe(Config);
 
-impl State {
-    /// Every commit sent has its answer, the finish's included.
-    fn finished(&self) -> bool {
-        self.final_sent && self.commits_answered >= self.commits_sent
+impl Protocol for Scribe {
+    const PROVIDER: Provider = Provider::ElevenLabs;
+    const THREAD: &'static str = "scribe-live";
+    const MIN_COMMIT_SAMPLES: usize = MIN_COMMIT_SAMPLES;
+
+    fn url(&self) -> Result<url::Url, String> {
+        url(&self.0)
     }
 
-    /// One answer to a commit. `text` is the committed segment, `None` when
-    /// ElevenLabs answered that there was nothing to commit.
-    fn answer(&mut self, text: Option<&str>) {
-        let asked = self.commits_answered < self.commits_sent;
-        if asked {
-            self.commits_answered += 1;
-        } else if text.is_some() {
-            self.auto_committed = true;
-        }
-        let segment = text.unwrap_or_default();
-        if asked && self.finished() && segment.is_empty() && !self.tentative.is_empty() {
-            self.dropped_tail = true;
-        }
-        if !segment.is_empty() {
-            if !self.committed.is_empty() {
-                self.committed.push(' ');
-            }
-            self.committed.push_str(segment);
-        }
-        self.tentative.clear();
-    }
-}
-
-#[derive(Default)]
-struct Shared {
-    state: Mutex<State>,
-    changed: Condvar,
-}
-
-impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    fn key(&self) -> (&'static str, &str) {
+        ("xi-api-key", &self.0.key)
     }
 
-    fn fail(&self, reason: impl Into<String>) {
-        let mut state = self.lock();
-        if state.failed.is_none() {
-            state.failed = Some(reason.into());
-        }
-        drop(state);
-        self.changed.notify_all();
-    }
-}
-
-/// One open realtime session.
-pub struct LiveSession {
-    outgoing: Sender<Outgoing>,
-    shared: Arc<Shared>,
-    cancel: CancelToken,
-    provisional: bool,
-}
-
-impl LiveSession {
-    /// Starts connecting in the background and returns at once. Audio fed
-    /// meanwhile is sent once the session is up.
-    pub fn open(config: Config, cancel: &CancelToken) -> Result<Self, String> {
-        let (outgoing, incoming) = mpsc::channel();
-        let shared = Arc::new(Shared::default());
-        let provisional = config.provisional;
-        let thread_shared = shared.clone();
-        let thread_cancel = cancel.clone();
-        std::thread::Builder::new()
-            .name("scribe-live".into())
-            .spawn(move || run(config, incoming, &thread_shared, &thread_cancel))
-            .map_err(|error| format!("could not start the live session: {error}"))?;
-        Ok(Self {
-            outgoing,
-            shared,
-            cancel: cancel.clone(),
-            provisional,
-        })
-    }
-}
-
-impl LiveSession {
-    /// Why the session's thread is gone: the failure it recorded, which
-    /// names the cause, or that it simply ended.
-    fn ended(&self) -> String {
-        self.shared
-            .lock()
-            .failed
-            .clone()
-            .unwrap_or_else(|| "the live session ended".into())
-    }
-}
-
-impl StreamFeed for LiveSession {
-    fn feed(&mut self, samples: &[f32]) -> Result<(), String> {
-        if let Some(reason) = &self.shared.lock().failed {
-            return Err(reason.clone());
-        }
-        self.outgoing
-            .send(Outgoing::Audio(samples.to_vec()))
-            .map_err(|_| self.ended())
-    }
-
-    fn finalize(&mut self) -> Result<String, String> {
-        if self.provisional {
-            return Err(PROVISIONAL.into());
-        }
-        if let Some(reason) = &self.shared.lock().failed {
-            return Err(reason.clone());
-        }
-        self.outgoing
-            .send(Outgoing::Commit)
-            .map_err(|_| self.ended())?;
-        let deadline = Instant::now() + COMMIT_TIMEOUT;
-        let mut state = self.shared.lock();
-        loop {
-            // An answer that arrived stands, even when the connection closed
-            // right after it.
-            if state.finished() {
-                if state.auto_committed {
-                    return Err("ElevenLabs committed the live session on its own".into());
-                }
-                if state.dropped_tail {
-                    return Err("the live session returned no text for its last words".into());
-                }
-                return Ok(state.committed.trim().to_string());
-            }
-            if let Some(reason) = &state.failed {
-                return Err(reason.clone());
-            }
-            if self.cancel.is_cancelled() {
-                return Err("the live session was cancelled".into());
-            }
-            if Instant::now() >= deadline {
-                return Err("the live session did not answer the commit".into());
-            }
-            state = self
-                .shared
-                .changed
-                .wait_timeout(state, CANCEL_POLL)
-                .unwrap_or_else(|error| error.into_inner())
-                .0;
+    fn refused(&self, status: u16) -> String {
+        match status {
+            401 | 403 => "ElevenLabs refused the API key".to_string(),
+            status => format!("ElevenLabs refused the live session (HTTP {status})"),
         }
     }
 
-    fn partial(&self) -> Partial {
-        let state = self.shared.lock();
-        Partial {
-            stable: state.committed.clone(),
-            tentative: match (state.committed.is_empty(), state.tentative.is_empty()) {
-                (false, false) => format!(" {}", state.tentative),
-                _ => state.tentative.clone(),
-            },
-        }
-    }
-}
-
-type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
-
-fn run(config: Config, incoming: Receiver<Outgoing>, shared: &Shared, cancel: &CancelToken) {
-    let started = Instant::now();
-    let mut socket = match connect(&config) {
-        Ok(socket) => socket,
-        Err(reason) => {
-            tracing::warn!(%reason, "scribe live session could not connect");
-            shared.fail(reason);
-            return;
-        }
-    };
-    tracing::debug!(
-        connect_ms = started.elapsed().as_millis() as u64,
-        "scribe live session connected"
-    );
-    let mut sent_samples = 0usize;
-    let outcome = pump(&mut socket, &incoming, shared, cancel, &mut sent_samples);
-    let _ = socket.close(None);
-    let _ = socket.flush();
-    match outcome {
-        Ok(()) => tracing::info!(
-            audio_ms = sent_samples / 16,
-            session_ms = started.elapsed().as_millis() as u64,
-            "scribe live session ended"
-        ),
-        Err(reason) => {
-            tracing::warn!(%reason, audio_ms = sent_samples / 16, "scribe live session failed");
-            shared.fail(reason);
-        }
-    }
-}
-
-/// When the session commits by itself: at a pause once the segment is long,
-/// at a shorter pause once it is longer, and without one before ElevenLabs
-/// would commit on its own.
-#[derive(Default)]
-struct CommitPolicy {
-    speech: crate::transcription::pause_segmenter::SpeechFrames,
-    /// Samples not yet a whole 20 ms frame.
-    frame: Vec<f32>,
-    /// Audio sent since the last commit.
-    uncommitted: usize,
-    /// Quiet audio at the end of what was sent.
-    quiet: usize,
-}
-
-impl CommitPolicy {
-    /// Takes `samples` in, returning the length of the prefix after which
-    /// to commit, when a commit is due inside them.
-    fn commit_within(&mut self, samples: &[f32]) -> Option<usize> {
-        use crate::transcription::pause_segmenter::FRAME_SAMPLES;
-        let mut taken = 0;
-        while taken < samples.len() {
-            let take = (FRAME_SAMPLES - self.frame.len()).min(samples.len() - taken);
-            self.frame.extend_from_slice(&samples[taken..taken + take]);
-            taken += take;
-            self.uncommitted += take;
-            if self.frame.len() < FRAME_SAMPLES {
-                break;
-            }
-            if self.speech.classify(&self.frame).quiet {
-                self.quiet += FRAME_SAMPLES;
-            } else {
-                self.quiet = 0;
-            }
-            self.frame.clear();
-            let due = self.uncommitted >= COMMIT_NOW_SAMPLES
-                || (self.uncommitted >= COMMIT_SOON_SAMPLES
-                    && self.quiet >= COMMIT_SOON_PAUSE_SAMPLES)
-                || (self.uncommitted >= COMMIT_AFTER_SAMPLES && self.quiet >= COMMIT_PAUSE_SAMPLES);
-            if due {
-                self.committed();
-                return Some(taken);
-            }
-        }
-        None
+    fn audio(&self, samples: &[f32]) -> String {
+        audio_message(samples, false)
     }
 
-    fn committed(&mut self) {
-        self.uncommitted = 0;
-        self.quiet = 0;
+    fn commit(&self) -> String {
+        audio_message(&[], true)
     }
-}
 
-/// Sends queued audio and reads the server's text until the session's owner
-/// drops it, cancels it, or it fails.
-fn pump(
-    socket: &mut Socket,
-    incoming: &Receiver<Outgoing>,
-    shared: &Shared,
-    cancel: &CancelToken,
-    sent_samples: &mut usize,
-) -> Result<(), String> {
-    let mut policy = CommitPolicy::default();
-    loop {
-        loop {
-            match incoming.try_recv() {
-                Ok(Outgoing::Audio(samples)) => {
-                    let mut rest = samples.as_slice();
-                    while !rest.is_empty() {
-                        let cut = policy.commit_within(rest);
-                        let (now, later) = rest.split_at(cut.unwrap_or(rest.len()));
-                        for chunk in now.chunks(MAX_CHUNK_SAMPLES) {
-                            send(socket, &audio_message(chunk, false))?;
-                            *sent_samples += chunk.len();
-                        }
-                        if cut.is_some() {
-                            commit(socket, shared, false)?;
-                        }
-                        rest = later;
-                    }
-                }
-                Ok(Outgoing::Commit) => {
-                    // ElevenLabs refuses a commit of almost no audio; then
-                    // the commits already answered are the whole text.
-                    if policy.uncommitted >= MIN_COMMIT_SAMPLES {
-                        commit(socket, shared, true)?;
-                    } else {
-                        shared.lock().final_sent = true;
-                        shared.changed.notify_all();
-                    }
-                    policy.committed();
-                }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return Ok(()),
-            }
-        }
-        if cancel.is_cancelled() {
-            return Ok(());
-        }
-        match socket.read() {
-            Ok(Message::Text(text)) => receive(text.as_str(), shared)?,
-            Ok(Message::Close(_)) => return Err("ElevenLabs closed the live session".into()),
-            Ok(_) => {}
-            Err(tungstenite::Error::Io(error))
-                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-            Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
-                return Err("ElevenLabs closed the live session".into());
-            }
-            Err(error) => return Err(format!("the live session's connection failed ({error})")),
-        }
+    fn receive(&self, message: &serde_json::Value, state: &mut State) -> Result<(), String> {
+        receive(message, state)
     }
-}
-
-/// Sends a commit and counts it, so its answer is told from an automatic
-/// commit; `last` marks the finish's.
-fn commit(socket: &mut Socket, shared: &Shared, last: bool) -> Result<(), String> {
-    // Counted before it is sent: its answer cannot arrive first.
-    {
-        let mut state = shared.lock();
-        state.commits_sent += 1;
-        state.final_sent |= last;
-    }
-    send(socket, &audio_message(&[], true))
-}
-
-fn send(socket: &mut Socket, message: &str) -> Result<(), String> {
-    socket
-        .send(Message::text(message))
-        .map_err(|error| format!("the live session's connection failed ({error})"))
 }
 
 /// One `input_audio_chunk` message.
@@ -435,32 +90,16 @@ fn audio_message(samples: &[f32], commit: bool) -> String {
 }
 
 /// Applies one server message. A message that ends the session is an error.
-fn receive(text: &str, shared: &Shared) -> Result<(), String> {
-    let Ok(message) = serde_json::from_str::<serde_json::Value>(text) else {
-        return Ok(());
-    };
+fn receive(message: &serde_json::Value, state: &mut State) -> Result<(), String> {
     let kind = message["message_type"].as_str().unwrap_or_default();
-    let body = |field: &str| {
-        message[field]
-            .as_str()
-            .unwrap_or_default()
-            .trim()
-            .to_string()
-    };
+    let body = |field: &str| message[field].as_str().unwrap_or_default().trim();
     match kind {
-        "partial_transcript" => {
-            shared.lock().tentative = body("text");
-            shared.changed.notify_all();
-        }
+        "partial_transcript" => state.show(body("text")),
         "committed_transcript" | "committed_transcript_with_timestamps" => {
-            shared.lock().answer(Some(&body("text")));
-            shared.changed.notify_all();
+            state.answer(Some(body("text")));
         }
         // A commit with nothing said answers with one of these and no text.
-        "insufficient_audio_activity" | "commit_throttled" => {
-            shared.lock().answer(None);
-            shared.changed.notify_all();
-        }
+        "insufficient_audio_activity" | "commit_throttled" => state.answer(None),
         "session_started" | "warning" | "" => {}
         "auth_error" => return Err("ElevenLabs refused the API key".into()),
         "quota_exceeded" => {
@@ -520,79 +159,16 @@ fn url(config: &Config) -> Result<url::Url, String> {
     Ok(url)
 }
 
-/// Connects and upgrades, all within [`CONNECT_TIMEOUT`], and leaves the
-/// socket polling for reads.
-fn connect(config: &Config) -> Result<Socket, String> {
-    let url = url(config)?;
-    let host = url.host_str().ok_or("the ElevenLabs address has no host")?;
-    let port = url
-        .port_or_known_default()
-        .ok_or("the ElevenLabs address has no port")?;
-    let unreachable = |reason: String| format!("couldn't reach ElevenLabs: {reason}");
-    let deadline = Instant::now() + CONNECT_TIMEOUT;
-    let addresses = (host, port)
-        .to_socket_addrs()
-        .map_err(|_| unreachable("the name couldn't be looked up (DNS)".into()))?;
-    let mut stream = None;
-    let mut last = "no address".to_string();
-    for address in addresses {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            last = "the connection timed out".into();
-            break;
-        }
-        match TcpStream::connect_timeout(&address, left) {
-            Ok(connected) => {
-                stream = Some(connected);
-                break;
-            }
-            Err(error) => last = format!("the connection failed ({error})"),
-        }
-    }
-    let stream = stream.ok_or_else(|| unreachable(last))?;
-    let left = deadline
-        .saturating_duration_since(Instant::now())
-        .max(Duration::from_millis(250));
-    let timeouts = |read: Duration| -> std::io::Result<()> {
-        stream.set_read_timeout(Some(read))?;
-        stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
-        stream.set_nodelay(true)
-    };
-    timeouts(left).map_err(|error| unreachable(error.to_string()))?;
-    let mut request = url
-        .as_str()
-        .into_client_request()
-        .map_err(|_| "the ElevenLabs address is not a WebSocket URL".to_string())?;
-    let key = tungstenite::http::HeaderValue::from_str(&config.key)
-        .map_err(|_| "the API key is not valid in a header".to_string())?;
-    request.headers_mut().insert("xi-api-key", key);
-    let poll = stream
-        .try_clone()
-        .map_err(|error| unreachable(error.to_string()))?;
-    let (socket, _response) =
-        tungstenite::client_tls(request, stream).map_err(|error| match error {
-            tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)) => {
-                match response.status().as_u16() {
-                    401 | 403 => "ElevenLabs refused the API key".to_string(),
-                    status => format!("ElevenLabs refused the live session (HTTP {status})"),
-                }
-            }
-            tungstenite::HandshakeError::Failure(error) => unreachable(error.to_string()),
-            tungstenite::HandshakeError::Interrupted(_) => {
-                unreachable("the connection timed out".into())
-            }
-        })?;
-    // The clone shares the socket, so this sets the session's read poll.
-    poll.set_read_timeout(Some(READ_POLL))
-        .map_err(|error| unreachable(error.to_string()))?;
-    Ok(socket)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
+    use std::time::{Duration, Instant};
+
+    use tungstenite::{Message, WebSocket};
 
     use super::*;
+    use crate::transcription::engine::{Partial, StreamFeed};
+    use crate::transcription::realtime::{COMMIT_PAUSE_SAMPLES, PROVISIONAL};
 
     /// A fake realtime endpoint on loopback: `script` drives one accepted
     /// WebSocket and returns what it wants checked.
@@ -653,7 +229,7 @@ mod tests {
         socket.send(Message::text(value.to_string())).unwrap();
     }
 
-    fn wait_for(session: &LiveSession, ready: impl Fn(&Partial) -> bool) -> Partial {
+    fn wait_for(session: &Session, ready: impl Fn(&Partial) -> bool) -> Partial {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let partial = session.partial();
@@ -685,7 +261,7 @@ mod tests {
             (target, audio, commit)
         });
         let cancel = CancelToken::new();
-        let mut session = LiveSession::open(config(&base, false), &cancel).unwrap();
+        let mut session = open(config(&base, false), &cancel).unwrap();
 
         session.feed(&vec![0.5; 6_400]).unwrap();
         let partial = wait_for(&session, |partial| !partial.tentative.is_empty());
@@ -766,7 +342,7 @@ mod tests {
             (first, second)
         });
         let cancel = CancelToken::new();
-        let mut session = LiveSession::open(config(&base, false), &cancel).unwrap();
+        let mut session = open(config(&base, false), &cancel).unwrap();
 
         // Quiet first, as a capture's pre-roll is, so the noise floor starts
         // low. Then 16 s of speech, a 0.5 s pause, and 2 s more: the pause is
@@ -790,27 +366,6 @@ mod tests {
     }
 
     #[test]
-    fn continuous_speech_is_committed_before_elevenlabs_would() {
-        let mut policy = CommitPolicy::default();
-        // Speech without a pause: one 20 ms frame in ten dips, as syllables
-        // do, which keeps the noise floor low and is far too short to
-        // commit at.
-        let mut clip = vec![0.0; 8_000];
-        for frame in 0..(40 * 50) {
-            if frame % 10 == 9 {
-                clip.extend(vec![0.0; 320]);
-            } else {
-                clip.extend(speech(320));
-            }
-        }
-        let cut = policy.commit_within(&clip).expect("a commit is due");
-        assert_eq!(cut, COMMIT_NOW_SAMPLES);
-        assert!(cut < 35 * 16_000, "before the automatic commit");
-        // The count starts again after it.
-        assert_eq!(policy.commit_within(&clip[cut..]), None);
-    }
-
-    #[test]
     fn a_session_elevenlabs_committed_on_its_own_is_not_trusted() {
         let (base, server) = serve(|socket, _| {
             next_json(socket);
@@ -826,7 +381,7 @@ mod tests {
             );
         });
         let cancel = CancelToken::new();
-        let mut session = LiveSession::open(config(&base, false), &cancel).unwrap();
+        let mut session = open(config(&base, false), &cancel).unwrap();
 
         session.feed(&speech(6_400)).unwrap();
         wait_for(&session, |partial| !partial.stable.is_empty());
@@ -850,7 +405,7 @@ mod tests {
             );
         });
         let cancel = CancelToken::new();
-        let mut session = LiveSession::open(config(&base, false), &cancel).unwrap();
+        let mut session = open(config(&base, false), &cancel).unwrap();
 
         session.feed(&speech(6_400)).unwrap();
         wait_for(&session, |partial| !partial.tentative.is_empty());
@@ -871,7 +426,7 @@ mod tests {
             matches!(socket.read(), Ok(Message::Text(_)))
         });
         let cancel = CancelToken::new();
-        let mut session = LiveSession::open(config(&base, false), &cancel).unwrap();
+        let mut session = open(config(&base, false), &cancel).unwrap();
 
         session.feed(&speech(1_600)).unwrap();
         assert_eq!(session.finalize().unwrap(), "");
@@ -885,7 +440,7 @@ mod tests {
             next_json(socket);
         });
         let cancel = CancelToken::new();
-        let mut session = LiveSession::open(config(&base, true), &cancel).unwrap();
+        let mut session = open(config(&base, true), &cancel).unwrap();
 
         session.feed(&vec![0.1; 800]).unwrap();
         assert_eq!(session.finalize().unwrap_err(), PROVISIONAL);
@@ -901,7 +456,7 @@ mod tests {
             );
         });
         let cancel = CancelToken::new();
-        let mut session = LiveSession::open(config(&base, false), &cancel).unwrap();
+        let mut session = open(config(&base, false), &cancel).unwrap();
         server.join().unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -922,7 +477,7 @@ mod tests {
         let base = format!("http://{}", closed.local_addr().unwrap());
         drop(closed);
         let cancel = CancelToken::new();
-        let mut session = LiveSession::open(config(&base, false), &cancel).unwrap();
+        let mut session = open(config(&base, false), &cancel).unwrap();
 
         let error = session.finalize().unwrap_err();
         assert!(error.starts_with("couldn't reach ElevenLabs"), "{error}");
@@ -936,7 +491,7 @@ mod tests {
             let _ = socket.read();
         });
         let cancel = CancelToken::new();
-        let mut session = LiveSession::open(config(&base, false), &cancel).unwrap();
+        let mut session = open(config(&base, false), &cancel).unwrap();
         session.feed(&speech(6_400)).unwrap();
         let canceller = cancel.clone();
         std::thread::spawn(move || {
@@ -975,7 +530,7 @@ mod tests {
             .map(|sample| f32::from(sample.unwrap()) / f32::from(i16::MAX))
             .collect();
         let cancel = CancelToken::new();
-        let mut session = LiveSession::open(
+        let mut session = open(
             Config {
                 base: crate::transcription::scribe::client::DEFAULT_BASE.into(),
                 key: key.trim().into(),
@@ -1018,7 +573,7 @@ mod tests {
             );
         });
         let cancel = CancelToken::new();
-        let mut session = LiveSession::open(config(&base, false), &cancel).unwrap();
+        let mut session = open(config(&base, false), &cancel).unwrap();
 
         session.feed(&vec![0.0; 6_400]).unwrap();
         assert_eq!(session.finalize().unwrap(), "");

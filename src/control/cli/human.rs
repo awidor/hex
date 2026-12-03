@@ -9,6 +9,7 @@ use crate::control::{
     settings::SettingValue,
 };
 use crate::dictation::vocabulary::VocabularyEntry;
+use crate::transcription::provider::Provider;
 use scrawl_capture::model::format_length;
 
 /// Prints `reply` and returns its exit code.
@@ -225,29 +226,31 @@ pub(super) fn human_settings(settings: &[SettingValue]) -> String {
 
 /// `••••abcd, saved`, or `••••abcd, from ELEVENLABS_API_KEY`: a key by its
 /// last four characters and where it comes from.
-pub(super) fn api_key_detail(key: &ApiKeyReport) -> String {
+pub(super) fn api_key_detail(key: &ApiKeyReport, provider: Provider) -> String {
     match key.source {
         ApiKeySource::Saved => format!("{}, saved", key.redacted),
-        ApiKeySource::Environment => format!(
-            "{}, from {}",
-            key.redacted,
-            crate::transcription::scribe::key::ENVIRONMENT
-        ),
+        ApiKeySource::Environment => {
+            format!("{}, from {}", key.redacted, provider.keys().environment)
+        }
     }
 }
 
-/// Whether a key is set, as `hex status`, `hex model`, and `hex key` say it.
-pub(super) fn api_key_text(key: Option<&ApiKeyReport>) -> String {
+/// Whether `provider`'s key is set, as `hex status`, `hex model`, and
+/// `hex key` say it.
+pub(super) fn api_key_text(key: Option<&ApiKeyReport>, provider: Provider) -> String {
     match key {
-        Some(key) => format!("set ({})", api_key_detail(key)),
-        None => "not set — run `hex key set`".into(),
+        Some(key) => format!("set ({})", api_key_detail(key, provider)),
+        None => format!("not set — run `hex key set{}`", provider.key_flag()),
     }
 }
 
-/// The language Scribe is told to expect, as a person reads it.
-pub(super) fn human_language(code: &str) -> String {
+/// The language a model is told to expect, as a person reads it.
+pub(super) fn human_language(code: &str, provider: Provider) -> String {
     if code == crate::transcription::models::AUTO_LANGUAGE {
-        "auto (Scribe detects it)".into()
+        match provider {
+            Provider::ElevenLabs => "auto (Scribe detects it)".into(),
+            Provider::Azure => "auto (MAI-Transcribe detects it)".into(),
+        }
     } else {
         language_label(code)
     }
@@ -270,8 +273,8 @@ pub(super) fn human_models(models: &[ModelInfo]) -> String {
                 model.id,
                 model.name,
                 model.live,
-                human_language(&model.language),
-                api_key_text(model.api_key.as_ref()),
+                human_language(&model.language, model.provider),
+                api_key_text(model.api_key.as_ref(), model.provider),
             )
         })
         .collect()
@@ -279,24 +282,33 @@ pub(super) fn human_models(models: &[ModelInfo]) -> String {
 
 /// `hex model status`.
 pub(super) fn human_model(model: &ModelInfo) -> String {
+    let api = if model.api_url.is_empty() {
+        "no Azure endpoint — run `hex settings set mai.endpoint <url>`"
+    } else {
+        &model.api_url
+    };
     format!(
         "Model: {} ({}; live: {})\n\
          Language: {}\n\
          API key: {}\n\
-         API: {}\n\
-         Audio you dictate is sent to ElevenLabs for transcription.\n",
+         API: {api}\n\
+         Audio you dictate is sent to {} for transcription.\n",
         model.name,
         model.id,
         model.live,
-        human_language(&model.language),
-        api_key_text(model.api_key.as_ref()),
-        model.api_url,
+        human_language(&model.language, model.provider),
+        api_key_text(model.api_key.as_ref(), model.provider),
+        model.provider.company(),
     )
 }
 
 /// `hex key status`.
 pub(super) fn human_api_key(status: &ApiKeyStatus) -> String {
-    let mut out = format!("API key: {}\n", api_key_text(status.api_key.as_ref()));
+    let mut out = format!(
+        "{} API key: {}\n",
+        status.provider.name(),
+        api_key_text(status.api_key.as_ref(), status.provider)
+    );
     if let Some(file) = &status.key_file {
         out.push_str(&format!("Key file: {}\n", file.display()));
     }
@@ -370,12 +382,12 @@ pub(super) fn human_status(report: &StatusReport) -> String {
     let mut model_line = format!(
         "{}, language: {}",
         model.name,
-        human_language(&model.language)
+        human_language(&model.language, model.provider)
     );
     if let Some(error) = &model.error {
         model_line.push_str(&format!("; error: {error}"));
     }
-    let api_key = api_key_text(model.api_key.as_ref());
+    let api_key = api_key_text(model.api_key.as_ref(), model.provider);
     let features = &report.features;
     let permissions = &report.permissions;
     let permission_line = if permissions.ready {

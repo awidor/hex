@@ -16,7 +16,9 @@ PipeWire (`capture.linux`), on Windows Windows.Graphics.Capture
 (`capture.windows`), (or a cabled iPhone through `scrawl-helper`'s
 mirror) and narration from Hex's microphone, takes ink and clicks (Shift on
 macOS and Windows, or the Annotate key held or the pen), sends the narration
-audio to ElevenLabs Scribe for its words and their timestamps
+audio to the selected model's service (ElevenLabs Scribe by default, or
+MAI-Transcribe-2 on Azure; below, "ElevenLabs" stands for whichever is
+selected) for its words and their timestamps
 ([what is sent](transcription.md#what-is-sent-where),
 [cost and privacy](transcription.md#cost-and-privacy)), writes a Scrawl bundle
 into Scrawl's captures folder, copies it to the clipboard, and sends it to an

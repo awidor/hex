@@ -625,9 +625,13 @@ fn rows(ui: &Ui) -> Vec<Row> {
             title: tr(feature.title()),
             about: tr(feature.summary()).into(),
             note: None,
-            warning: feature
-                .doubles_usage(settings)
-                .then(|| tr("While Final text is Batch, each dictation is sent to ElevenLabs twice, roughly doubling your usage").to_owned()),
+            warning: feature.doubles_usage(settings).then(|| {
+                match settings.transcription.model.provider() {
+                    crate::transcription::provider::Provider::ElevenLabs => tr("While Final text is Batch, each dictation is sent to ElevenLabs twice, roughly doubling your usage"),
+                    crate::transcription::provider::Provider::Azure => tr("While Final text is Batch, each dictation is sent to Microsoft twice, roughly doubling your usage"),
+                }
+                .to_owned()
+            }),
             on: feature.on(settings),
             locked: false,
             group,

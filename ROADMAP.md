@@ -1,8 +1,9 @@
 # Roadmap
 
 This is the work list of a personal fork of
-[anomalyco/hex](https://github.com/anomalyco/hex) that transcribes through the
-ElevenLabs Scribe cloud API. Hex has configurable hold-to-talk dictation,
+[anomalyco/hex](https://github.com/anomalyco/hex) that transcribes through a
+cloud API: ElevenLabs Scribe by default, or MAI-Transcribe-2 on the user's
+Azure resource. Hex has configurable hold-to-talk dictation,
 optional context-aware OpenCode post-processing, the HUD, bounded paste
 workers, Modes, History, and the shared Rune window. Meetings (beta) is a
 persisted opt-in (`meetings.enabled`, default off). The fork is developed and
@@ -23,8 +24,12 @@ Known to be undone or unverified:
   dictation retried with `hex model transcribe`. The 2026-12 upstream sync's tests pass on macOS and Linux CI (goldens regenerated and reviewed there), but no dictation or install of the merged tree has run anywhere.
 - Latency is unmeasured. `scripts/scribe-latency.py` times the batch and live
   paths; it needs a key and every run is billed.
-- The Scribe realtime WebSocket connects directly and ignores the proxy Hex
-  uses for HTTPS.
+- MAI-Transcribe-2 has never reached a real Azure resource: run
+  `scripts/mai-probe.py` (key check, batch, phrase-list limit, live session)
+  and work through [the plan's verification list](docs/plans/mai-transcribe.md#verify-with-a-real-resource),
+  then dictate with it, with and without live text.
+- The realtime WebSockets (Scribe and MAI) connect directly and ignore the
+  proxy Hex uses for HTTPS.
 - Windows: the code is type-checked by cross compilation only. It has never
   been run.
 - macOS: the code was edited without being compiled or run.

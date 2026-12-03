@@ -224,7 +224,7 @@ pub(in crate::rune_ui) fn open(ui: &mut Ui) {
     if ui.first_run.is_some() {
         return;
     }
-    let has_key = ui.api_key.is_set();
+    let has_key = ui.transcription_ready();
     let status = ui.platform.setup_status(has_key);
     let mic_granted = status.microphone == crate::desktop::onboarding::PermissionState::Ready;
     let granted = granted(status, ui.platform.paste);
@@ -373,7 +373,10 @@ pub(crate) fn restart(ui: &mut Ui, tx: &mut Tx) -> Result<(), String> {
     }
     ui.select_pane(super::super::Pane::General, tx);
     ui.first_run = None;
-    ui.tour = Some(onboarding::Tour::replay(ui.api_key.is_set(), &ui.platform));
+    ui.tour = Some(onboarding::Tour::replay(
+        ui.transcription_ready(),
+        &ui.platform,
+    ));
     open(ui);
     tx.settle();
     if ui.first_run.is_none() {
@@ -393,7 +396,7 @@ pub(in crate::rune_ui) fn poll(ui: &mut Ui, tx: &mut Tx) -> bool {
     let toggle = ui.settings.shortcut_mode == crate::dictation::ShortcutMode::Toggle;
     let release_microphone = ui.settings.release_microphone_while_idle;
     let warming = ui.view.as_ref().is_some_and(|view| view.listener.warming);
-    let has_key = ui.api_key.is_set();
+    let has_key = ui.transcription_ready();
     let streams = streams(ui);
     let (field, check, error) = (
         ui.api_key.field.clone(),
@@ -549,7 +552,7 @@ pub(in crate::rune_ui) fn skip(ui: &mut Ui) {
 /// done, and Settings says dictation waits for one.
 pub(super) fn finish(ui: &mut Ui) {
     use crate::desktop::onboarding::PermissionState::Ready;
-    let status = ui.platform.setup_status(ui.api_key.is_set());
+    let status = ui.platform.setup_status(ui.transcription_ready());
     if ui.live()
         && status.microphone == Ready
         && status.accessibility == Ready

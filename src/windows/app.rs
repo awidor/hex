@@ -480,10 +480,7 @@ impl WindowsDesktopHost {
         let Some(choice) = self.keyboard_switcher.take_due_when_idle(Instant::now()) else {
             return;
         };
-        let selection = crate::transcription::models::TranscriptionSelection {
-            model: choice.model,
-            language: choice.language,
-        };
+        let selection = choice.selection_for(&self.settings.transcription);
         if selection != self.settings.transcription {
             match self.apply_transcription(selection) {
                 Ok(()) => self.keyboard_switcher.commit(),
@@ -531,10 +528,7 @@ impl WindowsDesktopHost {
         else {
             return;
         };
-        match self.apply_transcription(crate::transcription::models::TranscriptionSelection {
-            model: choice.model,
-            language: choice.language,
-        }) {
+        match self.apply_transcription(choice.selection_for(&self.settings.transcription)) {
             Ok(()) => self.app_switcher.commit(),
             Err(_) => self.app_switcher.fail(Instant::now()),
         }
@@ -547,7 +541,7 @@ impl WindowsDesktopHost {
         }
         // Every transcription needs the key; until one is set the window and
         // the tray say so, and `refresh` starts listening once it is.
-        if !crate::transcription::models::is_ready() {
+        if !crate::transcription::models::is_ready(self.settings.transcription.model) {
             self.status = ListenerStatus::ApiKeyRequired;
             return;
         }
@@ -727,7 +721,7 @@ impl WindowsDesktopHost {
         if self.listen_when_ready
             && self.status == ListenerStatus::ApiKeyRequired
             && !self.is_running()
-            && crate::transcription::models::is_ready()
+            && crate::transcription::models::is_ready(self.settings.transcription.model)
         {
             self.start();
         }

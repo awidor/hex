@@ -5,13 +5,16 @@
 //! ElevenLabs documents as its lowest-latency input and is exactly what the
 //! engine holds, so nothing is encoded or written to disk.
 
-use std::time::{Duration, Instant};
-
 use serde::Deserialize;
 
-use super::error::ScribeError;
+use super::error::from_response;
 use crate::transcription::cancel::CancelToken;
-use crate::transcription::transcript::{Transcript, TranscriptSegment};
+use crate::transcription::error::{Failure, TranscribeError};
+use crate::transcription::http::{self, boundary, pcm_s16le};
+use crate::transcription::provider::Provider;
+use crate::transcription::transcript::{
+    SEGMENT_GAP_MS, Transcript, TranscriptSegment, ends_sentence,
+};
 
 /// The batch model.
 pub const MODEL: &str = "scribe_v3";
@@ -29,19 +32,6 @@ pub const MAX_KEYTERMS: usize = 1_000;
 const MAX_KEYTERM_CHARS: usize = 50;
 const MAX_KEYTERM_WORDS: usize = 5;
 const KEYTERM_FORBIDDEN: [char; 7] = ['<', '>', '{', '}', '[', ']', '\\'];
-/// How long connecting may take. A dictation waits on this, so it is shorter
-/// than a download's.
-pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
-/// A whole request's allowance before the clip's own share: an upload at a
-/// slow uplink's pace plus the model's run.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// The answer is JSON text with word times; 16 MiB is hours of speech.
-const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
-/// How long a failed request waits before its one retry.
-const RETRY_PAUSE: Duration = Duration::from_millis(400);
-/// A pause this long between words starts a new segment.
-const SEGMENT_GAP_MS: i64 = 1_000;
-
 /// How numbers are written (`numbers_format`, Scribe v3).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,97 +86,24 @@ pub fn transcribe(
     key: &str,
     clip: &Clip<'_>,
     cancel: Option<&CancelToken>,
-) -> Result<Transcript, ScribeError> {
+) -> Result<Transcript, TranscribeError> {
     let (content_type, body) = multipart(clip);
-    let audio_ms = clip.samples.len() / 16;
-    let timeout = REQUEST_TIMEOUT + Duration::from_millis(audio_ms as u64);
     let url = format!("{}{PATH}", base.trim_end_matches('/'));
-    let started = Instant::now();
-    let mut attempt = 1;
-    loop {
-        if cancel.is_some_and(CancelToken::is_cancelled) {
-            return Err(ScribeError::Cancelled);
-        }
-        match send(agent, &url, key, &content_type, &body, timeout) {
-            Ok(transcript) => {
-                tracing::info!(
-                    audio_ms,
-                    upload_bytes = body.len(),
-                    round_trip_ms = started.elapsed().as_millis() as u64,
-                    attempt,
-                    keyterms = keyterms(clip.keyterms).count(),
-                    "scribe transcribed a clip"
-                );
-                return Ok(transcript);
-            }
-            Err(Failure { error, timed_out }) => {
-                // A timeout already spent the clip's whole allowance.
-                if attempt == 1 && error.retryable() && !timed_out {
-                    tracing::warn!(%error, "scribe request failed; retrying once");
-                    attempt += 1;
-                    std::thread::sleep(RETRY_PAUSE);
-                    continue;
-                }
-                tracing::warn!(
-                    %error,
-                    audio_ms,
-                    round_trip_ms = started.elapsed().as_millis() as u64,
-                    attempt,
-                    "scribe request failed"
-                );
-                return Err(error);
-            }
-        }
-    }
-}
-
-struct Failure {
-    error: ScribeError,
-    timed_out: bool,
-}
-
-fn send(
-    agent: &ureq::Agent,
-    url: &str,
-    key: &str,
-    content_type: &str,
-    body: &[u8],
-    timeout: Duration,
-) -> Result<Transcript, Failure> {
-    let fail = |error| Failure {
-        error,
-        timed_out: false,
-    };
-    let request = ureq::http::Request::builder()
-        .method("POST")
-        .uri(url)
-        .header("xi-api-key", key)
-        .header("content-type", content_type)
-        .header("accept", "application/json")
-        .body(body)
-        .map_err(|_| fail(ScribeError::InvalidKey))?;
-    let request = agent
-        .configure_request(request)
-        .timeout_global(Some(timeout))
-        .build();
-    let mut response = agent.run(request).map_err(|error| Failure {
-        timed_out: matches!(error, ureq::Error::Timeout(_)),
-        error: ScribeError::Unreachable(crate::net::reason(&error)),
-    })?;
-    let status = response.status().as_u16();
-    let text = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_RESPONSE_BYTES)
-        .read_to_string()
-        .map_err(|error| Failure {
-            timed_out: matches!(error, ureq::Error::Timeout(_)),
-            error: ScribeError::Unreachable(crate::net::reason(&error)),
-        })?;
-    if !(200..300).contains(&status) {
-        return Err(fail(ScribeError::from_response(status, &text)));
-    }
-    parse(&text).map_err(fail)
+    let answer = http::upload(
+        agent,
+        &http::Upload {
+            provider: Provider::ElevenLabs,
+            url: &url,
+            key: ("xi-api-key", key),
+            content_type: &content_type,
+            body: &body,
+            audio_ms: clip.samples.len() / 16,
+            terms: keyterms(clip.keyterms).count(),
+        },
+        cancel,
+        from_response,
+    )?;
+    parse(&answer)
 }
 
 /// The keyterms the API accepts, first in list order, up to its limit.
@@ -204,16 +121,6 @@ pub(super) fn keyterm_ok(term: &str, max_chars: usize) -> bool {
         && term.chars().count() <= max_chars
         && term.split_whitespace().count() <= MAX_KEYTERM_WORDS
         && !term.contains(KEYTERM_FORBIDDEN)
-}
-
-/// 16-bit little-endian PCM of `samples`, clamped.
-pub(super) fn pcm_s16le(samples: &[f32]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(samples.len() * 2);
-    for sample in samples {
-        let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes
 }
 
 /// The request's `multipart/form-data` content type and body.
@@ -265,19 +172,6 @@ fn multipart(clip: &Clip<'_>) -> (String, Vec<u8>) {
     (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
-/// A boundary no clip contains by chance: 32 random hex digits.
-fn boundary() -> String {
-    let mut random = [0u8; 16];
-    if getrandom::fill(&mut random).is_err() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos());
-        random = nanos.to_le_bytes();
-    }
-    let digits: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("hex-scribe-{digits}")
-}
-
 #[derive(Deserialize)]
 struct Body {
     text: String,
@@ -300,9 +194,13 @@ struct BodyWord {
 /// The transcript in a `200` answer. Words are the API's own; segments are
 /// its words grouped into sentences, with the first word's start and the
 /// last word's end, since Scribe names no segments itself.
-fn parse(text: &str) -> Result<Transcript, ScribeError> {
+fn parse(text: &str) -> Result<Transcript, TranscribeError> {
     let body: Body = serde_json::from_str(text).map_err(|error| {
-        ScribeError::Malformed(format!("line {}, column {}", error.line(), error.column()))
+        Provider::ElevenLabs.error(Failure::Malformed(format!(
+            "line {}, column {}",
+            error.line(),
+            error.column()
+        )))
     })?;
     let mut words = Vec::new();
     let mut segments: Vec<TranscriptSegment> = Vec::new();
@@ -344,7 +242,7 @@ fn parse(text: &str) -> Result<Transcript, ScribeError> {
         });
         segment.text.push_str(&entry.text);
         segment.end_ms = end_ms;
-        if word.ends_with(['.', '?', '!', '。', '？', '！']) {
+        if ends_sentence(word) {
             segments.extend(open.take().map(trimmed));
         }
     }
@@ -367,121 +265,10 @@ fn milliseconds(seconds: f64) -> i64 {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::io::{Read as _, Write as _};
     use std::net::TcpListener;
 
     use super::*;
-
-    /// One request a fake ElevenLabs received.
-    pub(in crate::transcription::scribe) struct Received {
-        pub head: String,
-        pub body: Vec<u8>,
-    }
-
-    impl Received {
-        /// The value of the form field `name`, when the request has it.
-        pub fn field(&self, name: &str) -> Option<String> {
-            self.fields(name).into_iter().next()
-        }
-
-        pub fn fields(&self, name: &str) -> Vec<String> {
-            let body = String::from_utf8_lossy(&self.body);
-            let marker = format!("name=\"{name}\"\r\n\r\n");
-            body.match_indices(&marker)
-                .filter_map(|(at, _)| {
-                    let value = &body[at + marker.len()..];
-                    value.find("\r\n").map(|end| value[..end].to_string())
-                })
-                .collect()
-        }
-
-        /// The uploaded file's bytes.
-        pub fn file(&self) -> Vec<u8> {
-            let marker = b"Content-Type: application/octet-stream\r\n\r\n";
-            let start = self
-                .body
-                .windows(marker.len())
-                .position(|window| window == marker)
-                .expect("the request uploads a file")
-                + marker.len();
-            let boundary = self
-                .head
-                .lines()
-                .find_map(|line| line.split("boundary=").nth(1))
-                .expect("a multipart boundary")
-                .trim()
-                .to_string();
-            let closing = format!("\r\n--{boundary}--\r\n");
-            let end = self.body.len() - closing.len();
-            assert_eq!(&self.body[end..], closing.as_bytes());
-            self.body[start..end].to_vec()
-        }
-
-        pub fn header(&self, name: &str) -> Option<String> {
-            self.head.lines().find_map(|line| {
-                let (header, value) = line.split_once(':')?;
-                header
-                    .eq_ignore_ascii_case(name)
-                    .then(|| value.trim().to_string())
-            })
-        }
-    }
-
-    /// A fake ElevenLabs on loopback that answers each connection with the
-    /// next `(status, body)`, then returns what it received.
-    pub(in crate::transcription::scribe) fn serve(
-        answers: Vec<(u16, String)>,
-    ) -> (String, std::thread::JoinHandle<Vec<Received>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            let mut received = Vec::new();
-            for (status, answer) in answers {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut bytes = Vec::new();
-                let mut buffer = [0u8; 16_384];
-                let (head_end, length) = loop {
-                    let read = stream.read(&mut buffer).unwrap();
-                    assert!(read > 0, "the request ended before its head");
-                    bytes.extend_from_slice(&buffer[..read]);
-                    if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
-                        let head = String::from_utf8_lossy(&bytes[..end]).to_string();
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                let (name, value) = line.split_once(':')?;
-                                name.eq_ignore_ascii_case("content-length")
-                                    .then(|| value.trim().parse::<usize>().unwrap())
-                            })
-                            // A GET carries no body and no length.
-                            .unwrap_or(0);
-                        break (end + 4, length);
-                    }
-                };
-                while bytes.len() < head_end + length {
-                    let read = stream.read(&mut buffer).unwrap();
-                    assert!(read > 0, "the request ended before its body");
-                    bytes.extend_from_slice(&buffer[..read]);
-                }
-                received.push(Received {
-                    head: String::from_utf8_lossy(&bytes[..head_end]).to_string(),
-                    body: bytes[head_end..head_end + length].to_vec(),
-                });
-                let reply = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{answer}",
-                    answer.len()
-                );
-                stream.write_all(reply.as_bytes()).unwrap();
-            }
-            received
-        });
-        (base, server)
-    }
-
-    pub(in crate::transcription::scribe) fn agent() -> ureq::Agent {
-        crate::net::loopback_agent(|config| config.http_status_as_error(false))
-    }
+    use crate::transcription::test_server::{agent, serve};
 
     pub(in crate::transcription::scribe) const HELLO: &str = r#"{
         "language_code": "eng",
@@ -652,7 +439,7 @@ pub(super) mod tests {
 
         let error = transcribe(&agent(), &base, "sk_bad", &clip(&samples, &[]), None).unwrap_err();
 
-        assert_eq!(error, ScribeError::InvalidKey);
+        assert_eq!(error, Provider::ElevenLabs.error(Failure::InvalidKey));
         assert_eq!(server.join().unwrap().len(), 1);
     }
 
@@ -674,7 +461,7 @@ pub(super) mod tests {
 
         let error = transcribe(&agent(), &base, "sk", &clip(&samples, &[]), None).unwrap_err();
 
-        assert_eq!(error, ScribeError::Server { status: 502 });
+        assert_eq!(error.failure, Failure::Server { status: 502 });
         assert_eq!(server.join().unwrap().len(), 2);
     }
 
@@ -694,7 +481,7 @@ pub(super) mod tests {
         )
         .unwrap_err();
 
-        assert_eq!(error, ScribeError::Cancelled);
+        assert_eq!(error.failure, Failure::Cancelled);
     }
 
     #[test]
@@ -706,7 +493,10 @@ pub(super) mod tests {
 
         let error = transcribe(&agent(), &base, "sk", &clip(&samples, &[]), None).unwrap_err();
 
-        assert!(matches!(error, ScribeError::Unreachable(_)), "{error:?}");
+        assert!(
+            matches!(error.failure, Failure::Unreachable(_)),
+            "{error:?}"
+        );
         assert!(error.worth_retrying_later());
     }
 
@@ -721,7 +511,7 @@ pub(super) mod tests {
         let agent = crate::net::agent(DEFAULT_BASE, |config| {
             config
                 .http_status_as_error(false)
-                .timeout_connect(Some(CONNECT_TIMEOUT))
+                .timeout_connect(Some(http::CONNECT_TIMEOUT))
         });
         let samples: Vec<f32> = (0..16_000)
             .map(|index| (index as f32 * 0.05).sin() * 0.2)
@@ -751,7 +541,7 @@ pub(super) mod tests {
     #[test]
     fn an_answer_that_is_not_a_transcript_is_malformed() {
         let error = parse("<html>gateway</html>").unwrap_err();
-        assert!(matches!(error, ScribeError::Malformed(_)));
+        assert!(matches!(error.failure, Failure::Malformed(_)));
         assert!(!error.to_string().contains("gateway"));
     }
 }

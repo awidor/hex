@@ -387,6 +387,19 @@ pub fn apply(
                  shortcut first",
             ));
         }
+        "mai.endpoint" => {
+            let endpoint = candidate.mai.endpoint.trim().to_owned();
+            if !endpoint.is_empty()
+                && let Err(why) = crate::transcription::mai::endpoint::parse(&endpoint)
+            {
+                return Err(invalid(name, why));
+            }
+            candidate.mai.endpoint = endpoint;
+        }
+        "mai.streaming_deployment" => {
+            candidate.mai.streaming_deployment =
+                candidate.mai.streaming_deployment.trim().to_owned();
+        }
         "show_dock_icon" => effects.push(Effect::DockIcon),
         "updates.channel" => effects.push(Effect::CheckForUpdates),
         _ => {}
@@ -708,6 +721,32 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.code, "shortcut-in-use");
+    }
+
+    #[test]
+    fn an_azure_endpoint_is_saved_only_when_hex_can_send_to_it() {
+        let settings = AppSettings::default();
+        let saved = apply(&settings, "mai.endpoint", " my-hex ", &rules()).unwrap();
+        assert_eq!(saved.settings.mai.endpoint, "my-hex");
+        let cleared = apply(&saved.settings, "mai.endpoint", "", &rules()).unwrap();
+        assert_eq!(cleared.settings.mai.endpoint, "");
+        let error = apply(
+            &settings,
+            "mai.endpoint",
+            "http://my-hex.cognitiveservices.azure.com",
+            &rules(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "invalid-value");
+        assert!(error.message.contains("https://"), "{}", error.message);
+        let deployment = apply(
+            &settings,
+            "mai.streaming_deployment",
+            " live-mai ",
+            &rules(),
+        )
+        .unwrap();
+        assert_eq!(deployment.settings.mai.streaming_deployment, "live-mai");
     }
 
     fn rules() -> ShortcutRules {
@@ -1344,11 +1383,7 @@ mod tests {
         ] {
             let error = apply(&settings, key, value, &rules()).unwrap_err();
             assert_eq!(error.code, "read-only", "{key}");
-            assert!(
-                error.message.contains("hex model use scribe_v3"),
-                "{}",
-                error.message
-            );
+            assert!(error.message.contains("hex model use"), "{}", error.message);
         }
         assert_eq!(
             apply(&settings, "bogus", "1", &rules()).unwrap_err().code,

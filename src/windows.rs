@@ -29,7 +29,7 @@ use crate::desktop::events::{
 use crate::transcription::models::{
     AUTO_LANGUAGE, TranscriptionModelId, TranscriptionSelection, validate,
 };
-use crate::transcription::scribe::ScribeTranscriber;
+use crate::transcription::transcriber::Transcriber;
 
 #[derive(Parser)]
 #[command(
@@ -330,7 +330,7 @@ fn stream_bench(wav: &Path, speed: f64, selection: &TranscriptionSelection) -> R
         .map_err(|error| eyre!("could not read {}: {error:?}", wav.display()))?;
     let samples = clip.samples().to_vec();
     let audio_ms = samples.len() / 16;
-    let mut transcriber = ScribeTranscriber::load(selection)?;
+    let mut transcriber = Transcriber::load(selection)?;
     let started = Instant::now();
     let offline = transcriber.transcribe(&samples)?;
     let offline_ms = started.elapsed().as_millis();
@@ -412,7 +412,7 @@ fn capture(
 ) -> Result<()> {
     shutdown.store(false, Ordering::Relaxed);
     let _instance = crate::desktop::instance::acquire("windows-capture")?;
-    let mut transcriber = ScribeTranscriber::load(selection)?;
+    let mut transcriber = Transcriber::load(selection)?;
     let input = match device {
         Some(name) => AudioInput::open_matching(name)?,
         None => AudioInput::open_system_default()?,

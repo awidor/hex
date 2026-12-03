@@ -19,7 +19,7 @@ use crate::dictation::service::{DictationQueue, Effect, MICROPHONE_LOST, Service
 use crate::dictation::{DictationCapture, Finish, POST_RELEASE_TAIL, ReleaseWait};
 use crate::transcription::engine::{PendingTranscript, TranscriptionEngine};
 use crate::transcription::models::TranscriptionSelection;
-use crate::transcription::scribe::ScribeTranscriber;
+use crate::transcription::transcriber::Transcriber;
 use crate::windows::input::WindowsHotkey;
 use crate::windows::input::{HotkeyAction, WindowsHotkeyMonitor};
 use crate::windows::paste::WindowsPaster;
@@ -273,9 +273,7 @@ pub fn run(
     // Nothing is loaded or sent here: the transcriber only remembers the
     // language. The engine outlives the output worker, which waits on its
     // transcripts.
-    let engine = Arc::new(TranscriptionEngine::start(ScribeTranscriber::load(
-        selection,
-    )?)?);
+    let engine = Arc::new(TranscriptionEngine::start(Transcriber::load(selection)?)?);
     engine.share();
     // With the microphone released the real sample rate is unknown until the
     // first open; this placeholder capture is replaced on Reopened.

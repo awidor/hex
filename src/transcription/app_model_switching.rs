@@ -138,8 +138,8 @@ impl Switcher {
     }
 
     /// The choice to switch to once its debounce (or retry backoff) passes,
-    /// unless it already names `selection`. A mode that matches the current
-    /// model and language settles immediately as a no-op. The host never calls
+    /// unless it would leave `selection` as it is: a mode whose language is
+    /// already selected settles immediately as a no-op. The host never calls
     /// this while a dictation records, so a due switch waits for idle.
     pub(crate) fn take_due(
         &mut self,
@@ -159,7 +159,7 @@ impl Switcher {
         }
         let choice = choice.clone();
         let failures = *failures;
-        if choice.model == selection.model && choice.language == selection.language {
+        if choice.selection_for(selection) == *selection {
             self.state = State::Settled(choice);
             return None;
         }

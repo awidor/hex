@@ -1,5 +1,6 @@
-//! First-run setup state. Every OS needs an ElevenLabs API key before Hex
-//! can transcribe. macOS also gates dictation on its privacy permissions.
+//! First-run setup state. Every OS needs the selected model's API key (an
+//! ElevenLabs key unless MAI-Transcribe-2 on Azure is chosen) before Hex can
+//! transcribe. macOS also gates dictation on its privacy permissions.
 //! Windows has one switch that matters, "Let desktop apps access your
 //! microphone", which the tour shows only while it is off. Linux has no such
 //! grants, so only the key applies.
@@ -65,8 +66,8 @@ pub struct PermissionWarning {
 pub struct SetupStatus {
     pub microphone: PermissionState,
     pub accessibility: PermissionState,
-    /// A transcription can be asked for: an ElevenLabs API key is set
-    /// (`transcription::models::is_ready`). The name is from when a local
+    /// A transcription can be asked for: the selected model's API key (and,
+    /// for Azure, its endpoint) is set (`transcription::models::is_ready`). The name is from when a local
     /// model had to be installed; the hosts that report it still use it.
     pub transcription_model: bool,
 }
@@ -1123,12 +1124,12 @@ pub fn status(selection: &TranscriptionSelection) -> SetupStatus {
 }
 
 /// Whether a transcription can be asked for with the saved `selection`: it
-/// is usable as it is, and an ElevenLabs API key is set. Onboarding's
-/// completion and every listener's Enable decide with this one check
-/// (`models::is_ready`).
+/// is usable as it is, and its service has its API key (and, for Azure, an
+/// endpoint). Onboarding's completion and every listener's Enable decide
+/// with this one check (`models::is_ready`).
 pub fn model_ready(selection: &TranscriptionSelection) -> bool {
     crate::transcription::models::validate_saved(selection).is_ok()
-        && crate::transcription::models::is_ready()
+        && crate::transcription::models::is_ready(selection.model)
 }
 
 /// Whether a macOS launch can proceed: every permission and an API key.

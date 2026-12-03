@@ -329,6 +329,7 @@ fn on_close(ui: &mut Ui, tx: &mut Tx) {
     ui.close_dialogs();
     // A key typed but not saved doesn't wait in a hidden window.
     ui.api_key.field.clear();
+    ui.azure_key.field.clear();
     // HUD Lab's demo would otherwise stay on screen; reopening starts at
     // General, and coming back to HUD Lab starts the demo again.
     if ui.pane == Pane::HudLab {
@@ -608,8 +609,12 @@ pub(crate) struct Ui {
     #[cfg(all(target_os = "macos", hex_capture))]
     paste_preview: paste_picker::Preview,
     capture: Capture,
-    /// General's API key field and the key the host holds.
+    /// General's API key fields and the keys the host holds: ElevenLabs'
+    /// and the Azure resource's.
     api_key: api_key::ApiKey,
+    azure_key: api_key::ApiKey,
+    /// General's Azure endpoint and live deployment fields.
+    azure: api_key::AzureFields,
     vocabulary: vocabulary::VocabularyEditor,
     /// When a text field last changed without being saved.
     draft_since: Option<Instant>,
@@ -708,14 +713,14 @@ impl Ui {
                 tr("Mouse shortcuts are in Labs now, so your mouse-button shortcut went back to the default. Turn on Labs › Mouse shortcuts to use one again.").to_owned()
             });
         }
-        ui.api_key.source = api_key::Source::read();
+        api_key::refresh(&mut ui);
         ui.history = history::HistoryPane::shared(store);
         ui.output = output::OutputPane::shuffled();
         ui.modes.load_personal_commands();
         ui.platform.developer =
             crate::dev_build::is_dev_build() && crate::DEVELOPER_FEATURES_ENABLED;
         ui.platform.hud.tuning = crate::rune_hud::dot_scope::lab();
-        ui.tour = onboarding::Tour::start(ui.api_key.is_set(), &ui.platform);
+        ui.tour = onboarding::Tour::start(ui.transcription_ready(), &ui.platform);
         onboarding_kit::live::open(&mut ui);
         ui.platform.set_login_item(host::launch_at_login());
         ui
@@ -755,6 +760,8 @@ impl Ui {
             paste_preview: paste_picker::Preview::default(),
             capture: Capture::Idle,
             api_key: api_key::ApiKey::default(),
+            azure_key: api_key::ApiKey::default(),
+            azure: api_key::AzureFields::default(),
             vocabulary,
             draft_since: None,
             duck_volume_drag: None,
@@ -798,6 +805,19 @@ impl Ui {
     /// A scene or test: nothing here runs on real time.
     fn is_fixture(&self) -> bool {
         matches!(self.service, Service::Fixture(_))
+    }
+
+    /// Whether the selected model's service can be asked: its API key is
+    /// set and, for MAI-Transcribe, an Azure endpoint is saved.
+    fn transcription_ready(&self) -> bool {
+        use crate::transcription::provider::Provider;
+        match self.settings.transcription.model.provider() {
+            Provider::ElevenLabs => self.api_key.is_set(),
+            Provider::Azure => {
+                self.azure_key.is_set()
+                    && crate::transcription::mai::endpoint_for(&self.settings.mai).is_ok()
+            }
+        }
     }
 
     fn send(&mut self, request: Request) {
@@ -1152,6 +1172,7 @@ impl Ui {
         self.open = None;
         // A key typed but not saved doesn't stay behind in a pane left.
         self.api_key.field.clear();
+        self.azure_key.field.clear();
         models::close(self);
         self.close_dialogs();
         self.output.prompt_copied = false;

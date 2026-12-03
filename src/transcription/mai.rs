@@ -1,0 +1,295 @@
+//! MAI-Transcribe on Microsoft Azure, the second transcription service.
+//!
+//! A clip is one HTTPS request to the resource's fast transcription API
+//! ([`client`], `MAI-Transcribe-2`); a live session is one WebSocket to the
+//! resource's deployment of `MAI-Transcribe-2-Streaming` ([`live`]). The
+//! endpoint and the deployment are settings and the key is
+//! [`api_key::AZURE`]; all are read for each request, so a change applies to
+//! the next dictation without a restart. Audio leaves this computer for
+//! Microsoft on every transcription made with this model.
+
+pub mod client;
+pub mod endpoint;
+mod error;
+pub mod live;
+
+use std::sync::RwLock;
+
+use serde::{Deserialize, Serialize};
+
+use crate::transcription::api_key;
+use crate::transcription::cancel::{CancelToken, job_cancel};
+use crate::transcription::engine::StreamFeed;
+use crate::transcription::error::{Failure, TranscribeError};
+use crate::transcription::http;
+use crate::transcription::models::{AUTO_LANGUAGE, TranscriptionSelection};
+use crate::transcription::provider::Provider;
+use crate::transcription::transcript::Transcript;
+pub use endpoint::Endpoint;
+
+/// The batch model's name, as requests give it.
+pub const MODEL: &str = "MAI-Transcribe-2";
+/// The live model, and the deployment name Hex expects unless another is set.
+pub const STREAMING_MODEL: &str = "MAI-Transcribe-2-Streaming";
+/// Overrides the saved endpoint, under the name Microsoft's examples use.
+pub const ENDPOINT_ENVIRONMENT: &str = "AZURE_SPEECH_ENDPOINT";
+
+/// The `mai` object in `settings.json`.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct MaiSettings {
+    /// The Azure resource's endpoint or name; empty until one is saved.
+    pub endpoint: String,
+    /// The name of the live model's deployment on the resource; empty means
+    /// [`STREAMING_MODEL`].
+    pub streaming_deployment: String,
+}
+
+static SETTINGS: RwLock<MaiSettings> = RwLock::new(MaiSettings {
+    endpoint: String::new(),
+    streaming_deployment: String::new(),
+});
+
+/// Called by `AppSettings` whenever settings load or save, so the next
+/// request uses them.
+pub(crate) fn apply(settings: &MaiSettings) {
+    SETTINGS
+        .write()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone_from(settings);
+}
+
+fn settings() -> MaiSettings {
+    SETTINGS
+        .read()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
+}
+
+/// The endpoint the environment names, which wins over the saved one.
+pub fn environment_endpoint() -> Option<String> {
+    // Unit tests never read this computer's endpoint.
+    if cfg!(test) {
+        return None;
+    }
+    std::env::var(ENDPOINT_ENVIRONMENT)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// Where requests go: the environment's endpoint, else the saved one.
+pub fn endpoint() -> Result<Endpoint, TranscribeError> {
+    endpoint_for(&settings())
+}
+
+/// Where requests go under `settings`, for a process that read settings
+/// without applying them (`hex model status`).
+pub fn endpoint_for(settings: &MaiSettings) -> Result<Endpoint, TranscribeError> {
+    match environment_endpoint() {
+        Some(text) => resolve(&text),
+        None => resolve(&settings.endpoint),
+    }
+}
+
+/// The live model's deployment on the resource.
+pub(crate) fn streaming_deployment() -> String {
+    let saved = settings().streaming_deployment;
+    let saved = saved.trim();
+    if saved.is_empty() {
+        STREAMING_MODEL.to_owned()
+    } else {
+        saved.to_owned()
+    }
+}
+
+fn resolve(text: &str) -> Result<Endpoint, TranscribeError> {
+    if text.trim().is_empty() {
+        return Err(Provider::Azure.error(Failure::MissingEndpoint));
+    }
+    endpoint::parse(text).map_err(|why| Provider::Azure.error(Failure::BadEndpoint(why.into())))
+}
+
+/// Why a request can't be made at all: no key, or no usable endpoint.
+pub fn unready() -> Option<TranscribeError> {
+    if !api_key::AZURE.is_set() {
+        return Some(Provider::Azure.error(Failure::MissingKey));
+    }
+    endpoint().err()
+}
+
+/// MAI-Transcribe for one language selection.
+pub struct MaiTranscriber {
+    selection: TranscriptionSelection,
+}
+
+impl MaiTranscriber {
+    pub(crate) fn new(selection: TranscriptionSelection) -> Self {
+        Self { selection }
+    }
+
+    pub(crate) fn selection(&self) -> &TranscriptionSelection {
+        &self.selection
+    }
+
+    /// The locale sent with a request; `None` lets MAI detect the language.
+    fn locale(&self) -> Option<&str> {
+        match self.selection.language.as_str() {
+            "" | AUTO_LANGUAGE => None,
+            // MAI names Norwegian by its written standard.
+            "no" => Some("nb"),
+            language => Some(language),
+        }
+    }
+
+    pub(crate) fn request(
+        &mut self,
+        samples: &[f32],
+        word_times: bool,
+    ) -> Result<Transcript, TranscribeError> {
+        let key = api_key::AZURE
+            .current()
+            .ok_or_else(|| Provider::Azure.error(Failure::MissingKey))?;
+        let endpoint = endpoint()?;
+        self.request_with(
+            &http::agent_for(&endpoint.batch),
+            &endpoint.batch,
+            &key.secret,
+            samples,
+            word_times,
+        )
+    }
+
+    fn request_with(
+        &mut self,
+        agent: &ureq::Agent,
+        base: &str,
+        key: &str,
+        samples: &[f32],
+        word_times: bool,
+    ) -> Result<Transcript, TranscribeError> {
+        let phrases = crate::dictation::vocabulary::keyterms();
+        let clip = client::Clip {
+            samples,
+            locale: self.locale(),
+            phrases: &phrases,
+            word_times,
+            clean: crate::transcription::scribe::no_verbatim(),
+        };
+        let cancel = job_cancel();
+        client::transcribe(agent, base, key, &clip, cancel.as_ref())
+    }
+
+    /// Opens a live session on the resource's deployment of the live model
+    /// and hands it to `drive`. `provisional` sessions only show their text.
+    pub(crate) fn with_stream<R>(
+        &mut self,
+        cancel: &CancelToken,
+        provisional: bool,
+        drive: impl FnOnce(&mut dyn StreamFeed) -> R,
+    ) -> Result<R, String> {
+        let key = api_key::AZURE
+            .current()
+            .ok_or_else(|| Provider::Azure.error(Failure::MissingKey).to_string())?;
+        let base = endpoint()
+            .map_err(|error| error.to_string())?
+            .realtime
+            .ok_or_else(|| LIVE_NEEDS_RESOURCE.to_string())?;
+        let mut session = live::open(
+            live::Config {
+                base,
+                key: key.secret,
+                deployment: streaming_deployment(),
+                language: self.locale().map(str::to_string),
+                provisional,
+            },
+            cancel,
+        )?;
+        Ok(drive(&mut session))
+    }
+}
+
+/// Why a regional endpoint has no live text.
+const LIVE_NEEDS_RESOURCE: &str = "live text needs the resource's own endpoint \
+     (https://<name>.cognitiveservices.azure.com), not a regional one";
+
+/// Whether live sessions can be opened: a key, and an endpoint that names
+/// the resource rather than a region.
+pub(crate) fn streams() -> bool {
+    unready().is_none() && endpoint().is_ok_and(|endpoint| endpoint.realtime.is_some())
+}
+
+/// Checks `secret` against `endpoint` without sending audio. See
+/// [`client::check_key`].
+pub fn check_key_at(endpoint: &Endpoint, secret: &str) -> Result<(), TranscribeError> {
+    let agent = crate::net::agent(&endpoint.batch, |config| {
+        config
+            .http_status_as_error(false)
+            .timeout_connect(Some(http::CONNECT_TIMEOUT))
+            .timeout_global(Some(std::time::Duration::from_secs(15)))
+    });
+    client::check_key(&agent, &endpoint.batch, secret)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcription::models::TranscriptionModelId;
+    use crate::transcription::test_server::{agent, serve};
+
+    fn transcriber(language: &str) -> MaiTranscriber {
+        MaiTranscriber::new(TranscriptionSelection {
+            model: TranscriptionModelId::MaiTranscribe2,
+            language: language.into(),
+        })
+    }
+
+    #[test]
+    fn a_selection_is_a_locale_and_auto_sends_none() {
+        assert_eq!(transcriber("de").locale(), Some("de"));
+        assert_eq!(transcriber("no").locale(), Some("nb"));
+        assert_eq!(transcriber("auto").locale(), None);
+    }
+
+    #[test]
+    fn nothing_is_sent_without_a_key() {
+        let error = transcriber("en")
+            .request(&[0.0; 16_000], false)
+            .unwrap_err();
+        assert_eq!(error.failure, Failure::MissingKey);
+        assert_eq!(error.provider, Provider::Azure);
+    }
+
+    #[test]
+    fn an_endpoint_is_missing_usable_or_refused_with_why() {
+        assert_eq!(resolve("  ").unwrap_err().failure, Failure::MissingEndpoint);
+        assert_eq!(
+            resolve("my-hex").unwrap().batch,
+            "https://my-hex.cognitiveservices.azure.com"
+        );
+        let refused = resolve("http://example.com").unwrap_err();
+        assert!(
+            matches!(refused.failure, Failure::BadEndpoint(_)),
+            "{refused:?}"
+        );
+        assert!(refused.to_string().contains("https://"), "{refused}");
+    }
+
+    #[test]
+    fn a_request_carries_the_selection() {
+        let (base, server) = serve(vec![(
+            200,
+            r#"{"durationMilliseconds":1000,"combinedPhrases":[{"text":"Hallo."}]}"#.into(),
+        )]);
+
+        let transcript = transcriber("de")
+            .request_with(&agent(), &base, "az_test", &[0.0; 16_000], false)
+            .unwrap();
+
+        assert_eq!(transcript.text, "Hallo.");
+        let received = server.join().unwrap();
+        let definition: serde_json::Value =
+            serde_json::from_str(&received[0].field("definition").unwrap()).unwrap();
+        assert_eq!(definition["locales"], serde_json::json!(["de"]));
+    }
+}

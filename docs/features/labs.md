@@ -43,8 +43,9 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 ├── Appearance      no    labs.appearance + labs.appearance_theme (system/light/dark, default system)  the main window is forced light or dark instead of following the system; the onboarding HUD preview and the Sounds sheet's HUD replay inside the window, and every overlay window, keep following the OS. On Windows the title bar follows too, through its background and light/dark mode; Windows 10 has no caption colour, so DWM keeps its own light or dark caption background (builds before 19041 keep the OS caption) while its text and buttons follow
 ├── ~~Release notes link~~ GRADUATED upstream in the 2026-12 merge: selecting the version in the sidebar reads a published build's notes; this fork publishes no builds
 ├── Live chapters   no    labs.live_chapters           (macOS)   chapters a meeting while it records, boundary pass after Stop
-├── Vocabulary biasing no labs.vocabulary_biasing                the saved vocabulary terms go to ElevenLabs as Scribe keyterms, which it bills extra;
-│                                        off, no request carries them (#452/#457; transcription.md#vocabulary-as-keyterms)
+├── Vocabulary biasing no labs.vocabulary_biasing                the saved vocabulary terms go to ElevenLabs as Scribe keyterms, which it bills extra,
+│                                        or to Azure as MAI-Transcribe-2's phrase list; off, no request carries them
+│                                        (#452/#457; transcription.md#vocabulary-as-keyterms)
 ├── Switch language with keyboard layout  no  keyboard_model_switching.enabled  (macOS, Windows, X11; `hex labs` name keyboard-model-switching)
 │                                        the input source picks its mapped transcription language (#216); General shows the mappings while on
 ├── Switch language with app no  labs.app_model_switching    (macOS, Windows; `hex labs` name app-model-switching)
@@ -107,7 +108,7 @@ Feature             Pane  Toggle (settings.json, hex settings)   On: what it doe
 │                                        // an_empty_transcript_is_no_speech, only_scribe_can_be_named_and_the_language_can_be_given,
 │                                        // transcribing_here_without_a_key_is_refused_before_any_upload, a_refusal_follows_hexs_code_rather_than_its_status
 │                                        // (control/cli/transcribe.rs); no transcript answer was observed on a media file, and nothing ran on macOS or Windows
-├── Keep recordings no    labs.keep_recordings         History entries keep their dictation audio; Play hears it, and Transcribe again sends it to ElevenLabs
+├── Keep recordings no    labs.keep_recordings         History entries keep their dictation audio; Play hears it, and Transcribe again sends it to the selected model's service
 │                                        in a language chosen for that run (#1032)
 ├── Hide menu bar icon no labs.hide_menu_bar_icon      (macOS) the menu-bar icon hides while no meeting is under way; shortcuts keep working, reopening Hex shows Settings (#1064)
 ├── Pause from menu bar no labs.pause_menu             (macOS) the menu bar's action block offers Pause Hex; while paused every capture shortcut and the secure-input hotkeys are inert, the event tap passes keys through, and Resume waits for a neutral keyboard (#82)

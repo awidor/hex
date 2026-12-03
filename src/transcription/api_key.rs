@@ -1,7 +1,7 @@
-//! The ElevenLabs API key: `ELEVENLABS_API_KEY`, else an owner-only file
-//! beside `settings.json`.
+//! The API keys, one per service: an environment variable, else an
+//! owner-only file beside `settings.json`.
 //!
-//! The key is read for each request, so saving one applies to the next
+//! A key is read for each request, so saving one applies to the next
 //! dictation without a restart. It is never logged, never written to
 //! `settings.json`, and never part of an error.
 
@@ -13,13 +13,14 @@ use std::time::{Duration, Instant};
 
 use color_eyre::eyre::{Result, WrapErr, eyre};
 
-/// The environment variable that overrides the saved key.
-pub const ENVIRONMENT: &str = "ELEVENLABS_API_KEY";
+/// ElevenLabs' key: `ELEVENLABS_API_KEY`, else `elevenlabs.key`.
+pub static ELEVENLABS: KeyStore = KeyStore::new("ELEVENLABS_API_KEY", "elevenlabs.key");
+/// The Azure resource's key: `AZURE_SPEECH_API_KEY`, as Microsoft's own
+/// examples name it, else `azure-speech.key`.
+pub static AZURE: KeyStore = KeyStore::new("AZURE_SPEECH_API_KEY", "azure-speech.key");
 
-/// The key file's name in Hex's data folder.
-const FILE: &str = "elevenlabs.key";
-
-/// Longest key Hex accepts. ElevenLabs keys are about 50 characters.
+/// Longest key Hex accepts. ElevenLabs keys are about 50 characters and
+/// Azure's at most 84.
 const MAX_KEY_CHARS: usize = 512;
 
 /// Where the key in use comes from.
@@ -46,39 +47,85 @@ impl std::fmt::Debug for ApiKey {
     }
 }
 
-/// The key requests are sent with: the environment's, else the saved one.
-pub fn current() -> Option<ApiKey> {
-    // Unit tests never read this computer's key or reach ElevenLabs.
-    #[cfg(test)]
-    return None;
-    #[cfg(not(test))]
-    resolve(
-        std::env::var(ENVIRONMENT).ok().as_deref(),
-        path().ok().as_deref(),
-    )
+/// One service's key.
+pub struct KeyStore {
+    /// The environment variable that overrides the saved key.
+    pub environment: &'static str,
+    /// The key file's name in Hex's data folder.
+    file: &'static str,
+    presence: Mutex<Option<(Instant, bool)>>,
 }
 
-/// Whether a key is available, without reading it into a caller's hands.
-/// The answer is remembered for [`PRESENCE_TTL`], because a recording asks
-/// many times a second; saving or clearing a key here forgets it at once,
-/// and a key file written by another process is seen within that time.
-pub fn is_set() -> bool {
-    let mut presence = PRESENCE.lock().unwrap_or_else(|error| error.into_inner());
-    if let Some((asked, set)) = *presence
-        && asked.elapsed() < PRESENCE_TTL
-    {
-        return set;
-    }
-    let set = current().is_some();
-    *presence = Some((Instant::now(), set));
-    set
-}
-
+/// How long [`KeyStore::is_set`] trusts its last answer.
 const PRESENCE_TTL: Duration = Duration::from_secs(1);
-static PRESENCE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
 
-fn forget_presence() {
-    *PRESENCE.lock().unwrap_or_else(|error| error.into_inner()) = None;
+impl KeyStore {
+    const fn new(environment: &'static str, file: &'static str) -> Self {
+        Self {
+            environment,
+            file,
+            presence: Mutex::new(None),
+        }
+    }
+
+    /// The key requests are sent with: the environment's, else the saved one.
+    pub fn current(&self) -> Option<ApiKey> {
+        // Unit tests never read this computer's keys or reach a service.
+        #[cfg(test)]
+        return None;
+        #[cfg(not(test))]
+        resolve(
+            std::env::var(self.environment).ok().as_deref(),
+            self.path().ok().as_deref(),
+        )
+    }
+
+    /// Whether a key is available, without reading it into a caller's hands.
+    /// The answer is remembered for [`PRESENCE_TTL`], because a recording
+    /// asks many times a second; saving or clearing a key here forgets it at
+    /// once, and a key file written by another process is seen within that
+    /// time.
+    pub fn is_set(&self) -> bool {
+        let mut presence = self
+            .presence
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some((asked, set)) = *presence
+            && asked.elapsed() < PRESENCE_TTL
+        {
+            return set;
+        }
+        let set = self.current().is_some();
+        *presence = Some((Instant::now(), set));
+        set
+    }
+
+    fn forget_presence(&self) {
+        *self
+            .presence
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = None;
+    }
+
+    /// The key file, in Hex's data folder.
+    pub fn path(&self) -> Result<PathBuf> {
+        Ok(crate::app_paths::support_dir()?.join(self.file))
+    }
+
+    /// Saves `key` for this user only, replacing any saved key.
+    pub fn save(&self, key: &str) -> Result<()> {
+        let saved = save_at(&self.path()?, key);
+        self.forget_presence();
+        saved
+    }
+
+    /// Removes the saved key. A key from the environment is not Hex's to
+    /// remove.
+    pub fn clear(&self) -> Result<bool> {
+        let cleared = clear_at(&self.path()?);
+        self.forget_presence();
+        cleared
+    }
 }
 
 fn resolve(environment: Option<&str>, file: Option<&Path>) -> Option<ApiKey> {
@@ -102,18 +149,6 @@ fn clean(raw: &str) -> Option<String> {
         && key.chars().count() <= MAX_KEY_CHARS
         && key.chars().all(|c| c.is_ascii_graphic());
     usable.then(|| key.to_string())
-}
-
-/// The key file, in Hex's data folder.
-pub fn path() -> Result<PathBuf> {
-    Ok(crate::app_paths::support_dir()?.join(FILE))
-}
-
-/// Saves `key` for this user only, replacing any saved key.
-pub fn save(key: &str) -> Result<()> {
-    let saved = save_at(&path()?, key);
-    forget_presence();
-    saved
 }
 
 fn save_at(path: &Path, key: &str) -> Result<()> {
@@ -150,13 +185,6 @@ fn save_at(path: &Path, key: &str) -> Result<()> {
     written.wrap_err("could not save the API key")
 }
 
-/// Removes the saved key. A key from the environment is not Hex's to remove.
-pub fn clear() -> Result<bool> {
-    let cleared = clear_at(&path()?);
-    forget_presence();
-    cleared
-}
-
 fn clear_at(path: &Path) -> Result<bool> {
     match fs::remove_file(path) {
         Ok(()) => Ok(true),
@@ -188,7 +216,7 @@ mod tests {
 
     fn directory(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!(
-            "hex-scribe-key-{name}-{}-{:?}",
+            "hex-api-key-{name}-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -198,9 +226,15 @@ mod tests {
     }
 
     #[test]
+    fn the_two_services_keys_never_share_a_variable_or_a_file() {
+        assert_ne!(ELEVENLABS.environment, AZURE.environment);
+        assert_ne!(ELEVENLABS.file, AZURE.file);
+    }
+
+    #[test]
     fn the_environment_wins_over_the_saved_key() {
         let directory = directory("environment");
-        let file = directory.join(FILE);
+        let file = directory.join(ELEVENLABS.file);
         save_at(&file, "sk_saved_key_0001").unwrap();
 
         let key = resolve(Some("  sk_environment_0002\n"), Some(&file)).unwrap();
@@ -216,7 +250,7 @@ mod tests {
     #[test]
     fn a_saved_key_is_readable_by_its_owner_only_and_can_be_cleared() {
         let directory = directory("saved");
-        let file = directory.join(FILE);
+        let file = directory.join(AZURE.file);
         save_at(&file, " sk_first_key_000001 ").unwrap();
         save_at(&file, "sk_second_key_00002").unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "sk_second_key_00002\n");
@@ -236,7 +270,7 @@ mod tests {
     #[test]
     fn text_that_cannot_be_a_header_is_not_a_key() {
         let directory = directory("refused");
-        let file = directory.join(FILE);
+        let file = directory.join(ELEVENLABS.file);
         for bad in ["", "   ", "two words", "line\nbreak", "ключ"] {
             assert!(save_at(&file, bad).is_err(), "{bad:?} must be refused");
         }

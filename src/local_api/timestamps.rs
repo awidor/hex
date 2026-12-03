@@ -146,7 +146,7 @@ mod tests {
                 timestamps,
                 // No API key: a request that passes the lab stops there,
                 // before its audio would be read.
-                key: super::super::KeyGate::gated(|| false),
+                key: super::super::KeyGate::gated(|_| false),
                 ..LocalApiOptions::default()
             },
             None,

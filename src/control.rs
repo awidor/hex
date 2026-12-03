@@ -70,7 +70,7 @@ pub enum ScrawlCaptureAction {
 #[serde(rename_all = "kebab-case")]
 pub enum Pane {
     Settings,
-    /// Settings at Transcription: the language and the ElevenLabs API key.
+    /// Settings at Transcription: the model, its language, and its API key.
     Models,
     #[value(alias = "replacements")]
     Modes,
@@ -696,9 +696,13 @@ pub struct MeetingReport {
 pub struct ModelReport {
     pub id: String,
     pub name: String,
-    /// The language Scribe is told to expect: an ISO 639 code, or `auto`.
+    /// The service the model runs at, which audio is sent to. Replies from
+    /// a Hex before MAI-Transcribe leave it out: ElevenLabs.
+    #[serde(default)]
+    pub provider: crate::transcription::provider::Provider,
+    /// The language the model is told to expect: an ISO 639 code, or `auto`.
     pub language: String,
-    /// The ElevenLabs API key the running Hex sends audio with; `None`
+    /// The API key the running Hex sends audio to that service with; `None`
     /// when none is set, and nothing can be transcribed.
     pub api_key: Option<ApiKeyReport>,
     /// Why the language could not be applied, if it could not.
@@ -709,7 +713,8 @@ pub struct ModelReport {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApiKeySource {
-    /// `ELEVENLABS_API_KEY`, which overrides a saved key.
+    /// The service's variable (`ELEVENLABS_API_KEY`, `AZURE_SPEECH_API_KEY`),
+    /// which overrides a saved key.
     Environment,
     /// The owner-only key file `hex key set` and Settings write.
     Saved,
@@ -724,9 +729,9 @@ pub struct ApiKeyReport {
     pub redacted: String,
 }
 
-impl From<&crate::transcription::scribe::key::ApiKey> for ApiKeyReport {
-    fn from(key: &crate::transcription::scribe::key::ApiKey) -> Self {
-        use crate::transcription::scribe::key::{Source, redacted};
+impl From<&crate::transcription::api_key::ApiKey> for ApiKeyReport {
+    fn from(key: &crate::transcription::api_key::ApiKey) -> Self {
+        use crate::transcription::api_key::{Source, redacted};
         Self {
             source: match key.source {
                 Source::Environment => ApiKeySource::Environment,
@@ -737,16 +742,18 @@ impl From<&crate::transcription::scribe::key::ApiKey> for ApiKeyReport {
     }
 }
 
-/// The API key this process would send audio with, for a report.
-pub fn api_key_report() -> Option<ApiKeyReport> {
-    crate::transcription::scribe::key::current()
-        .as_ref()
-        .map(ApiKeyReport::from)
+/// The API key this process would send `provider`'s audio with, for a
+/// report.
+pub fn api_key_report(provider: crate::transcription::provider::Provider) -> Option<ApiKeyReport> {
+    provider.keys().current().as_ref().map(ApiKeyReport::from)
 }
 
 /// `hex key status`.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ApiKeyStatus {
+    /// The service the key is for.
+    #[serde(default)]
+    pub provider: crate::transcription::provider::Provider,
     /// The key in use; `None` when none is set.
     pub api_key: Option<ApiKeyReport>,
     /// The owner-only file `hex key set` saves to, whether or not it exists.
@@ -760,11 +767,13 @@ pub fn model_report(
     error: Option<String>,
 ) -> ModelReport {
     let model = crate::transcription::models::definition(selection.model);
+    let provider = selection.model.provider();
     ModelReport {
         id: model.id.as_str().into(),
         name: model.name.into(),
+        provider,
         language: model.language_for(&selection.language).into(),
-        api_key: api_key_report(),
+        api_key: api_key_report(provider),
         error,
     }
 }
@@ -778,12 +787,13 @@ pub struct FeatureReport {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct PermissionReport {
-    /// Every permission granted and an ElevenLabs API key set.
+    /// Every permission granted and the selected model's service set up.
     pub ready: bool,
     /// ready, needs-request, needs-settings, or needs-restart.
     pub microphone: String,
     pub accessibility: String,
-    /// Whether transcription can be asked for: an ElevenLabs API key is set.
+    /// Whether transcription can be asked for: the selected model's API key
+    /// is set (and, for MAI-Transcribe, an Azure endpoint).
     pub transcription_model: bool,
 }
 
@@ -793,69 +803,91 @@ pub struct WindowReport {
     pub pane: Option<String>,
 }
 
-/// The model as `hex model list` and `hex model status` show it. There is
-/// one: every transcript comes from ElevenLabs Scribe, over HTTPS.
+/// A model as `hex model list` and `hex model status` show it: Scribe at
+/// ElevenLabs or MAI-Transcribe on Azure, each over HTTPS.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ModelInfo {
-    /// `scribe_v3`, the id `hex model use` and the local API take.
+    /// `scribe_v3` or `mai_transcribe_2`, the id `hex model use` and the
+    /// local API take.
     pub id: String,
     pub name: String,
+    /// The service it runs at, which its audio is sent to. Replies from a
+    /// Hex before MAI-Transcribe leave it out: ElevenLabs.
+    #[serde(default)]
+    pub provider: crate::transcription::provider::Provider,
     /// The realtime model its live sessions use.
     pub live: String,
     pub selected: bool,
-    /// The language Scribe is told to expect: an ISO 639 code, or `auto`.
+    /// The language the model is told to expect: an ISO 639 code, or `auto`.
     pub language: String,
-    /// The API key audio is sent with, where this answer was made; `None`
-    /// when none is set.
+    /// The API key its audio is sent with, where this answer was made;
+    /// `None` when none is set.
     pub api_key: Option<ApiKeyReport>,
-    /// Where audio is sent.
+    /// Where audio is sent; empty while MAI-Transcribe has no usable Azure
+    /// endpoint.
     pub api_url: String,
 }
 
-/// Every model `hex model` can name: Scribe, with the language `selection`
-/// asks it for and the API key this process has.
-pub fn model_infos(
-    selection: &crate::transcription::models::TranscriptionSelection,
-) -> Vec<ModelInfo> {
-    let api_key = api_key_report();
-    let api_url = crate::transcription::scribe::base_url();
+/// Every model `hex model` can name, with the language `settings` select
+/// (or Auto, where a model can't be told it) and the API key this process
+/// has for its service.
+pub fn model_infos(settings: &crate::app_settings::AppSettings) -> Vec<ModelInfo> {
+    use crate::transcription::provider::Provider;
+    let selection = &settings.transcription;
     crate::transcription::models::all_models()
         .into_iter()
-        .map(|model| ModelInfo {
-            id: model.id.as_str().into(),
-            name: model.name.into(),
-            live: model.live.into(),
-            selected: model.id == selection.model,
-            language: model.language_for(&selection.language).into(),
-            api_key: api_key.clone(),
-            api_url: api_url.clone(),
+        .map(|model| {
+            let provider = model.id.provider();
+            ModelInfo {
+                id: model.id.as_str().into(),
+                name: model.name.into(),
+                provider,
+                live: model.live.into(),
+                selected: model.id == selection.model,
+                language: model.language_for(&selection.language).into(),
+                api_key: api_key_report(provider),
+                api_url: match provider {
+                    Provider::ElevenLabs => crate::transcription::scribe::base_url(),
+                    Provider::Azure => crate::transcription::mai::endpoint_for(&settings.mai)
+                        .map(|endpoint| endpoint.batch)
+                        .unwrap_or_default(),
+                },
+            }
         })
         .collect()
 }
 
-/// The selection `hex model use` asks for: `scribe_v3`, the only model, and
-/// a language it takes (the saved one when none is given).
+/// What a `model` that is not one of Hex's is told.
+pub fn unknown_model_message(model: &str) -> String {
+    let known = crate::transcription::models::MODELS
+        .iter()
+        .map(|known| format!("`{}` ({})", known.id.as_str(), known.name))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    format!("unknown model `{model}`; Hex has {known}")
+}
+
+/// The selection `hex model use` asks for: one of the two models, and a
+/// language it takes (the saved one when none is given, or Auto when the
+/// model can't be told the saved one).
 pub fn model_selection(
     settings: &crate::app_settings::AppSettings,
     model: &str,
     language: Option<&str>,
 ) -> Result<crate::transcription::models::TranscriptionSelection, ControlError> {
     use crate::transcription::models::{
-        MODELS, TranscriptionModelId, TranscriptionSelection, definition, validate,
+        TranscriptionModelId, TranscriptionSelection, definition, validate,
     };
-    let id = model.trim().parse::<TranscriptionModelId>().map_err(|_| {
-        let only = MODELS[0].id.as_str();
-        ControlError::new(
-            "unknown-model",
-            format!("unknown model `{model}`; the only model is `{only}` (ElevenLabs Scribe)"),
-        )
-    })?;
+    let id = model
+        .trim()
+        .parse::<TranscriptionModelId>()
+        .map_err(|_| ControlError::new("unknown-model", unknown_model_message(model)))?;
     let selection = TranscriptionSelection {
         model: id,
         language: match language {
             Some(language) => language.trim().to_ascii_lowercase(),
-            // A language saved by an older Hex that Scribe can't be told
-            // falls back to detection, as the app does.
+            // A saved language the model can't be told falls back to
+            // detection, as the app does.
             None => definition(id)
                 .language_for(&settings.transcription.language)
                 .to_owned(),
@@ -1336,11 +1368,12 @@ mod tests {
             },
             ControlReply::Model(Box::new(model_infos(&Default::default()).remove(0))),
             ControlReply::ApiKey(ApiKeyStatus {
+                provider: crate::transcription::provider::Provider::Azure,
                 api_key: Some(ApiKeyReport {
                     source: ApiKeySource::Saved,
                     redacted: "••••cdef".into(),
                 }),
-                key_file: Some("/tmp/hex/elevenlabs.key".into()),
+                key_file: Some("/tmp/hex/azure-speech.key".into()),
             }),
             ControlReply::Vocabulary {
                 entries: vec![VocabularyEntry {
@@ -1476,7 +1509,7 @@ mod tests {
     }
 
     #[test]
-    fn model_selection_takes_only_scribe_and_a_language_it_can_be_told() {
+    fn model_selection_takes_either_model_and_a_language_it_can_be_told() {
         use crate::transcription::models::{TranscriptionModelId as Id, TranscriptionSelection};
         let settings = crate::app_settings::AppSettings {
             transcription: TranscriptionSelection {
@@ -1497,53 +1530,91 @@ mod tests {
                 "{language:?}"
             );
         }
+        // MAI-Transcribe takes its own languages; one it can't be told is
+        // refused when asked for and detected when only saved.
+        let mai = pick("mai_transcribe_2", None).unwrap();
+        assert_eq!(
+            (mai.model, mai.language.as_str()),
+            (Id::MaiTranscribe2, "de")
+        );
+        assert_eq!(
+            pick("mai_transcribe_2", Some("hr")).unwrap_err().code,
+            "invalid-value"
+        );
         // A model Hex used to run on this computer is named as unknown, with
-        // the one id that works.
+        // the ids that work.
         for model in ["parakeet_v3", "whisper_large_v3_turbo", "apple_speech", ""] {
             let error = pick(model, None).unwrap_err();
             assert_eq!(error.code, "unknown-model", "{model:?}");
-            assert!(error.message.contains("`scribe_v3`"), "{}", error.message);
+            assert!(
+                error.message.contains("`scribe_v3`")
+                    && error.message.contains("`mai_transcribe_2`"),
+                "{}",
+                error.message
+            );
         }
     }
 
     #[test]
-    fn a_saved_language_scribe_cannot_be_told_falls_back_to_auto() {
+    fn a_saved_language_a_model_cannot_be_told_falls_back_to_auto() {
+        use crate::transcription::models::TranscriptionModelId as Id;
         let mut settings = crate::app_settings::AppSettings::default();
         settings.transcription.language = "zh-Hant".into();
         let selection = model_selection(&settings, "scribe_v3", None).unwrap();
         assert_eq!(selection.language, "auto");
-        assert_eq!(model_infos(&settings.transcription)[0].language, "auto");
+        assert_eq!(model_infos(&settings)[0].language, "auto");
+        settings.transcription.language = "hr".into();
+        let selection = model_selection(&settings, "mai_transcribe_2", None).unwrap();
+        assert_eq!(
+            (selection.model, selection.language.as_str()),
+            (Id::MaiTranscribe2, "auto")
+        );
     }
 
     #[test]
-    fn the_model_list_is_scribe_with_its_language_and_no_key() {
-        let selection = crate::transcription::models::TranscriptionSelection {
-            language: "pl".into(),
-            ..Default::default()
+    fn the_model_list_names_each_service_with_its_language_and_no_key() {
+        use crate::transcription::provider::Provider;
+        let mut settings = crate::app_settings::AppSettings::default();
+        settings.transcription.language = "pl".into();
+        let models = model_infos(&settings);
+        let [scribe, mai] = models.as_slice() else {
+            panic!("two models, got {models:?}");
         };
-        let models = model_infos(&selection);
-        let [model] = models.as_slice() else {
-            panic!("one model, got {models:?}");
-        };
-        assert_eq!(model.id, "scribe_v3");
-        assert_eq!(model.name, "Scribe v3");
-        assert_eq!(model.live, crate::transcription::scribe::live::MODEL);
-        assert!(model.selected);
-        assert_eq!(model.language, "pl");
-        // Unit tests never read this computer's key.
-        assert_eq!(model.api_key, None);
-        assert!(model.api_url.starts_with("http"), "{}", model.api_url);
-        let report = model_report(&selection, None);
         assert_eq!(
-            (report.id.as_str(), report.language.as_str()),
-            ("scribe_v3", "pl")
+            (scribe.id.as_str(), scribe.name.as_str(), scribe.provider),
+            ("scribe_v3", "Scribe v3", Provider::ElevenLabs)
+        );
+        assert_eq!(scribe.live, crate::transcription::scribe::live::MODEL);
+        assert!(scribe.selected && !mai.selected);
+        assert_eq!(scribe.language, "pl");
+        // Unit tests never read this computer's key.
+        assert_eq!(scribe.api_key, None);
+        assert!(scribe.api_url.starts_with("http"), "{}", scribe.api_url);
+        assert_eq!(
+            (mai.id.as_str(), mai.provider, mai.language.as_str()),
+            ("mai_transcribe_2", Provider::Azure, "pl")
+        );
+        assert_eq!(mai.api_url, "", "no Azure endpoint is saved");
+        settings.mai.endpoint = "my-hex".into();
+        assert_eq!(
+            model_infos(&settings)[1].api_url,
+            "https://my-hex.cognitiveservices.azure.com"
+        );
+        let report = model_report(&settings.transcription, None);
+        assert_eq!(
+            (
+                report.id.as_str(),
+                report.language.as_str(),
+                report.provider
+            ),
+            ("scribe_v3", "pl", Provider::ElevenLabs)
         );
         assert_eq!(report.api_key, None);
     }
 
     #[test]
     fn a_key_is_reported_by_its_source_and_tail_only() {
-        use crate::transcription::scribe::key::{ApiKey, Source};
+        use crate::transcription::api_key::{ApiKey, Source};
         let report = ApiKeyReport::from(&ApiKey {
             secret: "sk_0123456789abcdef".into(),
             source: Source::File,
@@ -1551,6 +1622,7 @@ mod tests {
         assert_eq!(report.source, ApiKeySource::Saved);
         let json =
             serde_json::to_string(&ControlResponse::from(ControlReply::ApiKey(ApiKeyStatus {
+                provider: crate::transcription::provider::Provider::ElevenLabs,
                 api_key: Some(report),
                 key_file: Some("/tmp/hex/elevenlabs.key".into()),
             })))
@@ -1561,6 +1633,7 @@ mod tests {
             serde_json::json!({
                 "version": CONTROL_VERSION,
                 "status": "api-key",
+                "provider": "elevenlabs",
                 "api_key": {"source": "saved", "redacted": "••••cdef"},
                 "key_file": "/tmp/hex/elevenlabs.key",
             })

@@ -25,8 +25,9 @@ write fails, capture remains active with an error; retry or cancel it explicitly
 The GPUI regression that injected this failure went with GPUI; no Rune test
 injects a failed shortcut save yet.
 
-**Shortcut:** Option by default, once the macOS permissions are granted and an
-ElevenLabs API key is set; until then the listener reads "API key required"
+**Shortcut:** Option by default, once the macOS permissions are granted and the
+selected model's API key is set (an ElevenLabs key by default; an Azure key
+and endpoint for MAI-Transcribe-2); until then the listener reads "API key required"
 or "Waiting for setup" and starts by itself afterwards
 ([transcription.md](transcription.md#api-key)). Commands and OpenCode are not
 required. General > Dictation >

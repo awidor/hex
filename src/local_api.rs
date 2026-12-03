@@ -151,8 +151,9 @@ struct CapabilitiesResponse {
     dictation_partials: bool,
     /// `/streams` (`docs/streams.md`).
     streams: bool,
-    /// An ElevenLabs API key is set, so audio can be transcribed. Without
-    /// one, `/transcriptions` and `/streams` answer `409 api-key-missing`.
+    /// The selected model's API key (and, for Azure, its endpoint) is set,
+    /// so audio can be transcribed. Without it, `/transcriptions` and
+    /// `/streams` for that model answer `409 api-key-missing`.
     api_key_set: bool,
     /// `process=global` on `/transcriptions` and `/streams/{id}/finish`
     /// (Labs › Process API transcripts).
@@ -181,8 +182,8 @@ pub struct LocalApiOptions {
     /// Where `/streams` finds its engine; the running app's shared engine
     /// when unset.
     pub(crate) stream_engine: Option<crate::transcription::stream::EngineSource>,
-    /// Whether an ElevenLabs API key is set; this process's own key unless
-    /// a test says otherwise.
+    /// Whether a model's API key is set; this process's own keys unless a
+    /// test says otherwise.
     pub(crate) key: KeyGate,
     /// A `hex service` process, which has no dictation engine: `/streams`
     /// answers `503 engine-unavailable` and capabilities say so.
@@ -878,7 +879,9 @@ fn handle_request(request: HttpRequest, context: &HttpContext) -> RequestAction 
                 service_capture: context.dictations.available(),
                 dictation_partials: context.dictations.partials_available(),
                 streams: context.serves_streams,
-                api_key_set: context.key.is_set(),
+                api_key_set: context
+                    .key
+                    .is_set(crate::app_settings::transcription_selection().1.model),
                 output_processing: context.processing.available(),
                 developer_control: context.developer_control.is_some(),
                 control: context.control.is_some(),
@@ -900,7 +903,8 @@ fn handle_request(request: HttpRequest, context: &HttpContext) -> RequestAction 
 
 /// Everything `POST /transcriptions` decides from its headers and query,
 /// before any audio is read: the lab gates, the declared WAV, the selection,
-/// and that there is an API key to send the audio to ElevenLabs with.
+/// and that there is an API key to send the audio to its model's service
+/// with.
 fn transcription_action(request: HttpRequest, context: &HttpContext) -> RequestAction {
     let guard = match processing::wanted(&request.path) {
         Ok(wanted) => match processing::gate(wanted, &context.processing) {
@@ -930,8 +934,8 @@ fn transcription_action(request: HttpRequest, context: &HttpContext) -> RequestA
         Err(response) => return RequestAction::Respond(response),
     };
     // Nothing is prepared ahead of a request: a key is all it needs, and
-    // without one the upload would only fail at ElevenLabs.
-    if let Err(response) = context.key.gate() {
+    // without one the upload would only fail at the service.
+    if let Err(response) = context.key.gate(selection.model) {
         return RequestAction::Respond(response);
     }
     let Some(admission) = context.transcription.admit_audio() else {
@@ -952,9 +956,13 @@ fn transcription_selection(
 ) -> std::result::Result<crate::transcription::models::TranscriptionSelection, HttpResponse> {
     use crate::transcription::models::{TranscriptionModelId, TranscriptionSelection, validate};
     let query = selection_query(path).map_err(|code| HttpResponse::code(400, code))?;
+    // Without a model the request uses the one dictation uses, so audio only
+    // ever goes to the service the person chose.
     let model = match query.model.as_deref() {
-        None => TranscriptionModelId::default(),
-        Some(model) => model.parse().map_err(|_| unknown_model(model))?,
+        None => crate::app_settings::transcription_selection().1.model,
+        Some(model) => model
+            .parse::<TranscriptionModelId>()
+            .map_err(|_| unknown_model(model))?,
     };
     let selection = TranscriptionSelection {
         model,
@@ -967,14 +975,13 @@ fn transcription_selection(
     Ok(selection)
 }
 
-/// `400 unknown-model` for a `model` that is not the one Hex has. Models
-/// Hex once ran on this computer (`parakeet_v3`, …) are answered the same.
+/// `400 unknown-model` for a `model` that is not one of Hex's. Models Hex
+/// once ran on this computer (`parakeet_v3`, …) are answered the same.
 fn unknown_model(model: &str) -> HttpResponse {
-    let only = crate::transcription::models::TranscriptionModelId::default();
     HttpResponse::refusal(
         400,
         "unknown-model",
-        &format!("unknown model `{model}`; the only model is `{only}`"),
+        &crate::control::unknown_model_message(model),
     )
 }
 
@@ -1799,7 +1806,7 @@ mod tests {
     #[test]
     fn a_transcription_without_an_api_key_is_refused_before_the_upload() {
         let directory = temp_directory();
-        let (_service, without_key) = context(&directory, KeyGate::gated(|| false));
+        let (_service, without_key) = context(&directory, KeyGate::gated(|_| false));
         for path in [
             "/transcriptions",
             "/transcriptions?model=scribe_v3&language=de",
@@ -1832,7 +1839,7 @@ mod tests {
     #[test]
     fn a_transcription_with_a_key_is_admitted_with_or_without_a_model() {
         let directory = temp_directory();
-        let (_service, with_key) = context(&directory, KeyGate::gated(|| true));
+        let (_service, with_key) = context(&directory, KeyGate::gated(|_| true));
         for (path, language) in [
             ("/transcriptions", "auto"),
             ("/transcriptions?model=scribe_v3&language=pl", "pl"),
@@ -1854,9 +1861,49 @@ mod tests {
     }
 
     #[test]
+    fn each_model_is_gated_by_its_own_service() {
+        use crate::transcription::models::TranscriptionModelId;
+        let directory = temp_directory();
+        let (_service, azure_only) = context(
+            &directory,
+            KeyGate::gated(|model| model == TranscriptionModelId::MaiTranscribe2),
+        );
+        let action = handle_request(
+            upload(
+                "/transcriptions?model=mai_transcribe_2&language=de",
+                "audio/wav",
+                1024,
+            ),
+            &azure_only,
+        );
+        let RequestAction::Transcribe { selection, .. } = action else {
+            panic!("MAI-Transcribe is set up, so its request is admitted");
+        };
+        assert_eq!(selection.model, TranscriptionModelId::MaiTranscribe2);
+        let action = handle_request(
+            upload("/transcriptions?model=scribe_v3", "audio/wav", 1024),
+            &azure_only,
+        );
+        let RequestAction::Respond(response) = action else {
+            panic!("Scribe has no key, so its request must not read its audio");
+        };
+        assert_eq!(refusal(response).1["code"], "api-key-missing");
+        // A language MAI-Transcribe can't be told is refused as such.
+        let (status, body) = refusal(
+            transcription_selection("/transcriptions?model=mai_transcribe_2&language=hr")
+                .unwrap_err(),
+        );
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (400, Some("unsupported-language"))
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn transcription_route_requires_wav_and_a_safe_declared_length() {
         let directory = temp_directory();
-        let (_service, context) = context(&directory, KeyGate::gated(|| true));
+        let (_service, context) = context(&directory, KeyGate::gated(|_| true));
         let action = transcription_action(upload("/transcriptions", "audio/webm", 10), &context);
         let RequestAction::Respond(response) = action else {
             panic!("unsupported audio must be rejected before upload");

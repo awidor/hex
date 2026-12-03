@@ -80,6 +80,8 @@ pub(super) struct HistoryPane {
 /// One entry's recording transcribed again in a chosen language.
 pub(super) struct Again {
     pub(super) id: u64,
+    /// The model the run was sent to.
+    pub(super) model: TranscriptionModelId,
     /// The language chosen for the run; `None` when the model chose.
     pub(super) language: Option<String>,
     worker: Option<Receiver<Result<String, String>>>,
@@ -93,6 +95,7 @@ impl Again {
     pub(super) fn finished(id: u64, result: Result<String, String>) -> Self {
         Self {
             id,
+            model: TranscriptionModelId::default(),
             language: None,
             worker: None,
             result: Some(result),
@@ -518,11 +521,10 @@ fn clear(ui: &mut Ui) {
 }
 
 /// The languages Transcribe again offers: Auto, then the ones Settings
-/// names.
-fn language_choices() -> Vec<&'static str> {
+/// names that `model` takes.
+fn language_choices(model: TranscriptionModelId) -> Vec<&'static str> {
     crate::transcription::languages::menu_order(
-        &crate::transcription::models::definition(TranscriptionModelId::ScribeV3)
-            .language_choices(),
+        &crate::transcription::models::definition(model).language_choices(),
     )
 }
 
@@ -546,8 +548,9 @@ fn transcribe_again(ui: &mut Ui, id: u64, language: &str) {
     else {
         return;
     };
+    // Audio goes again to the service dictation uses now.
     let selection = crate::transcription::models::TranscriptionSelection {
-        model: TranscriptionModelId::ScribeV3,
+        model: ui.settings.transcription.model,
         language: language.to_owned(),
     };
     let (sender, receiver) = channel();
@@ -562,6 +565,7 @@ fn transcribe_again(ui: &mut Ui, id: u64, language: &str) {
         });
     ui.history.again = Some(Again {
         id,
+        model: ui.settings.transcription.model,
         language: (language != crate::transcription::models::AUTO_LANGUAGE)
             .then(|| language.to_owned()),
         worker: started.is_ok().then_some(receiver),
@@ -608,7 +612,7 @@ fn replace(ui: &mut Ui, id: u64) {
             Some(Ok(text)) => Some(Transcript {
                 text: text.clone(),
                 model: Some(
-                    crate::transcription::models::definition(TranscriptionModelId::ScribeV3)
+                    crate::transcription::models::definition(again.model)
                         .name
                         .to_string(),
                 ),
@@ -1089,7 +1093,7 @@ fn detail(ui: &Ui, p: Paint, layer: &mut Vec<El>) -> El {
 fn again_section(ui: &Ui, p: Paint, id: u64, layer: &mut Vec<El>) -> El {
     let again = ui.history.again.as_ref().filter(|again| again.id == id);
     let running = again.is_some_and(|again| again.worker.is_some());
-    let choices = language_choices();
+    let choices = language_choices(ui.settings.transcription.model);
     let labels: Vec<&'static str> = choices
         .iter()
         .copied()

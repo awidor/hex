@@ -254,6 +254,18 @@ line_icon!(
         "M2 12h20",
     ]
 );
+// Lucide's radio: a live stream.
+line_icon!(
+    RADIO,
+    "hex-row-radio",
+    [
+        "M16.247 7.761a6 6 0 0 1 0 8.478",
+        "M19.075 4.933a10 10 0 0 1 0 14.134",
+        "M4.925 19.067a10 10 0 0 1 0-14.134",
+        "M7.753 16.239a6 6 0 0 1 0-8.478",
+        "M10 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+    ]
+);
 line_icon!(
     REFRESH,
     "hex-row-refresh",

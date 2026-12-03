@@ -1,10 +1,12 @@
-# Hex (ElevenLabs Scribe fork)
+# Hex (cloud transcription fork)
 
 Voice dictation for Linux: hold a key, speak, let go, and the text is pasted
 into whatever app you're in. This is a personal fork of
 [anomalyco/hex](https://github.com/anomalyco/hex) (MIT) that transcribes
-through the [ElevenLabs Scribe](https://elevenlabs.io/speech-to-text) cloud API
-instead of speech models on the computer.
+through a cloud API instead of speech models on the computer:
+[ElevenLabs Scribe](https://elevenlabs.io/speech-to-text) by default, or
+Microsoft's [MAI-Transcribe-2](https://learn.microsoft.com/azure/ai-services/speech-service/mai-transcribe)
+on your own Azure resource.
 
 It is developed on Linux (KDE Plasma on Wayland): there it compiles, its unit
 tests pass, it installs and starts, and the installed app transcribes through
@@ -16,18 +18,21 @@ compiled or run.
 
 ## Privacy
 
-Hex sends your audio to ElevenLabs for every transcription: each dictation,
-each chunk of a recorded meeting, an Annotate narration, History's "Transcribe
-again", a request to the local HTTP API, and `hex model transcribe`. It is not
-private and it does not work offline. Nothing is transcribed on the computer.
-ElevenLabs handles the audio and the transcripts under its normal retention
-policy; its zero-retention mode is for enterprise customers only. Recording a
-meeting sends the other participants' audio to ElevenLabs too.
+Hex sends your audio to the selected model's service for every transcription:
+each dictation, each chunk of a recorded meeting, an Annotate narration,
+History's "Transcribe again", a request to the local HTTP API, and
+`hex model transcribe`. It is not private and it does not work offline.
+Nothing is transcribed on the computer, and Hex never falls back from one
+service to the other. ElevenLabs handles the audio and the transcripts under
+its normal retention policy; its zero-retention mode is for enterprise
+customers only. Microsoft says MAI-Transcribe's fast transcription keeps
+neither the audio nor the transcript. Recording a meeting sends the other
+participants' audio to the service too.
 
 ## Requirements
 
-- An ElevenLabs API key. Without one Hex shows "API key required" and does not
-  listen.
+- An ElevenLabs API key, or for MAI-Transcribe-2 an Azure resource's endpoint
+  and key. Without them Hex shows "API key required" and does not listen.
 - A network connection whenever you dictate.
 - A Vulkan driver, for the window only (the UI draws through wgpu).
 - On Wayland, `wl-clipboard`, and `wtype` on wlroots compositors and niri.
@@ -84,30 +89,55 @@ applies to `HEX_ELEVENLABS_URL`, which replaces the ElevenLabs base URL (for
 example with a data-residency host). Details are in
 [docs/linux.md](docs/linux.md#api-key).
 
+## MAI-Transcribe-2 on Azure
+
+Settings › General › Transcription › Model chooses MAI-Transcribe-2 instead of
+Scribe; it is a normal option, not a lab. It runs on your own Azure resource
+(create it in Sweden Central or Southeast Asia, the regions that serve both
+the batch and the live model):
+
+```sh
+hex model use mai_transcribe_2 --language en
+hex settings set mai.endpoint my-resource      # or https://my-resource.cognitiveservices.azure.com
+hex key set --provider azure                   # paste the resource's key
+hex key check --provider azure                 # checks the key without sending audio
+```
+
+`AZURE_SPEECH_API_KEY` and `AZURE_SPEECH_ENDPOINT` override the saved key
+(`azure-speech.key`, owner-only) and endpoint, with the same caveat about the
+systemd service as above. Live text and Final text `live` use the resource's
+deployment of `MAI-Transcribe-2-Streaming` (`mai.streaming_deployment`, by
+default that name). The first run still asks only for an ElevenLabs key.
+MAI-Transcribe-2 has only been tested against fake servers: no request has
+been sent to a real Azure resource yet ([Not verified](#not-verified)).
+`scripts/mai-probe.py` probes a real resource; each run is billed.
+
 ## Transcription settings
 
-There is one model, `scribe_v3`. Its language is `auto` by default; set
-another in Settings or with `hex model use scribe_v3 --language de`. Three
-more settings are in Settings › General › Transcription and in `hex settings`:
+There are two models, `scribe_v3` (the default) and `mai_transcribe_2`. The
+language is `auto` by default; set another in Settings or with
+`hex model use scribe_v3 --language de`. Three more settings are in
+Settings › General › Transcription and in `hex settings`:
 
 | Setting | Values | Default | What it does |
 | --- | --- | --- | --- |
-| `scribe.no_verbatim` | `on`, `off` | `off` | Leaves out filler words and false starts. |
-| `scribe.numbers_format` | `auto`, `digits`, `words` | `auto` | How numbers are written. |
-| `scribe.final_text` | `batch`, `live` | `batch` | Which model's text is pasted. |
+| `scribe.no_verbatim` | `on`, `off` | `off` | Leaves out filler words and false starts (both models' batch requests). |
+| `scribe.numbers_format` | `auto`, `digits`, `words` | `auto` | How numbers are written (Scribe only). |
+| `scribe.final_text` | `batch`, `live` | `batch` | Which model's text is pasted (both models). |
 
 With `batch`, the whole clip is uploaded when you release the shortcut and
-transcribed by `scribe_v3`. With `live`, the audio is streamed to the realtime
-model `scribe_v3_live` while you speak and its text is pasted; if that session
+transcribed by the batch model. With `live`, the audio is streamed to the
+realtime model (`scribe_v3_live`, or `MAI-Transcribe-2-Streaming`) while you
+speak and its text is pasted; if that session
 fails, the whole clip is transcribed by the batch model instead. A realtime
 session is also opened when Labs › Live text or Live typing shows the words as
-you speak. With `batch`, such a dictation is sent to ElevenLabs twice (streamed
+you speak. With `batch`, such a dictation is sent to the service twice (streamed
 for the words shown, then uploaded whole), which roughly doubles the usage;
 Hex warns of this on those two Labs cards, on Final text, and in `hex labs`.
 
 When a transcription fails for a reason the audio could survive (no network, a
-timeout, an ElevenLabs error, a rate limit, a missing or refused key, no
-quota), Hex keeps the clip in `~/.local/share/hex/failed-dictations/` (at most
+timeout, a server error, a rate limit, a missing or refused key, no quota,
+a missing Azure endpoint), Hex keeps the clip in `~/.local/share/hex/failed-dictations/` (at most
 20 clips, for at most 7 days) and names the command that retries it:
 `hex model transcribe <file>`.
 
@@ -119,8 +149,10 @@ audio and Scribe v3 Live about $0.22 per hour. Silence is billed like speech.
 Keyterm prompting costs extra, so the vocabulary is sent as keyterms only
 while Labs › Vocabulary biasing is on. Labs › Live text or Live typing with
 Final text on `batch` bills each dictation on both models, about $0.42 per
-hour of audio. Check ElevenLabs' current prices before
-relying on these numbers.
+hour of audio. Microsoft's published prices for MAI-Transcribe-2 (December
+2026, introductory through 2026-12-31) are about $0.10 per hour batch and
+$0.54 per hour for the live model. Check current prices before relying on
+these numbers.
 
 ## Not verified
 
@@ -139,30 +171,35 @@ relying on these numbers.
   on 2026-11-11: the window opened, KDE's portal granted the shortcuts, the
   listener reported Enabled, and the running service transcribed speech clips
   sent to its local API with the saved key.
+- MAI-Transcribe-2: only unit tests against fake servers on loopback. No
+  request of any kind has reached a real Azure resource, so the request
+  shapes, the key check, the realtime protocol, latency, and cost are
+  unconfirmed. See [docs/plans/mai-transcribe.md](docs/plans/mai-transcribe.md).
 - Windows: type-checked by cross compilation only, never run.
 - macOS: edited without being compiled or run.
 
 ## What changed from upstream
 
-- Every transcript comes from ElevenLabs. The speech models that ran on the
+- Every transcript comes from a cloud service, ElevenLabs Scribe or
+  MAI-Transcribe-2 on Azure. The speech models that ran on the
   computer, and everything for choosing, downloading, verifying, importing,
   and benchmarking them, are gone, along with the GPU/CPU speech engine
   setting, the AVX2 CPU requirement, and the Apple Speech backend.
-- An ElevenLabs API key is required: `hex key set|status|clear|check`.
+- An API key is required: `hex key set|status|clear|check [--provider azure]`.
 - `hex model` keeps `list`, `use`, `status`, `check`, and `transcribe`, with
-  `scribe_v3` as the only model. `install`, `cancel`, `devices`, `import`,
+  `scribe_v3` and `mai_transcribe_2` as the models. `install`, `cancel`, `devices`, `import`,
   `rename`, `repair`, and `remove` are gone.
 - No voice-activity model. Dictation keeps its level-only silence gate, and a
   meeting chunk that never reaches speech level is not sent.
-- Vocabulary terms are sent as Scribe keyterms; "sounds like" spellings are
-  not.
+- Vocabulary terms are sent as Scribe keyterms or MAI-Transcribe-2's phrase
+  list; "sounds like" spellings are not.
 - The updater never runs.
 - The website, the iOS app, the TypeScript SDK, the benchmarks, the release
   and signing tooling, and the Homebrew, AUR, `.deb`/`.rpm`, DMG, and Windows
   installer packaging were removed from the repository.
 
 A `settings.json` written by upstream Hex still loads: its saved model name is
-read as `scribe_v3`, its language is kept, and settings that no longer exist
+read as `scribe_v3` (unless it is `mai_transcribe_2`), its language is kept, and settings that no longer exist
 are ignored.
 
 More documentation is in [docs/](docs/README.md).

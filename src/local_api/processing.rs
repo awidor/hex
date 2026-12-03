@@ -232,9 +232,9 @@ mod tests {
 
     static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
-    /// An API with an ElevenLabs API key, so streams can be created.
+    /// An API with an API key, so streams can be created.
     fn start(processing: Processing) -> LocalApi {
-        start_with_key(processing, KeyGate::gated(|| true))
+        start_with_key(processing, KeyGate::gated(|_| true))
     }
 
     fn start_with_key(processing: Processing, key: KeyGate) -> LocalApi {
@@ -522,7 +522,7 @@ mod tests {
 
         // An unprocessed upload gets past this lab untouched: without an API
         // key, the key is the first thing it is refused for.
-        let api = start_with_key(on(), KeyGate::gated(|| false));
+        let api = start_with_key(on(), KeyGate::gated(|_| false));
         let (status, body) = refused_transcription(&api, "/transcriptions?model=scribe_v3");
         assert_eq!(status, 409, "{body}");
         assert!(body.contains(r#""code":"api-key-missing""#), "{body}");

@@ -1,7 +1,7 @@
 //! Audio of dictations whose transcription failed, kept so they can be
 //! transcribed again.
 //!
-//! Every transcription needs ElevenLabs, so a dropped connection, a spent
+//! Every transcription needs a cloud service, so a dropped connection, a spent
 //! quota, or a missing key would otherwise lose what was said. A failed
 //! dictation's 16 kHz mono clip is written as an owner-only WAV in
 //! `failed-dictations/` beside `settings.json`, and the failure names the
@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hound::{SampleFormat, WavSpec, WavWriter};
 
-use crate::transcription::scribe::ScribeError;
+use crate::transcription::error::TranscribeError;
 
 const DIRECTORY: &str = "failed-dictations";
 /// The most clips kept; the oldest go first.
@@ -49,8 +49,8 @@ pub(crate) fn describe(samples: &[f32], error: &color_eyre::Report) -> String {
 
 fn keep(samples: &[f32], error: &color_eyre::Report) -> Option<PathBuf> {
     let worth_keeping = error
-        .downcast_ref::<ScribeError>()
-        .is_some_and(ScribeError::worth_retrying_later);
+        .downcast_ref::<TranscribeError>()
+        .is_some_and(TranscribeError::worth_retrying_later);
     if !worth_keeping || samples.is_empty() {
         return None;
     }
@@ -166,6 +166,8 @@ fn prune(directory: &Path, now: SystemTime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transcription::error::Failure;
+    use crate::transcription::provider::Provider;
 
     fn directory(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!(
@@ -236,10 +238,10 @@ mod tests {
 
     #[test]
     fn a_request_the_clip_would_fail_again_is_not_kept() {
-        let rejected = color_eyre::Report::new(ScribeError::Rejected {
+        let rejected = color_eyre::Report::new(Provider::ElevenLabs.error(Failure::Rejected {
             status: 422,
             detail: "bad audio".into(),
-        });
+        }));
         assert_eq!(
             describe(&[0.1; 160], &rejected),
             "ElevenLabs refused the request (HTTP 422): bad audio"

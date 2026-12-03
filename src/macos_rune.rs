@@ -9,8 +9,8 @@
 //!   whatever sends it work (HUD events, menu actions, control calls,
 //!   meeting events, input-source changes) wakes it at once ([`wake_pump`]).
 //! - The runtime thread saves the transcription language, starts the listener
-//!   once setup is ready (the permissions are granted and an ElevenLabs API
-//!   key is set), and publishes the listener, transcription, update, and
+//!   once setup is ready (the permissions are granted and the selected
+//!   model's API key is set), and publishes the listener, transcription, update, and
 //!   settings state the window shows ([`RuntimeHandle`]).
 //! - The listener (`recognition::listen`), the meeting controller, and the
 //!   local API keep their own threads.

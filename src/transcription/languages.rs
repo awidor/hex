@@ -57,6 +57,8 @@ pub const LANGUAGES: &[(&str, &str)] = &[
 const OTHER_LANGUAGES: &[(&str, &str)] = &[
     ("nn", "Norwegian Nynorsk"),
     ("ta", "Tamil"),
+    ("nb", "Norwegian Bokmål"),
+    ("or", "Odia"),
     ("ur", "Urdu"),
     ("la", "Latin"),
     ("mi", "Maori"),

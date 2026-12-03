@@ -12,11 +12,8 @@ use crate::transcription::engine::{
     HeldModel, dictation_busy, held, timestamp_level, transcribe_clip, transcribe_clip_timed,
 };
 use crate::transcription::models::TranscriptionSelection;
+use crate::transcription::transcriber::WarmTranscriber;
 use crate::transcription::transcript::{TimestampLevel, Transcript};
-
-/// The service's own transcriber, for a selection the dictation engine does
-/// not hold.
-type WarmTranscriber = crate::transcription::scribe::WarmScribe;
 
 const COMMAND_CAPACITY: usize = 1;
 const MIN_SAMPLE_RATE: u32 = 8_000;

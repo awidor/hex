@@ -49,17 +49,17 @@ hex
 │   ├── get <key|prefix>           one setting, or every key under a prefix (`meetings`)
 │   └── set <key> <value>
 ├── model
-│   ├── list                       the one model (scribe_v3), its language, and the API key's state
-│   ├── use scribe_v3 [--language L]  set the transcription language (an ISO 639 code, or auto)
-│   ├── switch                     swap the language with the saved other one, as the Labs shortcut does
-│   ├── status                     model, language, API key, and the API address; runs in this process
-│   ├── check                      ask ElevenLabs whether it accepts the key (same as `key check`)
-│   └── transcribe <wav> [--language L]  send a WAV file to ElevenLabs and print the text
-├── key
-│   ├── set [KEY|-]                save the ElevenLabs API key (from standard input unless given)
+│   ├── list                       both models (scribe_v3, mai_transcribe_2), which is selected, and each key's state
+│   ├── use <model> [--language L]  choose the model and its language (an ISO 639 code, or auto)
+│   ├── switch                     swap model and language with the saved other ones, as the Labs shortcut does
+│   ├── status                     model, language, API key, and where audio goes; runs in this process
+│   ├── check                      ask the selected model's service whether it accepts the key
+│   └── transcribe <wav> [--language L]  send a WAV file to the selected model's service and print the text
+├── key [--provider elevenlabs|azure]  every subcommand; ElevenLabs unless named
+│   ├── set [KEY|-]                save the service's API key (from standard input unless given)
 │   ├── status                     where the key comes from and its last four characters; never the key
-│   ├── clear                      remove the saved key (ELEVENLABS_API_KEY is left alone)
-│   └── check                      ask ElevenLabs whether it accepts the key; sends no audio
+│   ├── clear                      remove the saved key (ELEVENLABS_API_KEY / AZURE_SPEECH_API_KEY is left alone)
+│   └── check                      ask the service whether it accepts the key; sends no audio
 ├── commands
 │   ├── init                       create ~/.config/hex (local, no running Hex needed)
 │   └── check                      validate ~/.config/hex/hex.config.ts transformations
@@ -148,8 +148,9 @@ records or finishes, it answers done but the listener drops the job.
 selected dictation model, or the one `--model` names; `--language` picks a
 language the model supports. The file is read here in pieces of at most 30 s
 (the shared pieces reader detects the container from its contents, so the
-common audio and video formats work), and every piece is sent to ElevenLabs;
-with no API key the command is refused before anything is uploaded. With Hex
+common audio and video formats work), and every piece is sent to that model's
+service (ElevenLabs or Azure); without its API key (or, for Azure, an endpoint)
+the command is refused before anything is uploaded. With Hex
 running, each piece goes to its local API's `POST /transcriptions` and queues
 behind any dictation; with Hex stopped, this process transcribes it directly,
 as `hex model transcribe` always does. An unreadable or damaged file is
@@ -159,25 +160,39 @@ memory. It never pastes, records History, or runs mode processing. With
 `--json` the reply is the same `transcript` status `dictation stop --print`
 uses.
 
-`hex models` is an alias for `hex model`. There is one model, `scribe_v3`
-(ElevenLabs Scribe); any other id answers `unknown-model`. `model use` only sets
-the language Scribe is told to expect, and `auto` lets it detect the language.
-Nothing is downloaded or installed, and every transcription sends audio to
-ElevenLabs. `model list`, `status`, `check`, and `transcribe` run in this
+`hex models` is an alias for `hex model`. There are two models: `scribe_v3`
+(ElevenLabs Scribe, the default) and `mai_transcribe_2` (Microsoft's
+MAI-Transcribe-2 on your own Azure resource); any other id answers
+`unknown-model`. The selected model decides which service receives the audio;
+Hex never falls back from one to the other. `model use` sets the model and the
+language it is told to expect, and `auto` lets it detect the language; a
+language the model doesn't take is refused. Nothing is downloaded or
+installed, and every transcription sends audio to the selected service.
+MAI-Transcribe-2 also needs the Azure resource's endpoint:
+`hex settings set mai.endpoint <name-or-url>` (or `AZURE_SPEECH_ENDPOINT`),
+and live text uses the resource's deployment named by
+`mai.streaming_deployment` (empty means `MAI-Transcribe-2-Streaming`).
+`model list`, `status`, `check`, and `transcribe` run in this
 process and need no running Hex; `model use` goes through the running Hex, and
 edits `settings.json` itself when none is running. `model switch` needs a running Hex.
+JSON replies name each model's service in an additive `provider` field
+(`elevenlabs` or `azure`); `CONTROL_VERSION` is unchanged.
 
 `hex key` runs in this process on every OS. The running Hex reads the key for
 each request, so a key saved or cleared here applies to its next dictation
 without a restart. `key set` reads the key from standard input unless one is
 given as an argument (`hex key set < key.txt`, or run it and paste); an argument
-ends up in your shell history. The key is saved to the owner-only file
-`elevenlabs.key` in Hex's data folder and is never printed. `ELEVENLABS_API_KEY`
-wins over the saved key for the process that has it in its environment; on
-Linux that is not the background service (see [linux.md](linux.md)). `key check`
-and `model check` exit 1 with `api-key-missing`, `api-key-invalid`,
-`api-key-permission` (a real key created without Speech to Text access), or the
-reason ElevenLabs could not be reached. See
+ends up in your shell history. `--provider azure` acts on the Azure key
+instead of the ElevenLabs one. The key is saved to the owner-only file
+`elevenlabs.key` (or `azure-speech.key`) in Hex's data folder and is never
+printed. `ELEVENLABS_API_KEY` (or `AZURE_SPEECH_API_KEY`) wins over the saved
+key for the process that has it in its environment; on Linux that is not the
+background service (see [linux.md](linux.md)). `key check` and `model check`
+exit 1 with `api-key-missing`, `api-key-invalid`, `api-key-permission` (a real
+key without access: Speech to Text for ElevenLabs, the resource for Azure),
+`endpoint-missing` (Azure: no usable endpoint is set), `endpoint-not-found`
+(Azure: nothing answers at that endpoint), or the reason the service could not
+be reached. JSON from `key status` names the service in `provider`. See
 [features/transcription.md](features/transcription.md).
 
 `vocabulary` edits the [shared vocabulary](features/vocabulary.md) through the
@@ -394,10 +409,12 @@ invalid-value          the value doesn't parse or is out of range
 confirmation-required  clears history; pass --yes
 shortcut-in-use        another Hex shortcut already uses that binding
 not-found              no such capture, or it has no scrawl.json yet
-unknown-model          any model id but `scribe_v3`
-api-key-missing        no ElevenLabs API key is set (`hex key set`)
-api-key-invalid        ElevenLabs does not know the key
-api-key-permission     the key is real but lacks the Speech to Text permission
+unknown-model          any model id but `scribe_v3` and `mai_transcribe_2`
+api-key-missing        the selected service has no API key (`hex key set [--provider azure]`)
+api-key-invalid        the service does not know the key
+api-key-permission     the key is real but lacks access (Speech to Text; the Azure resource)
+endpoint-missing       `hex key check --provider azure` with no usable Azure endpoint
+endpoint-not-found     `hex key check --provider azure`: nothing answers at the endpoint
 feature-off            the command needs an opt-in that is off (Meetings)
 disabled               a Labs toggle the command needs is off (the message names it)
 not-ready              Hex is waiting for setup (permissions or the API key)
@@ -500,12 +517,20 @@ support this lab.
 - `updates.channel` is kept from upstream and has no effect: this fork has
   no update channel and never checks for, downloads, or installs an update.
 - `transcription.language` takes an ISO 639-1 or 639-3 code, or `auto`;
-  `transcription.model` takes only `scribe_v3`.
-- `scribe.final_text` takes `batch` (the whole clip is transcribed by
-  `scribe_v3` at release; the default) or `live` (the realtime session's text
-  is pasted, with the whole clip as the fallback). `scribe.no_verbatim`
-  (`on`/`off`) has ElevenLabs leave out filler words and false starts.
-  `scribe.numbers_format` takes `auto`, `digits`, or `words`.
+  `transcription.model` takes `scribe_v3` or `mai_transcribe_2`.
+- `scribe.final_text` takes `batch` (the whole clip is transcribed by the
+  selected model at release; the default) or `live` (the realtime session's
+  text is pasted, with the whole clip as the fallback); it applies to both
+  models. `scribe.no_verbatim` (`on`/`off`) has the service leave out filler
+  words and false starts (both models' batch requests). `scribe.numbers_format`
+  takes `auto`, `digits`, or `words` (Scribe only).
+- `mai.endpoint` is the Azure resource MAI-Transcribe-2 runs on: its name
+  (`hex-sweden`) or an endpoint such as
+  `https://hex-sweden.cognitiveservices.azure.com`; an address Hex can't send
+  the key to (not `https://`, or with a user name) is refused, and an empty
+  value clears it. `AZURE_SPEECH_ENDPOINT` overrides it.
+  `mai.streaming_deployment` names the resource's deployment of
+  `MAI-Transcribe-2-Streaming` that live sessions use (empty means that name).
 - With the `capture` experiment, `capture.*` keys appear:
   `capture.enabled`, `capture.hotkey` (default `option+shift+s`),
   `capture.list_hotkey` (the capsule's send-to list, default
@@ -536,7 +561,7 @@ lower the default output, Windows lowers other apps' audio sessions.
 `recording_duck_volume` sets the fraction of the original output volume (0–1,
 default 0.2), applied on the next intentional capture when ducking is selected.
 
-Writable keys: `release_microphone_while_idle`,
+Writable keys: `mai.endpoint`, `mai.streaming_deployment`, `release_microphone_while_idle`,
 `sound_effects`, `sound_effect_volume`, `sound_theme`, `microphone`,
 `avoid_bluetooth_microphone`, `recording_audio_behavior`, `recording_duck_volume`, `double_tap_lock`, `double_tap_only`,
 `shortcut_mode`, `dictation_hotkey`, `paste_last_hotkey`, `raw_dictation_hotkey`,

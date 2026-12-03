@@ -1,7 +1,8 @@
 //! The macOS dictation worker: ordered inference, processing, and output on
-//! their own threads, over the transcription engine's Scribe model.
+//! their own threads, over the transcription engine's model.
 //!
-//! Every transcript comes from ElevenLabs: there is no model to load, park,
+//! Every transcript comes from a cloud service (ElevenLabs or Azure): there
+//! is no model to load, park,
 //! or download here, so the worker's engine starts as a cheap client
 //! construction and `WorkerEvent::ModelFailed` can only mean an invalid
 //! selection. What the worker owns is the pipeline around the request:
@@ -31,7 +32,7 @@ use crate::history::HistoryKind;
 use crate::paste::{PasteMode, Paster};
 use crate::transcription::engine::{PendingTranscript, TranscriptionEngine};
 use crate::transcription::models::TranscriptionSelection;
-use crate::transcription::scribe::ScribeTranscriber;
+use crate::transcription::transcriber::Transcriber;
 
 const MAX_PENDING_OUTPUTS: usize = 16;
 
@@ -279,7 +280,7 @@ impl DictationWorker {
         // Nothing is loaded or sent here: the transcriber only remembers the
         // language, and each dictation activates its own selection. A missing
         // API key is not a model failure: it fails the first request instead.
-        let engine = ScribeTranscriber::load(&selection).and_then(TranscriptionEngine::start);
+        let engine = Transcriber::load(&selection).and_then(TranscriptionEngine::start);
         let engine = match engine {
             Ok(engine) => {
                 let _ = engine.run(|_| prioritize_inference_thread());
@@ -434,7 +435,7 @@ impl DictationWorker {
             _ => crate::history::Recording::keep(&samples),
         };
         let prepare_ms = submitted_at.elapsed().as_millis();
-        let offline = Box::new(move |model: &mut ScribeTranscriber, samples: Vec<f32>| {
+        let offline = Box::new(move |model: &mut Transcriber, samples: Vec<f32>| {
             let _busy = DictationInference::begin();
             let transcriber = model
                 .activate(&selection)

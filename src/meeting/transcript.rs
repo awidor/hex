@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::dictation::StreamingResampler;
 use crate::transcription::models::TranscriptionSelection;
 use crate::transcription::pause_segmenter::PauseSegmenter;
-use crate::transcription::scribe::ScribeTranscriber as Transcriber;
+use crate::transcription::transcriber::Transcriber;
 use crate::transcription::transcript::{Transcript, TranscriptSegment};
 
 use super::chunk_level;

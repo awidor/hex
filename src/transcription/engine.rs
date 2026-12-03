@@ -19,13 +19,14 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::transcription::cancel::CancelToken;
+use crate::transcription::models::TranscriptionModelId;
 use color_eyre::eyre::{Result, eyre};
 
 pub(crate) use streaming::StreamFeed;
 use streaming::*;
 
-/// The model the engine owns: Scribe, for one language selection.
-pub(crate) type Model = crate::transcription::scribe::ScribeTranscriber;
+/// The model the engine owns: one service's, for one language selection.
+pub(crate) type Model = crate::transcription::transcriber::Transcriber;
 
 /// Transcribes a complete 16 kHz clip offline on the engine thread.
 pub(crate) type Offline = Box<dyn FnOnce(&mut Model, Vec<f32>) -> Result<String, String> + Send>;
@@ -397,7 +398,7 @@ pub struct TranscriptionEngine {
     streams: Arc<AtomicBool>,
     /// Whether a dictation opens a live session, given whether its text is
     /// shown: a session is billed, so one is opened only when it is used.
-    stream_wanted: fn(bool) -> bool,
+    stream_wanted: fn(TranscriptionModelId, bool) -> bool,
     /// Whether dictation streams publish their text as they go, asked as
     /// each stream begins: Labs › Live text, or a
     /// [`crate::dictation::live_text::Demand`].
@@ -590,7 +591,7 @@ impl TranscriptionEngine {
             stalled,
             requests,
             streams,
-            stream_wanted: crate::transcription::scribe::stream_wanted,
+            stream_wanted: crate::transcription::transcriber::stream_wanted,
             live_text: || crate::labs::live_text() || crate::dictation::live_text::demanded(),
             held,
             dictating,
@@ -611,7 +612,7 @@ impl TranscriptionEngine {
             stalled: Arc::default(),
             requests: Arc::default(),
             streams: Arc::new(AtomicBool::new(true)),
-            stream_wanted: |_| true,
+            stream_wanted: |_, _| true,
             live_text: || false,
             held: Held::default(),
             dictating: Arc::default(),
@@ -646,13 +647,14 @@ impl TranscriptionEngine {
     /// Opens a live stream when this dictation uses one: its text is shown,
     /// or it is the text pasted.
     pub fn begin(&self) -> Option<LiveStream> {
+        let model = self.held_model();
         // A capture is under way: have the connection open by its release.
-        crate::transcription::scribe::warm();
+        crate::transcription::transcriber::warm(model);
         if !self.streams.load(Ordering::Acquire) {
             return None;
         }
         let live_text = (self.live_text)();
-        if !(self.stream_wanted)(live_text) {
+        if !(self.stream_wanted)(model, live_text) {
             return None;
         }
         let id = self.next_stream.fetch_add(1, Ordering::Relaxed) + 1;
@@ -855,6 +857,17 @@ impl TranscriptionEngine {
 }
 
 impl TranscriptionEngine {
+    /// The model the engine held after its last finished command, or the
+    /// default before it holds one.
+    fn held_model(&self) -> TranscriptionModelId {
+        self.held
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+            .map(|selection| selection.model)
+            .unwrap_or_default()
+    }
+
     /// The selection the model held after its last finished command.
     pub(crate) fn held_selection(
         &self,
@@ -874,7 +887,7 @@ fn reload(selection: &crate::transcription::models::TranscriptionSelection) -> R
 /// Whether a stream's finish reported that its text was only ever shown, so
 /// the whole clip is the transcript by choice and not as a fallback.
 fn provisional_only(reason: &str) -> bool {
-    reason.ends_with(crate::transcription::scribe::live::PROVISIONAL)
+    reason.ends_with(crate::transcription::realtime::PROVISIONAL)
 }
 
 static SHARED: std::sync::Mutex<std::sync::Weak<TranscriptionEngine>> =
@@ -1352,7 +1365,7 @@ mod tests {
 
         fn finalize(&mut self) -> Result<String, String> {
             if self.provisional {
-                return Err(crate::transcription::scribe::live::PROVISIONAL.into());
+                return Err(crate::transcription::realtime::PROVISIONAL.into());
             }
             Ok(format!("streamed {}", self.fed.len()))
         }
@@ -1983,7 +1996,7 @@ mod tests {
         fn an_unusable_stream_falls_back_to_the_complete_clip() {
             let mut engine = TranscriptionEngine::start(model()).unwrap();
             // Want a live session the model cannot open: tests have no key.
-            engine.stream_wanted = |_| true;
+            engine.stream_wanted = |_, _| true;
             let mut stream = engine.begin().expect("a stream was wanted");
             stream.feed(&[0.0; 3]);
             let transcribed = engine
@@ -2129,7 +2142,7 @@ mod tests {
         #[test]
         fn dropping_the_engine_stops_despite_an_open_stream() {
             let mut engine = TranscriptionEngine::start(model()).unwrap();
-            engine.stream_wanted = |_| true;
+            engine.stream_wanted = |_, _| true;
             let stream = engine.begin().expect("a stream was wanted");
             drop(engine);
             drop(stream);

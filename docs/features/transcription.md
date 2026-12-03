@@ -1,33 +1,52 @@
-# Transcription (ElevenLabs Scribe)
+# Transcription (ElevenLabs Scribe or MAI-Transcribe-2)
 
-Every transcript comes from the ElevenLabs Scribe cloud API. Audio leaves the
-computer on every dictation, meeting chunk, Annotate narration, History
-"Transcribe again", local-API request, `hex transcribe`, and
-`hex model transcribe`. Nothing is transcribed on this computer, and nothing is
-transcribed without a network connection and an ElevenLabs API key. There is
-one model, `scribe_v3`, with nothing to download or install; what a person
-chooses is the language.
+Every transcript comes from a cloud service: ElevenLabs Scribe (`scribe_v3`,
+the default) or Microsoft's MAI-Transcribe-2 on the person's own Azure
+resource (`mai_transcribe_2`). The selected model decides which service
+receives the audio, and audio leaves the computer for it on every dictation,
+meeting chunk, Annotate narration, History "Transcribe again", local-API
+request, `hex transcribe`, and `hex model transcribe`. Nothing is transcribed
+on this computer, and nothing is transcribed without a network connection and
+the selected service's API key (and, for Azure, an endpoint). There is nothing
+to download or install; what a person chooses is the model and the language.
+Hex never falls back from one service to the other: audio goes only to the
+selected one.
+
+Most of this file describes Scribe, which every behavior below applies to
+unless it says otherwise; [MAI-Transcribe-2 On Azure](#mai-transcribe-2-on-azure)
+covers what differs for Azure. MAI-Transcribe-2 has only been exercised
+against fake servers on loopback in unit tests: no request has ever been sent
+to a real Azure resource, and no dictation with it has run on any OS.
 
 The batch and realtime request paths were verified against the real ElevenLabs service once, on 2026-11-11, before the upstream merge (see [Verified Against ElevenLabs](#verified-against-elevenlabs)). Everything else is implemented behavior with unit tests against fake servers on loopback. **The 2026-12 upstream merge is not yet verified:** the full test suite is still being fixed, the goldens need regeneration on Linux, and nothing was runtime-tested after the merge; every check and observation below is pre-merge. See [Not Verified](#not-verified).
 
 ## How To Get To It
 
 ```ts
-Transcription                                    // one model; every OS
-├── API key                                      // transcribe.key
-│   ├── Settings › General › Transcription › ElevenLabs API key
-│   ├── First run -> the onboarding's key step
-│   ├── hex key set | status | clear | check
-│   └── ELEVENLABS_API_KEY (overrides the saved key)
+Transcription                                    // two models; every OS
+├── Model                                        // transcribe.model
+│   ├── Settings › General › Transcription › Model:
+│   │   Scribe v3 · ElevenLabs (default) | MAI-Transcribe-2 · Microsoft
+│   ├── hex model use scribe_v3 | mai_transcribe_2 [--language <code|auto>]
+│   └── Labs › Model switch shortcut swaps model and language together
+├── API key                                      // transcribe.key, transcribe.mai-key
+│   ├── Settings › General › Transcription › ElevenLabs API key | Azure API key
+│   ├── First run -> the onboarding's key step (ElevenLabs only)
+│   ├── hex key set | status | clear | check [--provider elevenlabs|azure]
+│   └── ELEVENLABS_API_KEY, AZURE_SPEECH_API_KEY (override the saved keys)
+├── Azure endpoint and live deployment           // transcribe.mai-endpoint
+│   ├── Settings › General › Transcription › Azure endpoint, Live deployment
+│   ├── hex settings set mai.endpoint | mai.streaming_deployment
+│   └── AZURE_SPEECH_ENDPOINT (overrides the saved endpoint)
 ├── Language                                     // transcribe.language
-│   ├── Settings › General › Transcription › Language
-│   ├── hex model use scribe_v3 --language <code|auto>
-│   └── Labs: keyboard language and the app in front switch it
+│   ├── Settings › General › Transcription › Language (the selected model's)
+│   ├── hex model use <model> --language <code|auto>
+│   └── Labs: keyboard language and the app in front switch it (language only)
 ├── Final text: Batch | Live                     // transcribe.final-text
 ├── Leave out filler words, Numbers              // transcribe.settings
 ├── Vocabulary as keyterms                       // transcribe.keyterms
 │   └── General › Vocabulary + Labs › Vocabulary biasing
-├── hex model list | status | check              // what is selected, key, where audio goes
+├── hex model list | status | check              // both models, the key, where audio goes
 ├── hex transcribe <file>                        // transcribe.files: a saved recording, any length
 └── hex model transcribe <wav>                   // transcribe.failed-clips: retry a kept clip
 ```
@@ -111,8 +130,8 @@ whose desktop environment is a fixed list of variables (`SESSION_KEYS` and
 the background service, unless it is added to the unit's own environment
 (`systemctl --user edit hex.service`). The same holds for `HEX_ELEVENLABS_URL`.
 
-Source: [transcription/scribe/key.rs](../../src/transcription/scribe/key.rs)
-(`current`, `is_set`, `save`, `clear`, `redacted`), `check_key` in
+Source: [transcription/api_key.rs](../../src/transcription/api_key.rs)
+(`ELEVENLABS`, `KeyStore::current`, `is_set`, `save`, `clear`, `redacted`), `check_key` in
 [transcription/scribe.rs](../../src/transcription/scribe.rs),
 [control/cli/key.rs](../../src/control/cli/key.rs),
 [rune_ui/api_key.rs](../../src/rune_ui/api_key.rs),
@@ -132,18 +151,18 @@ Source: [transcription/scribe/key.rs](../../src/transcription/scribe/key.rs)
 Checks: `the_environment_wins_over_the_saved_key`,
 `a_saved_key_is_readable_by_its_owner_only_and_can_be_cleared`,
 `text_that_cannot_be_a_header_is_not_a_key`, and
-`a_key_is_only_ever_shown_by_its_tail` in scribe/key.rs (temporary folders);
+`a_key_is_only_ever_shown_by_its_tail` in api_key.rs (temporary folders);
 `a_key_is_checked_without_audio` and
-`a_refused_key_is_reported_and_a_scoped_key_is_accepted` in scribe.rs (fake
-server on loopback); `the_key_commands_are_set_status_clear_and_check`,
+`an_unknown_key_and_a_restricted_key_are_each_named` in scribe.rs (fake
+server on loopback); `every_key_command_takes_the_service`, `the_key_commands_are_set_status_clear_and_check`,
 `set_reads_standard_input_unless_given_a_key`,
 `set_refuses_an_empty_or_unreadable_key_without_echoing_anything`,
-`a_check_without_a_key_fails_before_asking_elevenlabs`,
-`a_check_reports_what_elevenlabs_said_and_never_the_key`,
+`a_check_without_a_key_fails_before_asking_the_service`,
+`a_check_reports_what_the_service_said_and_never_the_key`,
 `status_names_no_key_in_tests_and_never_carries_one`, and
 `a_saved_keys_commands_say_when_the_environment_overrides_it` in
 control/cli/key.rs; `a_saved_key_shows_only_its_tail_and_empties_the_field`,
-`testing_with_no_key_says_so_without_asking_elevenlabs`,
+`testing_with_no_key_says_so_without_asking_the_service`,
 `the_first_runs_key_is_saved_only_once_it_passes`, and
 `only_a_saved_key_can_be_removed` in rune_ui/api_key.rs (a fixture window; no
 key is read, saved, or checked);
@@ -156,7 +175,7 @@ without a key stops at "API key required");
 `transcribing_here_without_a_key_is_refused_before_any_upload` in
 [control/cli/transcribe.rs](../../src/control/cli/transcribe.rs);
 `a_request_without_a_key_is_told_how_to_set_one` in local_api/key.rs. Unit tests
-never read this computer's key: `key::current` answers none under test. Not
+never read this computer's key: `KeyStore::current` answers none under test. Not
 verified against ElevenLabs: that `GET /v1/user` answers a valid key with 2xx
 and a Speech-to-Text-only key with 403, and that a real key file survives the
 service's environment as described. Not observed: the listener starting by
@@ -222,7 +241,7 @@ Live session -> realtime model scribe_v3_live    // transcribe.live
 │   │   for words it had shown -> the session is unusable; the whole clip
 │   │   is transcribed by the batch model
 │   └── Checks: a_long_segment_is_committed_at_its_next_pause,
-│       continuous_speech_is_committed_before_elevenlabs_would,
+│       continuous_speech_is_committed_before_elevenlabs_would (realtime.rs),
 │       a_session_elevenlabs_committed_on_its_own_is_not_trusted,
 │       a_finish_that_returns_nothing_for_shown_words_is_not_trusted,
 │       a_finish_with_almost_no_new_audio_sends_no_commit (fake server);
@@ -255,9 +274,13 @@ session only) are in [dictation.md](dictation.md#streaming-finish).
 Source: [transcription/scribe/client.rs](../../src/transcription/scribe/client.rs)
 (`transcribe`, `multipart`, `parse`),
 [transcription/scribe/live.rs](../../src/transcription/scribe/live.rs)
-(`LiveSession`, `url`, `connect`, `receive`),
+(`open`, `url`, `receive`), the session itself in
+[transcription/realtime.rs](../../src/transcription/realtime.rs)
+(`Session`, `CommitPolicy`, `connect`),
 [transcription/scribe.rs](../../src/transcription/scribe.rs)
-(`ScribeTranscriber`, `stream_wanted`, `base_url`, `warm`),
+(`ScribeTranscriber`, `base_url`),
+[transcription/transcriber.rs](../../src/transcription/transcriber.rs)
+(`stream_wanted`, `warm`),
 [transcription/engine.rs](../../src/transcription/engine.rs) (`begin`,
 `finish`, `foreground`, `JOB_DEADLINE`), and
 [control/cli/model.rs](../../src/control/cli/model.rs).
@@ -325,14 +348,15 @@ Each dictation logs `source=stream|offline|fallback` and `finish_ms`;
 "offline" names the whole clip in one batch request, not work without a
 network.
 
-Source: `FinalText`, `final_from_live`, and `stream_wanted` in
-[transcription/scribe.rs](../../src/transcription/scribe.rs); `stream`,
+Source: `FinalText` and `final_from_live` in
+[transcription/scribe.rs](../../src/transcription/scribe.rs); `stream_wanted`
+in [transcription/transcriber.rs](../../src/transcription/transcriber.rs); `stream`,
 `provisional_only`, and `STREAM_FINISH_DEADLINE` in
 [transcription/engine.rs](../../src/transcription/engine.rs); `finish_stream`
 and `PauseCap` in
 [transcription/engine/streaming.rs](../../src/transcription/engine/streaming.rs);
 `PROVISIONAL` in
-[transcription/scribe/live.rs](../../src/transcription/scribe/live.rs).
+[transcription/realtime.rs](../../src/transcription/realtime.rs).
 
 Checks: `settings_reach_the_next_request` in scribe.rs;
 `a_provisional_session_never_gives_the_transcript` in scribe/live.rs (fake
@@ -356,22 +380,25 @@ Settings › General › Transcription › Language    // transcribe.language
 ├── A named language -> its ISO code is sent with every request and session
 ├── The list -> Auto first, then the languages Hex names (languages.rs)
 │   └── A saved code the list lacks (set from the CLI) shows as its own choice
-├── hex model use scribe_v3 --language <code|auto>
-│   ├── Any ISO 639-1 or 639-3 code: two or three lowercase ASCII letters;
-│   │   whether Scribe knows it is ElevenLabs' to say
+├── hex model use <scribe_v3|mai_transcribe_2> --language <code|auto>
+│   ├── Scribe: any ISO 639-1 or 639-3 code, two or three lowercase ASCII
+│   │   letters; whether Scribe knows it is ElevenLabs' to say
+│   ├── MAI-Transcribe-2: only its 60 languages (transcribe.mai-batch)
 │   ├── Anything else ("EN", "en-US", "english") -> refused
 │   ├── Running Hex -> applies to its next dictation; none running -> saved
 │   │   to settings.json here
-│   └── A model other than scribe_v3 -> refused
-├── hex settings apply -> transcription.language (transcription.model takes
-│   only scribe_v3); both read-only to hex settings set
+│   └── Any other model -> refused, naming the two
+├── Choosing the other model in Settings keeps the language when that model
+│   takes it, else Auto
+├── hex settings apply -> transcription.model and transcription.language;
+│   both read-only to hex settings set
 ├── No saved selection -> Auto
 ├── Labs › keyboard-language and app switching change this language only
 │   (README.md#switch-language-with-keyboard-layout,
 │   README.md#switch-language-with-the-app-in-front)
-└── settings.json -> "transcription": {"model": "scribe_v3", "language": "<code>|auto"}
-    └── Written by upstream Hex -> any saved model name loads as scribe_v3,
-        the language is kept, removed keys are ignored
+└── settings.json -> "transcription": {"model": "scribe_v3"|"mai_transcribe_2", "language": "<code>|auto"}
+    └── Written by upstream Hex -> any other saved model name loads as
+        scribe_v3, the language is kept, removed keys are ignored
 ```
 
 Source: [transcription/models.rs](../../src/transcription/models.rs)
@@ -389,7 +416,9 @@ Checks: `the_model_saves_as_its_wire_name`,
 `a_request_naming_a_local_model_is_refused`,
 `auto_and_iso_codes_validate_and_anything_else_does_not`,
 `settings_offer_auto_first_and_every_named_language`, and
-`a_language_scribe_cannot_be_told_falls_back_to_auto` in models.rs;
+`a_language_scribe_cannot_be_told_falls_back_to_auto`,
+`mai_transcribe_saves_and_loads_by_its_wire_name`, and
+`each_model_takes_its_own_languages` in models.rs;
 `a_selection_is_a_language_and_auto_sends_none` in scribe.rs;
 `settings_saved_by_upstream_hex_load_as_scribe_with_their_language` and
 `automatic_language_selection_round_trips_explicitly` in app_settings.rs;
@@ -404,11 +433,14 @@ know, and Auto's detection.
 settings.json `scribe`                           // transcribe.settings
 ├── no_verbatim (false) -> General › Transcription › Leave out filler words
 │   ├── "Also drops false starts and sounds that aren't speech"
-│   └── On -> no_verbatim=true on batch requests and live sessions
+│   ├── On -> no_verbatim=true on batch requests and live sessions
+│   └── Applies to MAI-Transcribe-2 too: transcribeStyle clean on its batch
+│       requests; its live model has no clean style
 ├── numbers_format (auto) -> General › Transcription › Numbers: Auto | Digits | Words
 │   ├── Auto -> the field is not sent; Scribe chooses
-│   └── Batch requests only
-├── final_text (batch) -> General › Transcription › Final text  // transcribe.final-text
+│   ├── Batch requests only
+│   └── Scribe only: the row is hidden while MAI-Transcribe-2 is selected
+├── final_text (batch) -> General › Transcription › Final text, both models  // transcribe.final-text
 ├── hex settings get|set scribe.no_verbatim | scribe.numbers_format | scribe.final_text
 ├── Applied whenever settings load or save -> the next request uses them
 └── A settings file without `scribe` loads the defaults
@@ -458,6 +490,8 @@ Source: `keyterms` and `keyterms_of` in
 `keyterm_ok`, and `MAX_KEYTERMS` in
 [transcription/scribe/client.rs](../../src/transcription/scribe/client.rs);
 `url` in [transcription/scribe/live.rs](../../src/transcription/scribe/live.rs).
+MAI-Transcribe-2's batch requests get the same filtered terms as a phrase
+list (transcribe.mai-batch); its live model takes none.
 
 Checks: `a_clip_is_uploaded_as_raw_pcm_with_its_options` in scribe/client.rs (fake
 server on loopback: terms arrive as separate fields and refused ones are
@@ -504,10 +538,12 @@ Failure messages by cause                        // transcribe.failures
 ```
 
 Source: [transcription/scribe/error.rs](../../src/transcription/scribe/error.rs)
-(`ScribeError`, `from_response`, `retryable`), `transcribe` in
+(`from_response`), [transcription/error.rs](../../src/transcription/error.rs)
+(`TranscribeError`, `Failure`, `retryable`), `transcribe` in
 [transcription/scribe/client.rs](../../src/transcription/scribe/client.rs),
-`receive` and `connect` in
-[transcription/scribe/live.rs](../../src/transcription/scribe/live.rs),
+`receive` in
+[transcription/scribe/live.rs](../../src/transcription/scribe/live.rs), `connect` in
+[transcription/realtime.rs](../../src/transcription/realtime.rs),
 `transcription_error` in
 [local_api/transcriptions.rs](../../src/local_api/transcriptions.rs), and
 `here` in [control/cli/transcribe.rs](../../src/control/cli/transcribe.rs).
@@ -522,7 +558,9 @@ Checks: `a_refused_key_is_named_whatever_the_body_says`,
 `nothing_is_sent_for_a_cancelled_job`, `an_unreachable_host_is_named_as_such`,
 and `an_answer_that_is_not_a_transcript_is_malformed` in scribe/client.rs
 (fake server on loopback); `a_refused_key_fails_the_next_feed` in
-scribe/live.rs; `a_failed_request_to_elevenlabs_says_why` in
+scribe/live.rs; `an_azure_failure_never_names_elevenlabs` and
+`only_a_passing_failure_is_retried_at_once` in error.rs;
+`a_failed_request_to_a_service_says_why` in
 local_api/transcriptions.rs; `a_file_with_no_audio_answers_no_speech` in
 control/cli/transcribe.rs. The error bodies in these tests are written from
 ElevenLabs' documentation. Not verified against ElevenLabs: the real status
@@ -537,8 +575,10 @@ A dictation whose transcription fails            // transcribe.failed-clips
 ├── Kept when the same audio could still be transcribed later
 │   ├── No key, a refused key, no quota, a rate limit, HTTP 5xx,
 │   │   unreachable or timed out, an unreadable answer
-│   └── Not kept: a request ElevenLabs refused as such (another 4xx), an
-│       abandoned job, a failure that is not ElevenLabs', an empty clip
+│   ├── The same causes from Azure keep a clip too, as does a missing or
+│   │   unusable Azure endpoint
+│   └── Not kept: a request the service refused as such (another 4xx), an
+│       abandoned job, a failure that is not the service's, an empty clip
 ├── Where -> failed-dictations/dictation-<unix ms>.wav in Hex's data folder
 │   ├── 16 kHz mono 16-bit WAV; folder 0700 and file 0600 on Unix
 │   └── With Labs › Skip long pauses on (Windows, Linux), the clip as it was sent (pauses cut)
@@ -549,8 +589,8 @@ A dictation whose transcription fails            // transcribe.failed-clips
 │   and the CLI do not
 ├── A clip that could not be written -> the message alone, and a log warning
 └── Retry -> hex model transcribe <file> [--language <code|auto>] [--json]
-    ├── Sends the WAV from the CLI's own process with the saved language and
-    │   Scribe settings; prints the text
+    ├── Sends the WAV from the CLI's own process to the selected model's
+    │   service with the saved language and settings; prints the text
     ├── Nothing is pasted, saved to History, or processed
     └── The clip stays until its age or the count removes it
 ```
@@ -561,7 +601,8 @@ written to disk only by Labs › Keep recordings and the
 
 Source: [transcription/failed_clips.rs](../../src/transcription/failed_clips.rs)
 (`describe`, `keep_in`, `prune`), `worth_retrying_later` in
-[transcription/scribe/error.rs](../../src/transcription/scribe/error.rs),
+[transcription/error.rs](../../src/transcription/error.rs) (the same rule for
+both services),
 `finish` in [transcription/engine.rs](../../src/transcription/engine.rs)
 (Linux and Windows), [macos_dictation.rs](../../src/macos_dictation.rs)
 (macOS), and `run_here` in
@@ -592,8 +633,10 @@ hex transcribe <file> [--language <code|auto>] [--json]   // transcribe.files
 ├── Through the running Hex's local API when it runs (a piece queues behind
 │   dictation there), or from this process when it doesn't; either way the
 │   saved language and Scribe settings apply unless --language is given
-├── --model takes only scribe_v3; anything else is refused before an upload
-├── No API key -> refused before anything is uploaded
+├── --model takes scribe_v3 or mai_transcribe_2 (default: the selected
+│   model); anything else is refused before an upload
+├── No API key (or no Azure endpoint) for that model -> refused before
+│   anything is uploaded
 ├── No speech in any piece -> exit 4, nothing printed
 ├── A file that is not media, or a truncated one -> refused before any
 │   transcription
@@ -661,6 +704,145 @@ Privacy
 `HEX_ELEVENLABS_URL` can point requests at an ElevenLabs data-residency host;
 it changes where audio goes, not how long it is kept.
 
+### MAI-Transcribe-2 On Azure
+
+```ts
+Choosing MAI-Transcribe-2                        // transcribe.mai
+├── Settings › General › Transcription › Model -> MAI-Transcribe-2 · Microsoft
+│   ├── Shows Azure endpoint, Azure API key, and Live deployment rows, and
+│   │   "Audio you dictate is sent to Microsoft for transcription"
+│   ├── Hides Numbers (Scribe only)
+│   └── Hex can't dictate until an Azure API key and endpoint are set; the
+│       listener waits, as it does without an ElevenLabs key
+├── hex model use mai_transcribe_2 [--language <code|auto>]
+├── A normal choice, not a lab; Scribe stays the default
+├── The first run still asks only for an ElevenLabs key; it passes when the
+│   selected model is ready
+├── No fallback: a failed Azure request is never sent to ElevenLabs, nor
+│   the reverse
+└── Language switching by keyboard layout or app changes only the language,
+    on the selected model; the model-switch shortcut swaps both and so can
+    move dictation between the services
+
+Azure API key                                    // transcribe.mai-key
+├── AZURE_SPEECH_API_KEY, else azure-speech.key beside settings.json
+│   (0600 on Unix), with the same rules as the ElevenLabs key: trimmed,
+│   never in settings.json, logs, errors, or replies, shown as ••••abcd
+├── Settings › Azure API key: field, Save, Test key, Remove
+│   └── Test key needs a saved endpoint first
+├── hex key set | status | clear | check --provider azure
+│   └── check: no endpoint -> endpoint-missing; 404 -> endpoint-not-found
+└── Checked without audio: the request's definition alone, POSTed to the
+    batch endpoint; 2xx, 400, 415, or 422 (only the audio is missing) ->
+    accepted; 401 -> refused key; 403 -> no access to the resource
+
+Azure endpoint and live deployment               // transcribe.mai-endpoint
+├── settings.json `mai.endpoint`; AZURE_SPEECH_ENDPOINT wins over it
+├── Takes a resource name (hex-sweden), or its endpoint on
+│   cognitiveservices.azure.com, services.ai.azure.com, or openai.azure.com
+│   -> batch https://<name>.cognitiveservices.azure.com and live
+│   wss://<name>.services.ai.azure.com
+├── A regional endpoint (<region>.api.cognitive.microsoft.com) -> batch only;
+│   no live sessions
+├── Any other https host is used as it is (custom domain, sovereign cloud)
+├── Only https (http and ws only on loopback, for tests): the key travels in
+│   a header; no user name or password in the address
+├── Settings › Azure endpoint and hex settings set mai.endpoint refuse an
+│   address Hex can't send to, and say why
+├── mai.streaming_deployment -> the resource's deployment of
+│   MAI-Transcribe-2-Streaming; empty means that name
+└── The resource should be in Sweden Central or Southeast Asia, the regions
+    that serve both the batch and the live model
+
+Whole clip -> MAI-Transcribe-2                   // transcribe.mai-batch
+├── POST <endpoint>/speechtotext/transcriptions:transcribe?api-version=2025-10-15,
+│   header Ocp-Apim-Subscription-Key
+├── multipart/form-data
+│   ├── definition -> enhancedMode MAI-Transcribe-2; transcribeStyle clean
+│   │   (Leave out filler words on) or verbatim; timestamps word only for
+│   │   callers that need word times, else none; profanityFilterMode None;
+│   │   locales [<code>] unless Auto (Norwegian is sent as nb); phraseList
+│   │   from the vocabulary under the same Labs gate and limits as Scribe's
+│   │   keyterms
+│   └── audio -> the clip as a 16 kHz mono 16-bit WAV built in memory,
+│       padded with silence to 100 ms
+├── Languages: af ar as az bg bn bs ca cs da de el en es et fa fi fil fr gl
+│   gu he hi hu hy id is it ja kk kn ko lt lv mk ml mr ms nb ne nl no or pa
+│   pl pt ro ru sk sl sv sw ta te th tr uk ur vi yue zh; Settings offers
+│   only these
+├── Answer -> combinedPhrases' text; words take their punctuation and
+│   capitals from the phrase text, and words that don't spell it give way
+│   to the whole phrase; segments as for Scribe
+├── Retried once after 400 ms when the failure may pass; failures name
+│   Azure ("Azure refused the API key; check it in Settings", …)
+└── Through the computer's HTTPS proxy (net), like Scribe's requests
+
+Live session -> MAI-Transcribe-2-Streaming       // transcribe.mai-live
+├── Opened on the same conditions as Scribe's (transcribe.live): its text
+│   shown, or Final text Live, and the model ready, and an endpoint with a
+│   live address
+├── WebSocket wss://<name>.services.ai.azure.com/mai/v1/realtime?intent=transcription,
+│   header api-key
+├── Waits for session.created, sends session.update (16 kHz PCM, the
+│   deployment, the language or null, no turn detection, no noise
+│   reduction), waits for session.updated; audio fed meanwhile waits
+├── Audio -> input_audio_buffer.append, base64 PCM, at most 0.5 s each
+├── delta -> finalized text, kept as sent; intermediate -> tentative text;
+│   completed -> the segment's text
+├── Commits: input_audio_buffer.commit at release and at the same long-segment
+│   pauses as Scribe's; under 0.1 s since the last commit -> none sent
+├── No phrase list and no clean style: live text is verbatim
+├── Refused key -> "Azure refused the API key"; HTTP 404 at the upgrade ->
+│   names the deployment to check; a session that is never configured fails
+│   after 4 s
+└── Connects directly: the HTTP proxy settings are NOT applied
+```
+
+Source: [transcription/mai.rs](../../src/transcription/mai.rs)
+(`MaiSettings`, `endpoint_for`, `streaming_deployment`, `MaiTranscriber`,
+`streams`), [transcription/mai/endpoint.rs](../../src/transcription/mai/endpoint.rs)
+(`parse`), [transcription/mai/client.rs](../../src/transcription/mai/client.rs)
+(`transcribe`, `definition`, `parse`, `check_key`),
+[transcription/mai/error.rs](../../src/transcription/mai/error.rs),
+[transcription/mai/live.rs](../../src/transcription/mai/live.rs),
+[transcription/realtime.rs](../../src/transcription/realtime.rs),
+[transcription/provider.rs](../../src/transcription/provider.rs),
+[transcription/transcriber.rs](../../src/transcription/transcriber.rs),
+[rune_ui/general/transcription.rs](../../src/rune_ui/general/transcription.rs)
+(`model_row`, `endpoint_rows`, `deployment_row`), and
+[rune_ui/api_key.rs](../../src/rune_ui/api_key.rs) (`save_endpoint`).
+
+Checks: `a_clip_is_uploaded_as_a_wav_with_its_definition`,
+`words_take_their_punctuation_from_the_text_and_form_sentences`,
+`a_server_failure_is_retried_once`, `a_refused_key_fails_at_once`, and
+`a_key_is_checked_without_audio` in mai/client/tests.rs;
+`every_way_of_naming_a_resource_gives_the_same_addresses`,
+`a_regional_endpoint_has_no_live_sessions`, and
+`the_key_is_never_sent_unencrypted_to_another_computer` in mai/endpoint.rs;
+`a_refused_key_a_spent_quota_and_a_forbidden_resource_are_told_apart` in
+mai/error.rs; `the_session_is_configured_before_audio_and_a_commit_returns_the_text`,
+`a_long_segment_is_committed_at_its_next_pause`, `a_refused_key_fails_the_next_feed`,
+`a_missing_deployment_is_named`, and `a_session_that_is_never_configured_fails`
+in mai/live/tests.rs; `an_azure_key_is_checked_only_at_a_saved_endpoint` and
+`only_an_endpoint_hex_can_send_to_is_saved` in rune_ui/api_key.rs;
+`an_azure_endpoint_is_saved_only_when_hex_can_send_to_it` in
+control/settings.rs; `each_model_is_gated_by_its_own_service` in
+local_api/key.rs; `a_swap_can_move_dictation_to_the_other_service` in
+other_model.rs. All run against fake servers on loopback, scripted from
+Microsoft's documentation. **Not verified against Azure at all:** no request
+of any kind has reached a real resource, so the request shapes, the key
+check's 400-without-audio answer, `profanityFilterMode`, the phrase-list
+limit, the realtime protocol's event names and order, the empty-commit error
+code, latency, and cost are all unconfirmed.
+[`scripts/mai-probe.py`](../../scripts/mai-probe.py) probes them with a real
+key (billed); [the plan](../plans/mai-transcribe.md) lists what to check.
+
+Microsoft's published prices (December 2026, introductory through
+2026-12-31): MAI-Transcribe-2 batch about $0.10 per hour of audio, the live
+model about $0.54 per hour. Microsoft says fast transcription keeps neither
+the audio nor the transcript. Recording a meeting with this model sends the
+other participants' audio to Microsoft.
+
 ## Verified Against ElevenLabs
 
 On 2026-11-11, on Linux, with a key restricted to Speech to Text:
@@ -707,6 +889,8 @@ On 2026-11-11, on Linux, with a key restricted to Speech to Text:
   sent to its local API with the saved key
   (2.9 s of speech in about 0.45 to 0.5 s, 9.8 s in about 0.85 s, as its own
   log timed the requests).
+- Anything with MAI-Transcribe-2 against Azure: see
+  [MAI-Transcribe-2 On Azure](#mai-transcribe-2-on-azure).
 - What `no_verbatim`, `numbers_format`, and keyterms do to a transcript (they
   are accepted; their effect was not inspected), the real answers for spent
   quota and rate limits, and meetings, captures, and `/streams` against the

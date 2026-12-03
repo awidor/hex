@@ -745,7 +745,7 @@ impl LinuxDesktopHost {
         }
         // Every transcription needs the key; until one is set the window and
         // the tray say so, and `refresh` starts listening once it is.
-        if !crate::transcription::models::is_ready() {
+        if !crate::transcription::models::is_ready(self.settings.transcription.model) {
             self.status = ListenerStatus::ApiKeyRequired;
             return;
         }
@@ -860,7 +860,7 @@ impl LinuxDesktopHost {
         if self.listen_when_ready
             && self.status == ListenerStatus::ApiKeyRequired
             && !self.is_running()
-            && crate::transcription::models::is_ready()
+            && crate::transcription::models::is_ready(self.settings.transcription.model)
         {
             self.start();
         }
@@ -1183,10 +1183,7 @@ impl LinuxDesktopHost {
             }
         }
         if let Some(choice) = self.keyboard_switcher.take_due_when_idle(Instant::now()) {
-            let selection = crate::transcription::models::TranscriptionSelection {
-                model: choice.model,
-                language: choice.language,
-            };
+            let selection = choice.selection_for(&self.settings.transcription);
             if selection == self.settings.transcription {
                 // The current selection already is the mapping's.
                 self.keyboard_switcher.commit();

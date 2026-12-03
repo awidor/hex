@@ -203,7 +203,7 @@ impl Pump {
             }
             ControlCommand::ModelList => {
                 Some(reply_with(load().map(|settings| ControlReply::Models {
-                    models: control::model_infos(&settings.transcription),
+                    models: control::model_infos(&settings),
                 })))
             }
             ControlCommand::ModelUse { model, language } => {
@@ -604,7 +604,7 @@ fn listener_ready(runtime: &RuntimeHandle) -> Result<(), ControlError> {
     }
     Err(ControlError::new(
         "not-ready",
-        "Hex is waiting for setup (permissions or the ElevenLabs API key); run `hex status`",
+        "Hex is waiting for setup (permissions or the API key); run `hex status`",
     ))
 }
 

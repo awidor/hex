@@ -1,15 +1,17 @@
 //! `hex transcribe <file>` and `hex model transcribe <wav>`: a saved
-//! recording sent to ElevenLabs, piece by piece — through the running Hex's
-//! local API when it runs, or directly from this process when it doesn't
-//! (and always for `hex model transcribe`). Nothing is pasted, saved to
-//! History, or processed.
+//! recording sent to the selected model's service (ElevenLabs or Azure),
+//! piece by piece — through the running Hex's local API when it runs, or
+//! directly from this process when it doesn't (and always for
+//! `hex model transcribe`). Nothing is pasted, saved to History, or
+//! processed.
 //!
 //! A file of any length is read in pieces of at most 30 s
 //! ([`crate::transcription::pieces`]) and their text is joined with one
 //! space: a piece that short queues behind a dictation on the running Hex's
 //! transcription service instead of holding it, and Hex keeps one piece
-//! rather than the whole file in memory. Every piece is sent to ElevenLabs;
-//! with no API key the command is refused before anything is uploaded.
+//! rather than the whole file in memory. Every piece is sent to the model's
+//! service; with no API key the command is refused before anything is
+//! uploaded.
 
 use std::path::Path;
 use std::time::Duration;
@@ -46,8 +48,8 @@ pub(super) fn run(
     print(reply, output)
 }
 
-/// `hex model transcribe <wav>`: sends the file to ElevenLabs from this
-/// process, in the saved language unless one is given.
+/// `hex model transcribe <wav>`: sends the file to the selected model's
+/// service from this process, in the saved language unless one is given.
 pub(super) fn run_here(file: &Path, language: Option<String>, output: Output) -> u8 {
     let reply = settings().and_then(|settings| {
         let (pieces, selection) = prepare_job(&settings, file, None, language)?;
@@ -203,19 +205,26 @@ fn in_running_hex(
     joined(texts)
 }
 
-/// Sends each piece to ElevenLabs from this process, with the saved Scribe
-/// settings. A missing key is refused before anything is uploaded.
+/// Sends each piece to the selection's service from this process, with the
+/// saved transcription settings. A missing key or Azure endpoint is refused
+/// before anything is uploaded.
 fn here(
     settings: &crate::app_settings::AppSettings,
     mut pieces: Pieces,
     selection: &TranscriptionSelection,
     file: &Path,
 ) -> ControlReply {
-    if !crate::transcription::scribe::key::is_set() {
-        return ControlReply::error("api-key-missing", key::missing_key_message());
-    }
     crate::transcription::scribe::apply(settings.scribe);
-    let mut transcriber = match crate::transcription::scribe::ScribeTranscriber::load(selection) {
+    crate::transcription::mai::apply(&settings.mai);
+    if let Some(error) = crate::transcription::models::unready(selection.model) {
+        return match error.failure {
+            crate::transcription::error::Failure::MissingKey => {
+                ControlReply::error("api-key-missing", key::missing_key_message(error.provider))
+            }
+            _ => ControlReply::error(key::error_code(&error), error.to_string()),
+        };
+    }
+    let mut transcriber = match crate::transcription::transcriber::Transcriber::load(selection) {
         Ok(transcriber) => transcriber,
         Err(error) => {
             return ControlReply::error("failed", format!("couldn't transcribe it: {error:#}"));
@@ -321,7 +330,7 @@ fn refusal(status: u16, code: &str, message: Option<&str>) -> ControlReply {
     match code {
         "api-key-missing" => ControlReply::error(
             "api-key-missing",
-            "the running Hex has no ElevenLabs API key; run `hex key set`",
+            said("the running Hex has no API key for that model; run `hex key set`"),
         ),
         "unknown-model" => ControlReply::error(
             "unknown-model",
@@ -588,7 +597,13 @@ mod tests {
         let (code, _) = error(refusal(400, "unsupported-language", None));
         assert_eq!(code, "invalid-value");
 
-        let (code, message) = error(refusal(409, "api-key-missing", Some("no key")));
+        // The running Hex names the model's service and its command.
+        let azure =
+            "no Azure API key is set (Settings › General, or `hex key set --provider azure`)";
+        let (code, message) = error(refusal(409, "api-key-missing", Some(azure)));
+        assert_eq!(code, "api-key-missing");
+        assert_eq!(message, azure);
+        let (code, message) = error(refusal(409, "api-key-missing", None));
         assert_eq!(code, "api-key-missing");
         assert!(message.contains("hex key set"), "{message}");
 

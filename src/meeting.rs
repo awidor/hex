@@ -423,16 +423,14 @@ pub fn root() -> Result<PathBuf> {
     Ok(crate::app_paths::support_dir()?.join("meetings"))
 }
 
-/// A meeting is transcribed on ElevenLabs Scribe: without an API key it can
-/// produce nothing, so recording refuses to start.
+/// A meeting is transcribed by the selected model's service: without its
+/// API key (and Azure's endpoint) it can produce nothing, so recording
+/// refuses to start.
 fn require_api_key() -> Result<()> {
-    if crate::transcription::models::is_ready() {
-        Ok(())
-    } else {
-        Err(eyre!(
-            "{}",
-            crate::transcription::scribe::ScribeError::MissingKey
-        ))
+    let model = crate::app_settings::transcription_selection().1.model;
+    match crate::transcription::models::unready(model) {
+        None => Ok(()),
+        Some(error) => Err(error.into()),
     }
 }
 

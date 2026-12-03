@@ -70,7 +70,7 @@ impl Tour {
 /// Feeds the flow fresh permission and API key state; true when the tour
 /// changed.
 pub(super) fn poll(ui: &mut Ui) -> bool {
-    let status = ui.platform.setup_status(ui.api_key.is_set());
+    let status = ui.platform.setup_status(ui.transcription_ready());
     let accessibility_stale = ui
         .platform
         .stale(crate::desktop::onboarding::PermissionKind::Accessibility);

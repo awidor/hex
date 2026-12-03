@@ -1,6 +1,7 @@
 //! The language a person can switch to: an input source's mapping in
 //! General, and a dictation mode's choice in Modes. Both offer Don't switch,
-//! then the languages Settings names.
+//! then the languages Settings names that the selected model takes. A
+//! switch only ever changes the language, never the model.
 
 use rune::El;
 
@@ -9,7 +10,7 @@ use super::settings::toggle_menu;
 use super::{Menu, Ui};
 use crate::app_settings::KeyboardModelChoice;
 use crate::desktop::i18n::tr;
-use crate::transcription::models::{self as transcription_models, TranscriptionModelId};
+use crate::transcription::models as transcription_models;
 
 /// Whether the Modes pane offers a language per mode: Labs › Switch model
 /// with app is on where the runtime can follow the frontmost app.
@@ -60,8 +61,8 @@ pub(super) fn setting(
             })
         },
     }];
-    let model = transcription_models::definition(TranscriptionModelId::ScribeV3);
-    for code in model.language_choices() {
+    let selected = ui.settings.transcription.model;
+    for code in transcription_models::definition(selected).language_choices() {
         let save = save.clone();
         choices.push(Choice {
             label: transcription_models::language_name(code).to_owned(),
@@ -72,7 +73,7 @@ pub(super) fn setting(
                 save(
                     ui,
                     Some(KeyboardModelChoice {
-                        model: TranscriptionModelId::ScribeV3,
+                        model: selected,
                         language: code.to_owned(),
                     }),
                 );

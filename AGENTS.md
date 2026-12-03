@@ -5,12 +5,16 @@
 
 This is a personal fork of [anomalyco/hex](https://github.com/anomalyco/hex)
 (MIT) on branch `dev`. Upstream Hex transcribes with speech models on the
-computer; this fork has none. Every transcript comes from the ElevenLabs
-Scribe cloud API, so audio leaves the computer on every dictation, meeting
-chunk, capture narration, History "Transcribe again", local-API request, and
-`hex model transcribe`. Nothing is transcribed on the computer and nothing
-works without a network connection and an ElevenLabs API key. Never write
-code, copy, or docs that say or imply otherwise.
+computer; this fork has none. Every transcript comes from a cloud service:
+the ElevenLabs Scribe API (`scribe_v3`, the default) or Microsoft's
+MAI-Transcribe-2 on the person's own Azure resource (`mai_transcribe_2`),
+whichever model is selected. Audio leaves the computer for that service on
+every dictation, meeting chunk, capture narration, History "Transcribe
+again", local-API request, and `hex model transcribe`. Nothing is transcribed
+on the computer and nothing works without a network connection and the
+selected service's API key (and, for Azure, its endpoint). Hex never falls
+back from one service to the other. Never write code, copy, or docs that say
+or imply otherwise.
 
 - There is no release pipeline: no release service, installers, package
   feeds, signing, notarization, or website. The updater is permanently off
@@ -56,11 +60,22 @@ code, copy, or docs that say or imply otherwise.
   it. `scripts/scribe-latency.py` times the batch and
   live paths with the requests Hex sends; it needs a key and every run is
   billed.
+- MAI-Transcribe-2 (batch and live) has only run against fake servers on
+  loopback in unit tests: no request of any kind has reached a real Azure
+  resource, and no dictation with it has run on any OS. The request shapes,
+  the key check, and the realtime protocol are written from Microsoft's
+  documentation (`docs/plans/mai-transcribe.md`); `scripts/mai-probe.py`
+  checks them against a real resource (it needs `AZURE_SPEECH_API_KEY` and
+  `AZURE_SPEECH_ENDPOINT`, and every run is billed).
+- In this fork a new feature need not land in Labs: it may be a normal
+  setting when the owner asks for that (MAI-Transcribe-2 is a normal choice in
+  Settings › General › Transcription, not a lab). The Labs rules below still
+  hold for anything that does go into Labs.
 
 ## Purpose
 
 Build Hex as an observable voice dictation app whose transcription comes from
-the ElevenLabs Scribe cloud API: Linux first (X11 and Wayland), with the macOS
+a cloud API (ElevenLabs Scribe, or MAI-Transcribe-2 on Azure): Linux first (X11 and Wayland), with the macOS
 and Windows (x64 and ARM64) code kept in the same tree. Keep the app native
 Rust and keep consequential behavior explicit. Deterministic personal transcript
 transformations live in the explicit TypeScript user config (`~/.config/hex/hex.config.ts`). User-facing
@@ -84,8 +99,9 @@ with architectural weight here: Live text, Live typing, Live chapters,
 Vocabulary biasing (keyterms are billed extra), Screen vocabulary (macOS;
 the focused window's uncommon words join the vocabulary's keyterms for one
 dictation), Switch language with keyboard layout, Switch language with app
-(macOS, Windows), the model-switch shortcut (one model, so it swaps the
-dictation language with a saved other one; `transcription/other_model`),
+(macOS, Windows), the model-switch shortcut (swaps the dictation model and
+language with a saved other pair, so it can move dictation between the two
+services; `transcription/other_model`),
 Clean up with Apple Intelligence, Neutral voice, Rewrite as a prompt (all
 macOS Apple Intelligence post-processing), Rewrite by voice (OpenCode),
 Speakers only (macOS output routing), Second dictation shortcut, More
@@ -139,7 +155,9 @@ substitute for source inspection or a second roadmap.
   observation (macOS TIS, Windows foreground-window layout, X11 XKB groups;
   Wayland has no general protocol) and the shared debounced policy that turns a
   mapped source into a transcription-language choice (Labs › Switch language
-  with keyboard layout). There is one model, so only the language changes.
+  with keyboard layout). Only the language changes, on the selected model
+  (`KeyboardModelChoice::selection_for`), so switching never sends audio to
+  another service; a language that model can't take becomes Auto.
 - `transcription/app_model_switching`: the matching debounced policy for a
   dictation mode's optional transcription language (Labs › Switch language
   with app, macOS and Windows): the frontmost app's mode choice is applied
@@ -147,12 +165,11 @@ substitute for source inspection or a second roadmap.
   never by website, and Hex's own window (or no app in front) is ignored;
   Linux has no host for it.
 - `transcription/other_model`: the model-switch shortcut's swap plan
-  (Labs › Model switch shortcut). There is one speech model, so the swap
-  only ever changes the dictation language: it exchanges the current
-  selection's language with the saved other one and back, keeps both
-  selections' model `scribe_v3`, refuses a swap that is not ready or that
-  duplicates the dictation shortcut's keys, and reports `SwitchError` in
-  words a person can act on. The shortcut, its saved other language, and its
+  (Labs › Model switch shortcut). It exchanges the current selection (model
+  and language) with the saved other one and back, so it can move dictation
+  between ElevenLabs and Azure, refuses a swap that is not ready, names a
+  language its model can't take, or duplicates the dictation shortcut's
+  keys, and reports `SwitchError` in words a person can act on. The shortcut, its saved other language, and its
   settings keys (`model_switch_hotkey`, `model_switch_other`) keep
   upstream's names.
 - `dictation`, `dictation/diagnostics`: warm pre-roll, growable capture, 16 kHz
@@ -197,44 +214,77 @@ substitute for source inspection or a second roadmap.
   and last-result work through its ordered-output pipeline (`ordered`,
   `output_history`), plus `transcribe_with_words`, the
   capture path's word-timestamped foreground requests on the same engine.
-- `transcription`: speech to text: the engine thread, the Scribe transcriber
-  it owns, and the model-and-language selection every caller shares. Nothing
-  here runs a speech model; every transcript is a request to ElevenLabs.
-- `transcription/scribe`: `ScribeTranscriber`, the engine's model. It holds
-  no weights: a selection is a language, a whole clip is one HTTPS request,
-  and a live stream is one WebSocket session. Also `ScribeSettings` (the
-  `scribe` object in `settings.json`: `no_verbatim`, `numbers_format`,
-  `final_text`), `stream_wanted` (a dictation opens a live session only when
-  its text is shown or pasted, and a key is set), the base URL
-  (`HEX_ELEVENLABS_URL`, else `https://api.elevenlabs.io`), the connection
-  prewarm when a capture starts (a `HEAD` request: no audio, no key),
-  `WarmScribe` for callers that pass a selection with each request (the
-  local API, History), and `check_key` (`GET /v1/user`: no audio, no quota).
+- `transcription`: speech to text: the engine thread, the transcriber it
+  owns, and the model-and-language selection every caller shares. Nothing
+  here runs a speech model; every transcript is a request to the selected
+  model's service.
+- `transcription/provider`: `Provider` (`elevenlabs`, `azure` on the wire),
+  who receives the audio: its name for errors, its company for privacy copy,
+  its key store, and the `--provider` flag `hex key` takes.
+- `transcription/transcriber`: `Transcriber`, the engine's model: Scribe or
+  MAI, chosen by the selection; `WarmTranscriber` for callers that pass a
+  selection with each request (the local API, History); `stream_wanted` (a
+  dictation opens a live session only when its text is shown or pasted, and
+  the selected model is ready; for Azure also an endpoint with a live
+  address); and `warm`, the connection prewarm when a capture starts (a
+  `HEAD` request to the selected service: no audio, no key; `http::warm`).
+- `transcription/http`: what both services' HTTPS requests share: the agent,
+  timeouts, raw PCM, and the prewarm.
+- `transcription/scribe`: `ScribeTranscriber`. It holds no weights: a
+  selection is a language, a whole clip is one HTTPS request, and a live
+  stream is one WebSocket session. Also `ScribeSettings` (the `scribe` object
+  in `settings.json`: `no_verbatim` and `final_text`, which apply to both
+  models, and `numbers_format`, Scribe only), the base URL
+  (`HEX_ELEVENLABS_URL`, else `https://api.elevenlabs.io`), and `check_key`
+  (a Speech to Text request without a file: no audio, no quota).
 - `transcription/scribe/client`: the batch request, `POST /v1/speech-to-text`
   with model `scribe_v3`. The 16 kHz mono clip goes up as raw 16-bit PCM
   (`file_format=pcm_s16le_16`), so nothing is encoded or written to disk.
   Keyterms the API would refuse are skipped, word times are asked for only
   when a caller needs them, a failure that may pass is retried once after
   400 ms, and segments are built from Scribe's words (a 1 s gap starts one).
-- `transcription/scribe/live`: one realtime session (`scribe_v3_live`,
-  `/v1/speech-to-text/realtime` over WebSocket) as the engine's live stream:
-  audio goes up as it is recorded, partial text comes back, and a commit at
-  release returns the final text. One thread owns the WebSocket; the engine
-  thread only queues audio and reads the latest text, so connecting or a
-  dead network never holds a capture, and a failed session reports itself on
-  the next feed or at the finish. It connects directly: the proxy `net` uses
-  for HTTPS is not applied to the WebSocket.
-- `transcription/scribe/key`: the ElevenLabs API key, read for each request
-  from `ELEVENLABS_API_KEY`, else from the file `elevenlabs.key` beside
-  `settings.json` (mode 0600 on Unix; on Windows it inherits the per-user
-  data folder's ACL). Saving one applies to the next dictation without a
-  restart. Never logged, never in `settings.json`, never part of an error,
-  and shown only by its last four characters.
-- `transcription/scribe/error`: `ScribeError`, why a request failed in words
-  a person can act on, which failures are retried at once (`retryable`), and
-  which keep the clip for later (`worth_retrying_later`). It never carries
-  the key, the audio, or the transcript.
-- `transcription/engine`: the thread that owns the Scribe transcriber on
+- `transcription/realtime`: one realtime session over WebSocket as the
+  engine's live stream, shared by both services through a `Protocol`: audio
+  goes up as it is recorded, partial text comes back, and a commit at release
+  returns the final text. One thread owns the WebSocket; the engine thread
+  only queues audio and reads the latest text, so connecting or a dead
+  network never holds a capture, and a failed session reports itself on the
+  next feed or at the finish. `CommitPolicy` commits long segments at pauses.
+  It connects directly: the proxy `net` uses for HTTPS is not applied to the
+  WebSocket.
+- `transcription/scribe/live`: ElevenLabs' realtime protocol
+  (`scribe_v3_live`, `/v1/speech-to-text/realtime`); an answer to a commit
+  Hex did not send makes the session unusable, since ElevenLabs' own commits
+  lose words.
+- `transcription/api_key`: the two API keys (`ELEVENLABS`: `ELEVENLABS_API_KEY`,
+  else `elevenlabs.key`; `AZURE`: `AZURE_SPEECH_API_KEY`, else
+  `azure-speech.key`), each read for every request from its environment
+  variable, else its file beside `settings.json` (mode 0600 on Unix; on
+  Windows it inherits the per-user data folder's ACL). Saving one applies to
+  the next dictation without a restart. Never logged, never in
+  `settings.json`, never part of an error, and shown only by its last four
+  characters.
+- `transcription/error`: `TranscribeError` (`provider` plus `Failure`), why a
+  request failed in words a person can act on, naming its service, which
+  failures are retried at once (`retryable`), and which keep the clip for
+  later (`worth_retrying_later`). It never carries the key, the audio, or
+  the transcript. `scribe/error` and `mai/error` read each service's answers.
+- `transcription/mai`: MAI-Transcribe-2 on Azure. `MaiSettings` (the `mai`
+  object in `settings.json`: `endpoint`, `streaming_deployment`), the endpoint
+  (`AZURE_SPEECH_ENDPOINT` wins), `MaiTranscriber`, and `check_key_at`.
+  `mai/endpoint` turns a resource name or any of its Azure addresses into the
+  batch (`https://<name>.cognitiveservices.azure.com`) and live
+  (`wss://<name>.services.ai.azure.com`) addresses, refuses anything but
+  https off loopback, and gives a regional endpoint no live address.
+  `mai/client` is the batch request
+  (`POST /speechtotext/transcriptions:transcribe?api-version=2025-10-15`,
+  `Ocp-Apim-Subscription-Key`, a multipart `definition` and an in-memory
+  16-bit WAV, the vocabulary as a phrase list, Norwegian sent as `nb`),
+  retried once like Scribe's. `mai/live` is the realtime protocol of the
+  resource's `MAI-Transcribe-2-Streaming` deployment (`/mai/v1/realtime`,
+  `api-key`; `session.update` before any audio). All of it is unverified
+  against Azure.
+- `transcription/engine`: the thread that owns the transcriber on
   every OS and sends every request in order: live sessions fed during
   capture, their finish, whole-clip requests, and language changes
   (`reload`). The capture owns its `LiveStream` and hands it to the finished
@@ -251,12 +301,14 @@ substitute for source inspection or a second roadmap.
   on macOS, and on Linux and Windows only the engine's dictation streams and
   finishes. `engine/streaming` drives a stream and caps the pauses it hears.
 - `transcription/models`, `transcription/languages`: what a transcription is
-  asked for: the one model id (`scribe_v3`) and a language (`auto`, or an
-  ISO 639-1 or 639-3 code), and the languages Settings names. There is
+  asked for: a model id (`scribe_v3` or `mai_transcribe_2`, each with its
+  `provider()`) and a language (`auto`, or an ISO 639-1 or 639-3 code; MAI
+  takes only its 60), whether the model is ready (`is_ready`, `unready`: a
+  key, and for Azure an endpoint), and the languages Settings names. There is
   nothing to download or install. The type and wire names stay stable so
-  `settings.json`, the CLI, and the local API keep one vocabulary; any saved
-  model name loads as `scribe_v3` with its language kept, and a request that
-  names another model is refused.
+  `settings.json`, the CLI, and the local API keep one vocabulary; any other
+  saved model name loads as `scribe_v3` with its language kept, and a
+  request that names another model is refused.
 - `transcription/failed_clips`: the audio of dictations whose transcription
   failed for a reason the same clip could survive, kept as owner-only 16 kHz
   WAVs in `failed-dictations/` beside `settings.json` (at most 20 clips, at
@@ -268,13 +320,13 @@ substitute for source inspection or a second roadmap.
   normalization, cancellation, and transcription. In the app, clips up to
   30 s go through the dictation engine's transcriber when it holds the
   requested selection, so host audio queues behind dictation; otherwise the
-  service uses its own (`scribe::WarmScribe`).
+  service uses its own (`transcriber::WarmTranscriber`).
 - `transcription/stream`: live `/streams` transcription of another app's
   pushed audio through the dictation engine: pause-cut windows fed through
   yielding live sessions that any dictation request closes, a bounded
   backlog held while dictation is busy, whole-clip fallback windows, the
-  lease, and one live stream at a time. The pushed audio is sent to
-  ElevenLabs like any other.
+  lease, and one live stream at a time. The pushed audio is sent to the
+  selected model's service like any other.
 - `local_api`: authenticated loopback discovery or direct-child endpoint
   handoff, bounded HTTP parsing, the raw transcription route
   (`POST /transcriptions`), the `/streams` routes (contract:
@@ -282,9 +334,11 @@ substitute for source inspection or a second roadmap.
   `POST /control`, and `GET /profile/vitals` (process footprint and CPU from
   Rune's `procwatch`, sampled by `macos_rune`; debug builds also count the
   heap). There are no model routes: nothing is listed, downloaded, or
-  prepared. Audio another app sends here goes on to ElevenLabs, so
+  prepared. Audio another app sends here goes on to the requested model's
+  service (the selected model unless `model` names the other), so
   `local_api/key` refuses a request that would send audio at its headers
-  while no API key is set, and `/capabilities` reports `apiKeySet`. The running
+  while that model is not ready (no key, or no Azure endpoint), and
+  `/capabilities` reports `apiKeySet` for the selected model. The running
   app serves it on every OS, as does `hex service [--embedded]`; the discovery
   file is `local-api.json` in the data folder (mode 0600 on Unix, the per-user
   `%APPDATA%` ACL on Windows). `/dictations` (`local_api::dictation`) runs on
@@ -300,10 +354,12 @@ substitute for source inspection or a second roadmap.
   `hex settings` (one dotted key per persisted setting, with the window's
   rules and the capability each needs), and the one CLI tree and client
   (`control::cli`), which each OS's `main` flattens beside its own commands.
-  `control/cli/key` is `hex key set|status|clear|check`, which runs in the
-  calling process and never prints the key or puts it in a reply;
-  `control/cli/model` is `hex model list|use|status|check|transcribe` for the
-  one model and its language.
+  `control/cli/key` is `hex key set|status|clear|check [--provider
+  elevenlabs|azure]`, which runs in the calling process and never prints the
+  key or puts it in a reply; `control/cli/model` is
+  `hex model list|use|switch|status|check|transcribe` for the two models and
+  their language. Replies name each model's service in an additive
+  `provider` field.
   The transport on every OS is the local API's `/control`.
   `control::host` carries commands out on Linux and Windows through a thin
   adapter (`linux::app::LinuxControl`, `windows::rune::WindowsControl`);
@@ -379,10 +435,11 @@ substitute for source inspection or a second roadmap.
   logs and shared state. The logs folder and its files are owner-only on
   Unix (0700/0600, tightened when an older Hex left them open).
 - `desktop/onboarding`, `desktop/permission_guide`: first-run setup state: the
-  ElevenLabs API key every OS needs before it can transcribe, required
-  permission health on macOS, Windows' microphone switch, and the native
-  floating System Settings guide. `SetupStatus::transcription_model` keeps
-  its name and now means "an API key is set".
+  ElevenLabs API key the first run asks for (setup passes once the selected
+  model is ready, so an Azure setup made outside onboarding also passes),
+  required permission health on macOS, Windows' microphone switch, and the
+  native floating System Settings guide. `SetupStatus::transcription_model`
+  keeps its name and now means "the selected model is ready".
 - `audio/hex_microphone`, `audio/voice_filter`: the experimental virtual microphone
   (`Hex Microphone`: a CoreAudio driver on macOS, a PipeWire virtual source
   fed through `pw-cat` on Linux, none on Windows, which would need a signed
@@ -550,11 +607,14 @@ substitute for source inspection or a second roadmap.
   each OS's host. Keep shared UI in the pane modules and only OS behavior in
   the hosts.
 - `rune_ui/general/transcription`, `rune_ui/api_key`, `rune_ui/speech_language`:
-  Settings › General › Transcription: the ElevenLabs API key (typed into a
-  field, checked with ElevenLabs off the UI thread, shown only by its last
-  four characters), the language dictation is transcribed in, which text a
-  dictation pastes (Final text: Batch or Live), and how Scribe writes it
-  (filler words, numbers). The first run's key step shares `api_key`.
+  Settings › General › Transcription: the Model (Scribe v3 · ElevenLabs or
+  MAI-Transcribe-2 · Microsoft), the selected service's API key (typed into a
+  field, checked with that service off the UI thread, shown only by its last
+  four characters), for Azure the endpoint (validated before it is saved) and
+  the live deployment, the language dictation is transcribed in (the
+  selected model's languages), which text a dictation pastes (Final text:
+  Batch or Live), and how the service writes it (filler words; numbers for
+  Scribe only). The first run's key step shares `api_key` (ElevenLabs only).
   `speech_language` is the language choice an input source's mapping and a
   dictation mode offer.
 - `rune_ui/accessibility_tests`: the window's accessibility tree, which Rune
@@ -777,18 +837,26 @@ CoreAudio formats, AppleScript details, or event serialization.
   Keep saved values readable by older builds: an unchosen
   `meetings.retention` is omitted, not `null`. Do not omit optional fields
   whose absence restores a nonempty default, such as `paste_last_hotkey`.
-- Every transcript comes from ElevenLabs, so the listener starts only once an
-  API key is set (`transcription::models::is_ready`): until then its status is
-  "API key required" on every OS, and it starts by itself when a key appears,
-  with no restart. The key is read for each request from `ELEVENLABS_API_KEY`,
-  else the owner-only `elevenlabs.key` in the data folder. It is never
+- Every transcript comes from the selected model's service, so the listener
+  starts only once that model is ready (`transcription::models::is_ready`: its
+  service's API key, and for MAI-Transcribe-2 a usable Azure endpoint): until
+  then its status is "API key required" on every OS, and it starts by itself
+  when they appear, with no restart. Each key is read for each request from
+  its environment variable (`ELEVENLABS_API_KEY`, `AZURE_SPEECH_API_KEY`),
+  else its owner-only file in the data folder (`elevenlabs.key`,
+  `azure-speech.key`); the Azure endpoint is `mai.endpoint` in
+  `settings.json` unless `AZURE_SPEECH_ENDPOINT` names one, and only an
+  https address (http or ws on loopback, for tests) is used, because the key
+  travels in a header. A key is never
   written to `settings.json`, logged, printed, or put in an error or a
-  control reply, and it is shown only by its last four characters. On Linux the saved file is
+  control reply, and it is shown only by its last four characters. Audio
+  goes only to the selected service: a failed request is never retried at
+  the other. On Linux the saved file is
   the dependable source: the systemd unit's environment is a fixed list of
   desktop variables (`SESSION_KEYS` and `INHERITED_KEYS` in
   `src/linux/service.rs`), so a variable exported in a shell reaches commands
   run in that shell but not the background service. The same holds for
-  `HEX_ELEVENLABS_URL`.
+  `HEX_ELEVENLABS_URL` and the Azure variables.
 - On a new Mac, dictation starts only after Microphone and Accessibility are
   granted and an API key is set. Hex never asks for Input
   Monitoring: Accessibility also grants the listen-event access its shortcut
@@ -969,11 +1037,13 @@ CoreAudio formats, AppleScript details, or event serialization.
   press finishes. A modifier pressed alone never ends a key-chord capture. Double-tap settings apply to Hold only.
 - A dictation's final text comes from the batch model by default
   (`scribe.final_text`: `batch`): the complete clip is uploaded at release.
-  A live session (`scribe_v3_live`) is opened for a capture only when its text
-  is shown (Labs › Live text, Labs › Live typing, the first run's practice
-  field, or a `/dictations` start with `"partials": true`) or pasted (Final
-  text: Live), and only with a key set (`scribe::stream_wanted`), because a
-  session is billed for all it hears. For the same reason the session hears each long
+  This holds for both models. A live session (`scribe_v3_live`, or the Azure
+  resource's `MAI-Transcribe-2-Streaming` deployment) is opened for a capture
+  only when its text is shown (Labs › Live text, Labs › Live typing, the first
+  run's practice field, or a `/dictations` start with `"partials": true`) or
+  pasted (Final text: Live), and only when the selected model is ready
+  (`transcriber::stream_wanted`; for Azure also an endpoint with a live
+  address), because a session is billed for all it hears. For the same reason the session hears each long
   pause cut to its first 2.5 s and last 0.3 s, while the clip keeps every
   sample. The finish always carries the complete clip: with Final text Batch
   the session's text is provisional and the whole clip decides; with Final
@@ -995,26 +1065,33 @@ CoreAudio formats, AppleScript details, or event serialization.
   AlphaShift edge confirms.
 - A programmatic dictation's owner cancels it through the API, and the lease
   ends an abandoned one. While one records, Hex claims no Escape at all.
-- There is one transcription model, `scribe_v3`, and nothing to download,
-  install, or verify. `transcription.model` in `settings.json`, the CLI's
-  model arguments, and the local API's `model` parameter take only that id.
-  A settings file written by upstream Hex still loads: any saved model name
-  becomes `scribe_v3`, its language is kept, and removed keys are ignored. A
-  language change reaches the running listener through the engine's
-  `reload`, once no transcription is pending.
+- There are two transcription models, `scribe_v3` (ElevenLabs, the default)
+  and `mai_transcribe_2` (Azure), and nothing to download, install, or
+  verify. `transcription.model` in `settings.json`, the CLI's model
+  arguments, and the local API's `model` parameter take only those ids. A
+  settings file written by upstream Hex still loads: any other saved model
+  name becomes `scribe_v3`, its language is kept, and removed keys are
+  ignored. Automatic language switches (keyboard layout, the app in front)
+  change only the language, never the model, so they never move audio to
+  another service; the model-switch shortcut swaps both. A model or language
+  change reaches the running listener through the engine's `reload`, once no
+  transcription is pending.
 - A dictation whose transcription failed for a reason the same audio could
-  survive (no key, a refused key, no quota, a rate limit, no network, a
-  timeout, an ElevenLabs 5xx) keeps its clip in `failed-dictations/`
-  (`transcription/failed_clips`), and the failure names the file and
-  `hex model transcribe <file>`. A request ElevenLabs refused as such, or one
+  survive (no key, no or an unusable Azure endpoint, a refused key, no quota,
+  a rate limit, no network, a timeout, a 5xx from either service) keeps its
+  clip in `failed-dictations/` (`transcription/failed_clips`), and the
+  failure names the file and `hex model transcribe <file>`. A request the
+  service refused as such, or one
   whose waiter gave up, keeps nothing. Apart from that folder, Labs › Keep
   recordings, and `HEX_RETAIN_DICTATION_AUDIO`, dictation audio is never
   written to disk.
-- The vocabulary's terms are sent to Scribe as keyterms only while Labs ›
+- The vocabulary's terms are sent to Scribe as keyterms, or to
+  MAI-Transcribe-2's batch requests as a phrase list, only while Labs ›
   Vocabulary biasing is on and the boost is not Off, because ElevenLabs bills
-  keyterms extra. The API's limits apply (batch: 1,000 terms of at most 50
-  characters and 5 words; realtime: 50 terms of at most 20 characters), terms
-  it would refuse are skipped, and "sounds like" spellings are never sent.
+  keyterms extra. Scribe's limits apply to both (batch: 1,000 terms of at
+  most 50 characters and 5 words; Scribe realtime: 50 terms of at most 20
+  characters; MAI's live model takes none), terms it would refuse are
+  skipped, and "sounds like" spellings are never sent.
   Search and replacements use the vocabulary either way.
 - Hex has one onboarding, on every build and OS, stable and dev alike: the
   first-run story (`rune_ui/onboarding_kit/live.rs`) over the tour state
@@ -1589,6 +1666,7 @@ CoreAudio formats, AppleScript details, or event serialization.
 cargo run -- dictate            # Linux: foreground hotkey dictation, no window
 cargo run -- status --json      # asks the running Hex (docs/cli.md)
 cargo run -- key status         # whether an API key is set; never prints it
+cargo run -- key status --provider azure
 cargo run -- mcp --meetings-dir tests/fixtures/meetings
 cargo run -- app -- --list-scenes
 cargo run -- app -- --snap /tmp/hex-settings.png --scene mac-settings
@@ -1611,12 +1689,14 @@ cargo run -- meeting probe
 ./scripts/test-app-identity.sh
 ```
 
-Unit tests never read this computer's API key and never contact ElevenLabs:
-`scribe::key::current` returns none under `cfg(test)`, the client tests talk
-to a fake server on loopback, and failed clips are not written. Keep it that
-way: a test must not need a key, the network, or quota. A dictation run by
-hand (`cargo run -- dictate`, the installed app, `hex model transcribe`) does
-send its audio to ElevenLabs and spends the key's quota.
+Unit tests never read this computer's API keys or Azure endpoint and never
+contact ElevenLabs or Azure: `api_key::KeyStore::current` and
+`mai::environment_endpoint` return none under `cfg(test)`, the client and
+live-session tests talk to fake servers on loopback, and failed clips are not
+written. Keep it that way: a test must not need a key, the network, or quota.
+A dictation run by hand (`cargo run -- dictate`, the installed app,
+`hex model transcribe`) does send its audio to the selected service and
+spends the key's quota.
 
 New, unproven, user-requested, and externally contributed features land in
 Labs, off by default
@@ -1735,17 +1815,18 @@ Linux keeps everything in `~/.local/share/hex` (or under `XDG_DATA_HOME`):
 
 - `logs/live.ndjson`: state, transcript, outcome, processing, and context
   events.
-- `logs/process.log`: Rust and native diagnostics, including why a Scribe
-  request failed (`ScribeError` never carries the key, the audio, or the
-  transcript).
-- `settings.json`, and beside it `elevenlabs.key` (the saved API key, mode
-  0600) and `failed-dictations/` (clips whose transcription failed).
+- `logs/process.log`: Rust and native diagnostics, including why a
+  transcription request failed (`TranscribeError` never carries the key, the
+  audio, or the transcript).
+- `settings.json` (with the Azure endpoint in `mai.endpoint`), and beside it
+  `elevenlabs.key` and `azure-speech.key` (the saved API keys, mode 0600) and
+  `failed-dictations/` (clips whose transcription failed).
 - `meetings/`: manifests, separate tracks, the rolling in-call transcript,
   and atomically published final transcripts.
 
 `hex logs` prints the recent lines of either log without Hex running, and
-`hex key status` and `hex model status` say which key is in use and where
-audio is sent.
+`hex key status [--provider azure]` and `hex model status` say which key is
+in use and where audio is sent.
 
 macOS uses `~/Library/Application Support/hex`. Windows uses `%APPDATA%\hex`,
 with logs in `%LOCALAPPDATA%\hex`
@@ -1766,6 +1847,11 @@ seam once there are two real adapters or a current test requires substitution.
   real dictation in the app, a meeting chunk, and a failed-then-retried clip
   with an API key before relying on any of them, and record the latency with
   `scripts/scribe-latency.py`.
+- MAI-Transcribe-2 has never reached a real Azure resource. Before relying on
+  it: run `scripts/mai-probe.py` against a resource in Sweden Central or
+  Southeast Asia (key check, batch, live), fix what differs from
+  Microsoft's documentation, then make a real dictation with it, with and
+  without live text.
 - The 2026-12 upstream sync (981 commits) compiles and passes its tests on
   macOS and on Linux CI, where the goldens were regenerated and reviewed and
   the X11, Wayland-paste, and service-IPC exercises pass. Before relying on

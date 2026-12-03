@@ -326,8 +326,10 @@ pub struct AppSettings {
     pub terminal_paste_hotkey: Option<HotkeyBinding>,
     pub show_dock_icon: bool,
     pub transcription: TranscriptionSelection,
-    /// How Scribe writes a transcript and which text a dictation pastes.
+    /// How a transcript is written and which text a dictation pastes.
     pub scribe: crate::transcription::scribe::ScribeSettings,
+    /// The Azure resource MAI-Transcribe runs on.
+    pub mai: crate::transcription::mai::MaiSettings,
     pub chinese_script: ChineseScript,
     #[serde(default = "chinese::default_cjk_spacing")]
     pub cjk_spacing: bool,
@@ -492,6 +494,7 @@ impl Default for AppSettings {
             cjk_spacing: chinese::default_cjk_spacing(),
             transcription_recents: Vec::new(),
             scribe: crate::transcription::scribe::ScribeSettings::default(),
+            mai: crate::transcription::mai::MaiSettings::default(),
             keyboard_model_switching: KeyboardModelSwitching::default(),
             dictation_processing: DictationProcessingSettings::default(),
             retired_voice_action: None,
@@ -539,7 +542,20 @@ pub struct KeyboardModelChoice {
 }
 
 impl KeyboardModelChoice {
-    /// There is one model, so only the language can be invalid.
+    /// What an automatic switch (keyboard layout, frontmost app) selects:
+    /// this language on the model already chosen, so switching never sends
+    /// audio to another service. A language that model doesn't take is
+    /// detected instead.
+    pub fn selection_for(&self, current: &TranscriptionSelection) -> TranscriptionSelection {
+        TranscriptionSelection {
+            model: current.model,
+            language: crate::transcription::models::definition(current.model)
+                .language_for(&self.language)
+                .to_owned(),
+        }
+    }
+
+    /// Whether the model it names takes its language.
     pub fn validate(&self) -> Result<()> {
         crate::transcription::models::validate_saved(&TranscriptionSelection {
             model: self.model,
@@ -868,6 +884,7 @@ impl AppSettings {
         );
         chinese::apply_chinese_output(self.chinese_script, self.cjk_spacing);
         crate::transcription::scribe::apply(self.scribe);
+        crate::transcription::mai::apply(&self.mai);
         crate::dictation::vocabulary::apply(&self.vocabulary, self.vocabulary_boost);
     }
 

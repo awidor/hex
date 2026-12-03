@@ -55,8 +55,9 @@ review yet. It offers 简体中文 (`zh`) and 繁體中文 (`zh-Hant`, #944);
 Traditional Chinese is drafted from the Simplified strings by a character and
 Taiwan-usage phrase converter (`desktop/i18n/traditional_chinese.rs`), not yet
 reviewed by a native speaker.
-[Transcription](transcription.md) covers the ElevenLabs API key, the batch and
-realtime models, failures, and what is sent where.
+[Transcription](transcription.md) covers the two cloud services (ElevenLabs
+Scribe, the default, and MAI-Transcribe-2 on the user's Azure resource), their
+API keys, the batch and realtime models, failures, and what is sent where.
 The [vocabulary](vocabulary.md) biases transcription toward names you list.
 [Annotate](capture.md) (macOS, Linux,
 and Windows) records the screen while you draw and talk and sends it to an agent.
@@ -67,8 +68,9 @@ The other capabilities stay here until they need their own verification recipe.
 ## Get Ready
 
 This fork is installed from a source checkout and transcribes through
-ElevenLabs, so getting ready is: build and install, set an API key, grant what
-the desktop asks for, practice once. Upstream's maps of its website, installers,
+ElevenLabs by default (or MAI-Transcribe-2 on Azure, chosen in Settings), so
+getting ready is: build and install, set an API key, grant what the desktop
+asks for, practice once. Upstream's maps of its website, installers,
 update adoption, model picker, model download, and per-model language rules
 described things this fork removed, and were deleted with them.
 
@@ -88,6 +90,11 @@ Set the API key                           // setup.api-key; transcription.md
 │   └── Skip for now -> setup goes on; dictation stays off until a key is set
 ├── Later -> Settings › General › Transcription, `hex key set`, or
 │   ELEVENLABS_API_KEY (which the systemd service does not inherit)
+├── MAI-Transcribe-2 instead -> Settings › General › Transcription › Model,
+│   then its Azure endpoint and key there, or `hex model use mai_transcribe_2`,
+│   `hex settings set mai.endpoint <name>`, `hex key set --provider azure`
+│   (transcription.md#mai-transcribe-2-on-azure); the first run asks only for
+│   the ElevenLabs key
 └── No key -> the listener shows "API key required" and does not start; it
     starts by itself once a key is set
 
@@ -649,8 +656,8 @@ Built-in text transformations run natively. Custom transformations come from
 `~/.config/hex/hex.config.ts` and run in Hex's embedded script engine, each
 under its own `timeout` (1 s by default, 30 s when the config uses host APIs,
 60 s cap). OpenCode rewriting sends documented
-context to the configured provider; speech transcription goes to ElevenLabs
-([transcription.md](transcription.md)).
+context to the configured provider; speech transcription goes to the selected
+model's service, ElevenLabs or Azure ([transcription.md](transcription.md)).
 
 ```ts
 Transform host APIs                      // personal_commands/{io,fetch,process,trust}.rs
@@ -870,7 +877,7 @@ Menu bar and Settings                    // maintenance
 │   │   Screenshots on; dimmed until a capture card was closed), Vocabulary ▸
 │   │   (Labs › Vocabulary menu), Mute meeting (Labs › Mute the microphone
 │   │   while recording, during a meeting). (Upstream's Speech Model submenu
-│   │   is gone in this fork: there is one model.)
+│   │   is gone in this fork: the model is chosen in Settings.)
 │   ├── Settings… ⌘, · Check for Updates… · Quit Hex ⌘Q
 │   │   └── (Labs > ⌘Q closes Settings was removed upstream in the 2026-12
 │   │       merge: ⌘Q always quits Hex)
@@ -1409,8 +1416,8 @@ as it is because the shortcut and login entry use it. The workaround is to hide 
 ([Windows guide](../windows.md#known-issues)). No check covers it.
 
 Meetings record on Windows through WASAPI loopback (meetings.md); there is
-no Windows-local transcription — every transcript is ElevenLabs, as on every
-OS in this fork. See the
+no Windows-local transcription — every transcript comes from the selected
+cloud service (ElevenLabs or Azure), as on every OS in this fork. See the
 [Windows guide](../windows.md). In this fork the Windows code is type-checked by
 cross compilation only and has never been run.
 

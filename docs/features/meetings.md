@@ -1,11 +1,13 @@
 # Meetings (beta)
 
 Record a call: Hex captures the other participants (system audio) and you
-(microphone) as separate tracks, sends the speech on both tracks to ElevenLabs
-Scribe for transcription ([Transcribe](#transcribe)), and saves a Markdown
-transcript with `You` and `Them` turns. Recording a meeting therefore sends
-the other participants' audio to ElevenLabs too, under its normal retention
-policy ([cost and privacy](transcription.md#cost-and-privacy)); the WAVs,
+(microphone) as separate tracks, sends the speech on both tracks to the
+selected model's service, ElevenLabs Scribe by default or MAI-Transcribe-2 on
+Azure ([Transcribe](#transcribe); below, "ElevenLabs" stands for whichever is
+selected), and saves a Markdown transcript with `You` and `Them` turns.
+Recording a meeting therefore sends the other participants' audio to that
+service too, under its retention policy
+([cost and privacy](transcription.md#cost-and-privacy)); the WAVs,
 transcripts, and notes are stored on this computer. Recording starts
 automatically only for calls from a website or app set to Always record, and
 never stops automatically unless Stop when the call ends is on (a
@@ -119,7 +121,8 @@ Live transcript scrolling                           // always on since the
         (follows_live_transcript in rune_ui/meetings.rs; not observed on a real call)
 ```
 
-Requires an ElevenLabs API key ([transcription.md](transcription.md#api-key)),
+Requires the selected model's API key (and, for Azure, its endpoint;
+[transcription.md](transcription.md#api-key)),
 Microphone, and System Audio
 Recording (the "System Audio Recording Only" list under Privacy & Security ›
 Screen & System Audio Recording; `NSAudioCaptureUsageDescription`). Screen

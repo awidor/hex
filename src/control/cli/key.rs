@@ -1,4 +1,5 @@
-//! `hex key`: the ElevenLabs API key every transcription is sent with.
+//! `hex key`: the API key each transcription service is sent audio with —
+//! ElevenLabs' by default, or the Azure resource's with `--provider azure`.
 //!
 //! These run in this process. The running Hex reads the key for each
 //! request, so a key saved or removed here applies to its next dictation
@@ -7,29 +8,40 @@
 
 use std::io::{BufRead, IsTerminal, Read};
 
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 
 use super::{Output, print};
 use crate::control::{ApiKeyStatus, ControlReply, api_key_report};
-use crate::transcription::scribe::key::{self, ENVIRONMENT, Source};
-use crate::transcription::scribe::{self, ScribeError};
+use crate::transcription::api_key::{self, ApiKey, Source};
+use crate::transcription::error::{Failure, TranscribeError};
+use crate::transcription::provider::Provider;
 
 /// The most standard input is read for a key; the key file's own limit is
 /// far below it.
 const MAX_INPUT_BYTES: u64 = 4096;
 
+/// Which service's key a command is about.
+#[derive(Args, Clone, Copy, Debug)]
+pub struct Service {
+    /// The service: `elevenlabs` (Scribe) or `azure` (MAI-Transcribe).
+    #[arg(long, value_enum, default_value_t = Provider::ElevenLabs)]
+    pub provider: Provider,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum KeyCommand {
-    /// Save the ElevenLabs API key, for this user only.
+    /// Save an API key, for this user only.
     ///
     /// Without KEY, or with `-`, the key is read from standard input, which
     /// keeps it out of your shell history: `hex key set < key.txt`, or run
-    /// `hex key set` and paste it. Audio you dictate is sent to ElevenLabs
-    /// with this key.
+    /// `hex key set` and paste it. Audio you dictate with that service's
+    /// model is sent to it with this key.
     Set {
         /// The key. Prefer standard input: an argument is saved in your
         /// shell history and shows in the process list while `hex` runs.
         key: Option<String>,
+        #[command(flatten)]
+        service: Service,
         #[command(flatten)]
         output: Output,
     },
@@ -37,18 +49,26 @@ pub enum KeyCommand {
     /// and the key file. Never prints the key.
     Status {
         #[command(flatten)]
-        output: Output,
-    },
-    /// Remove the saved key. A key in ELEVENLABS_API_KEY is left alone.
-    Clear {
+        service: Service,
         #[command(flatten)]
         output: Output,
     },
-    /// Check the key with ElevenLabs.
+    /// Remove the saved key. A key in the service's environment variable
+    /// (ELEVENLABS_API_KEY, AZURE_SPEECH_API_KEY) is left alone.
+    Clear {
+        #[command(flatten)]
+        service: Service,
+        #[command(flatten)]
+        output: Output,
+    },
+    /// Check the key with its service.
     ///
-    /// Sends no audio and spends no quota. Exits 1 when no key is set,
-    /// ElevenLabs refuses it, or ElevenLabs can't be reached.
+    /// Sends no audio and spends no quota. Exits 1 when no key is set, the
+    /// service refuses it, or it can't be reached. An Azure key is checked
+    /// at the saved endpoint (`mai.endpoint`).
     Check {
+        #[command(flatten)]
+        service: Service,
         #[command(flatten)]
         output: Output,
     },
@@ -56,16 +76,22 @@ pub enum KeyCommand {
 
 pub(super) fn run(command: KeyCommand) -> u8 {
     match command {
-        KeyCommand::Set { key, output } => {
-            let reply = match entered(key, || read_input(std::io::stdin().is_terminal())) {
-                Ok(key) => save(&key),
+        KeyCommand::Set {
+            key,
+            service,
+            output,
+        } => {
+            let provider = service.provider;
+            let reply = match entered(key, || read_input(provider, std::io::stdin().is_terminal()))
+            {
+                Ok(key) => save(provider, &key),
                 Err(reply) => reply,
             };
             print(reply, output)
         }
-        KeyCommand::Status { output } => print(status(), output),
-        KeyCommand::Clear { output } => print(clear(), output),
-        KeyCommand::Check { output } => print(check(), output),
+        KeyCommand::Status { service, output } => print(status(service.provider), output),
+        KeyCommand::Clear { service, output } => print(clear(service.provider), output),
+        KeyCommand::Check { service, output } => print(check(service.provider), output),
     }
 }
 
@@ -97,7 +123,7 @@ fn entered(
 
 /// A key from standard input: one line typed or pasted at a terminal, with
 /// echo off where the terminal allows it, or all of a pipe or file.
-fn read_input(terminal: bool) -> std::io::Result<String> {
+fn read_input(provider: Provider, terminal: bool) -> std::io::Result<String> {
     let stdin = std::io::stdin();
     if !terminal {
         let mut text = String::new();
@@ -112,7 +138,8 @@ fn read_input(terminal: bool) -> std::io::Result<String> {
         let echo = HiddenInput::start();
         let hidden = echo.hides();
         eprint!(
-            "ElevenLabs API key{}: ",
+            "{} API key{}: ",
+            provider.name(),
             if hidden {
                 ""
             } else {
@@ -181,91 +208,133 @@ impl HiddenInput {
     }
 }
 
-fn save(secret: &str) -> ControlReply {
-    if let Err(error) = key::save(secret) {
+fn save(provider: Provider, secret: &str) -> ControlReply {
+    let keys = provider.keys();
+    if let Err(error) = keys.save(secret) {
         return ControlReply::error("failed", format!("{error:#}"));
     }
     ControlReply::done(format!(
-        "Saved the API key ({}); audio you dictate is sent to ElevenLabs with it. \
-         `hex key check` verifies it{}",
-        key::redacted(secret),
-        environment_note(key::current().map(|key| key.source)),
+        "Saved the {} API key ({}); audio you dictate with its model is sent to {} with it. \
+         `hex key check{}` verifies it{}",
+        provider.name(),
+        api_key::redacted(secret),
+        provider.company(),
+        provider.key_flag(),
+        environment_note(provider, keys.current().map(|key| key.source)),
     ))
 }
 
-fn status() -> ControlReply {
+fn status(provider: Provider) -> ControlReply {
     ControlReply::ApiKey(ApiKeyStatus {
-        api_key: api_key_report(),
-        key_file: key::path().ok(),
+        provider,
+        api_key: api_key_report(provider),
+        key_file: provider.keys().path().ok(),
     })
 }
 
-fn clear() -> ControlReply {
-    let note = || environment_note(key::current().map(|key| key.source));
-    match key::clear() {
-        Ok(true) => ControlReply::done(format!("Removed the saved API key{}", note())),
-        Ok(false) => ControlReply::unchanged(format!("No API key is saved{}", note())),
+fn clear(provider: Provider) -> ControlReply {
+    let keys = provider.keys();
+    let note = || environment_note(provider, keys.current().map(|key| key.source));
+    let name = provider.name();
+    match keys.clear() {
+        Ok(true) => ControlReply::done(format!("Removed the saved {name} API key{}", note())),
+        Ok(false) => ControlReply::unchanged(format!("No {name} API key is saved{}", note())),
         Err(error) => ControlReply::error("failed", format!("{error:#}")),
     }
 }
 
 /// What a saved key's command adds while the environment's key overrides it.
-fn environment_note(in_use: Option<Source>) -> String {
+fn environment_note(provider: Provider, in_use: Option<Source>) -> String {
     match in_use {
-        Some(Source::Environment) => {
-            format!("; {ENVIRONMENT} is set, and Hex uses that key instead of a saved one")
-        }
+        Some(Source::Environment) => format!(
+            "; {} is set, and Hex uses that key instead of a saved one",
+            provider.keys().environment
+        ),
         Some(Source::File) | None => String::new(),
     }
 }
 
-/// `hex key check` and `hex model check`: asks ElevenLabs whether it takes
-/// the key in use. No audio is sent.
-pub(super) fn check() -> ControlReply {
-    let Some(key) = key::current() else {
-        return checked(None, Err(ScribeError::MissingKey));
+/// `hex key check` and `hex model check`: asks `provider` whether it takes
+/// the key in use. No audio is sent. Azure is asked at the saved endpoint.
+pub(super) fn check(provider: Provider) -> ControlReply {
+    let Some(key) = provider.keys().current() else {
+        return checked(provider, None, Err(provider.error(Failure::MissingKey)));
     };
-    let answer = scribe::check_key(&key.secret);
-    checked(Some(&key), answer)
+    let answer = match provider {
+        Provider::ElevenLabs => crate::transcription::scribe::check_key(&key.secret),
+        Provider::Azure => match crate::app_settings::AppSettings::read() {
+            Ok(settings) => {
+                crate::transcription::mai::endpoint_for(&settings.mai).and_then(|endpoint| {
+                    crate::transcription::mai::check_key_at(&endpoint, &key.secret)
+                })
+            }
+            Err(error) => {
+                return ControlReply::error(
+                    "failed",
+                    format!("couldn't read Hex's settings: {error:#}"),
+                );
+            }
+        },
+    };
+    checked(provider, Some(&key), answer)
 }
 
-fn checked(key: Option<&key::ApiKey>, answer: Result<(), ScribeError>) -> ControlReply {
+fn checked(
+    provider: Provider,
+    key: Option<&ApiKey>,
+    answer: Result<(), TranscribeError>,
+) -> ControlReply {
+    let name = provider.name();
     match answer {
         Ok(()) => ControlReply::unchanged(match key {
             Some(key) => format!(
-                "ElevenLabs accepted the API key ({})",
-                super::human::api_key_detail(&key.into())
+                "{name} accepted the API key ({})",
+                super::human::api_key_detail(&key.into(), provider)
             ),
-            None => "ElevenLabs accepted the API key".into(),
+            None => format!("{name} accepted the API key"),
         }),
         Err(error) => ControlReply::error(error_code(&error), check_failure(&error)),
     }
 }
 
-/// The control code for a failed request to ElevenLabs.
-pub(super) fn error_code(error: &ScribeError) -> &'static str {
-    match error {
-        ScribeError::MissingKey => "api-key-missing",
-        ScribeError::InvalidKey => "api-key-invalid",
-        ScribeError::MissingPermission(_) => "api-key-permission",
+/// The control code for a request a service refused before transcribing.
+pub(super) fn error_code(error: &TranscribeError) -> &'static str {
+    match error.failure {
+        Failure::MissingKey => "api-key-missing",
+        Failure::InvalidKey => "api-key-invalid",
+        Failure::MissingPermission(_) => "api-key-permission",
+        Failure::MissingEndpoint | Failure::BadEndpoint(_) => "endpoint-missing",
+        Failure::NotFound(_) => "endpoint-not-found",
         _ => "failed",
     }
 }
 
 /// Why a check failed, in terms of `hex key` rather than Settings.
-fn check_failure(error: &ScribeError) -> String {
-    match error {
-        ScribeError::MissingKey => missing_key_message().to_owned(),
-        ScribeError::InvalidKey => {
-            "ElevenLabs refused the API key; save a working one with `hex key set`".into()
+fn check_failure(error: &TranscribeError) -> String {
+    let flag = error.provider.key_flag();
+    match error.failure {
+        Failure::MissingKey => missing_key_message(error.provider),
+        Failure::InvalidKey => format!(
+            "{} refused the API key; save a working one with `hex key set{flag}`",
+            error.provider.name()
+        ),
+        Failure::MissingEndpoint => {
+            "no Azure endpoint is set; run `hex settings set mai.endpoint <url>`, or set \
+             AZURE_SPEECH_ENDPOINT"
+                .into()
         }
-        other => other.to_string(),
+        _ => error.to_string(),
     }
 }
 
-/// What every command that needs a key says when there is none.
-pub(super) fn missing_key_message() -> &'static str {
-    "no ElevenLabs API key is set; run `hex key set`, or set ELEVENLABS_API_KEY"
+/// What every command that needs `provider`'s key says when there is none.
+pub(super) fn missing_key_message(provider: Provider) -> String {
+    format!(
+        "no {} API key is set; run `hex key set{}`, or set {}",
+        provider.name(),
+        provider.key_flag(),
+        provider.keys().environment
+    )
 }
 
 #[cfg(test)]
@@ -298,11 +367,11 @@ mod tests {
     fn the_key_commands_are_set_status_clear_and_check() {
         assert!(matches!(
             parse(&["set"]),
-            Ok(KeyCommand::Set { key: None, .. })
+            Ok(KeyCommand::Set { key: None, service, .. }) if service.provider == Provider::ElevenLabs
         ));
         assert!(matches!(
             parse(&["set", "-", "--json"]),
-            Ok(KeyCommand::Set { key: Some(key), output }) if key == "-" && output.json
+            Ok(KeyCommand::Set { key: Some(key), output, .. }) if key == "-" && output.json
         ));
         assert!(matches!(
             parse(&["set", SECRET]),
@@ -310,11 +379,26 @@ mod tests {
         ));
         assert!(matches!(
             parse(&["status", "--json"]),
-            Ok(KeyCommand::Status { output }) if output.json
+            Ok(KeyCommand::Status { output, .. }) if output.json
         ));
         assert!(matches!(parse(&["clear"]), Ok(KeyCommand::Clear { .. })));
         assert!(matches!(parse(&["check"]), Ok(KeyCommand::Check { .. })));
         assert!(parse(&["show"]).is_err(), "nothing prints the key");
+    }
+
+    #[test]
+    fn every_key_command_takes_the_service() {
+        for command in ["set", "status", "clear", "check"] {
+            let parsed = parse(&[command, "--provider", "azure"]).unwrap();
+            let service = match parsed {
+                KeyCommand::Set { service, .. }
+                | KeyCommand::Status { service, .. }
+                | KeyCommand::Clear { service, .. }
+                | KeyCommand::Check { service, .. } => service,
+            };
+            assert_eq!(service.provider, Provider::Azure, "{command}");
+        }
+        assert!(parse(&["status", "--provider", "openai"]).is_err());
     }
 
     #[test]
@@ -346,55 +430,99 @@ mod tests {
     }
 
     #[test]
-    fn a_check_without_a_key_fails_before_asking_elevenlabs() {
+    fn a_check_without_a_key_fails_before_asking_the_service() {
         // Unit tests have no key, so this never reaches the network.
-        let (code, message) = error(check());
+        let (code, message) = error(check(Provider::ElevenLabs));
         assert_eq!(code, "api-key-missing");
         assert!(message.contains("hex key set"), "{message}");
         assert_eq!(
-            super::super::human::exit_code(&check()),
+            super::super::human::exit_code(&check(Provider::ElevenLabs)),
             super::super::EXIT_REFUSED
+        );
+        let (code, message) = error(check(Provider::Azure));
+        assert_eq!(code, "api-key-missing");
+        assert!(
+            message.contains("hex key set --provider azure")
+                && message.contains("AZURE_SPEECH_API_KEY"),
+            "{message}"
         );
     }
 
     #[test]
-    fn a_check_reports_what_elevenlabs_said_and_never_the_key() {
-        let key = key::ApiKey {
+    fn a_check_reports_what_the_service_said_and_never_the_key() {
+        let key = ApiKey {
             secret: SECRET.into(),
             source: Source::File,
         };
-        let accepted = checked(Some(&key), Ok(()));
+        let elevenlabs = Provider::ElevenLabs;
+        let accepted = checked(elevenlabs, Some(&key), Ok(()));
         assert_eq!(
             accepted,
             ControlReply::unchanged("ElevenLabs accepted the API key (••••cdef, saved)")
         );
         assert_eq!(super::super::human::exit_code(&accepted), 0);
 
-        let (code, message) = error(checked(Some(&key), Err(ScribeError::InvalidKey)));
+        let refused = Err(elevenlabs.error(Failure::InvalidKey));
+        let (code, message) = error(checked(elevenlabs, Some(&key), refused));
         assert_eq!(code, "api-key-invalid");
         assert!(message.contains("hex key set"), "{message}");
         assert!(!message.contains("0123456789"), "{message}");
 
-        let unreachable = ScribeError::Unreachable("no network".into());
-        let (code, message) = error(checked(Some(&key), Err(unreachable)));
+        let unreachable = Err(elevenlabs.error(Failure::Unreachable("no network".into())));
+        let (code, message) = error(checked(elevenlabs, Some(&key), unreachable));
         assert_eq!(code, "failed");
         assert!(message.contains("couldn't reach ElevenLabs"), "{message}");
-        let (code, _) = error(checked(Some(&key), Err(ScribeError::QuotaExceeded)));
+        let spent = Err(elevenlabs.error(Failure::QuotaExceeded));
+        let (code, _) = error(checked(elevenlabs, Some(&key), spent));
         assert_eq!(code, "failed");
+
+        let azure = Provider::Azure;
+        let accepted = checked(azure, Some(&key), Ok(()));
+        assert_eq!(
+            accepted,
+            ControlReply::unchanged("Azure accepted the API key (••••cdef, saved)")
+        );
+        let (code, message) = error(checked(
+            azure,
+            Some(&key),
+            Err(azure.error(Failure::InvalidKey)),
+        ));
+        assert_eq!(code, "api-key-invalid");
+        assert!(
+            message.contains("hex key set --provider azure"),
+            "{message}"
+        );
+        let (code, message) = error(checked(
+            azure,
+            Some(&key),
+            Err(azure.error(Failure::MissingEndpoint)),
+        ));
+        assert_eq!(code, "endpoint-missing");
+        assert!(message.contains("mai.endpoint"), "{message}");
     }
 
     #[test]
     fn status_names_no_key_in_tests_and_never_carries_one() {
-        let ControlReply::ApiKey(status) = status() else {
-            panic!("a key status");
-        };
-        assert_eq!(status.api_key, None);
+        for provider in [Provider::ElevenLabs, Provider::Azure] {
+            let ControlReply::ApiKey(status) = status(provider) else {
+                panic!("a key status");
+            };
+            assert_eq!(status.provider, provider);
+            assert_eq!(status.api_key, None);
+        }
     }
 
     #[test]
     fn a_saved_keys_commands_say_when_the_environment_overrides_it() {
-        assert_eq!(environment_note(None), "");
-        assert_eq!(environment_note(Some(Source::File)), "");
-        assert!(environment_note(Some(Source::Environment)).contains("ELEVENLABS_API_KEY"));
+        let elevenlabs = Provider::ElevenLabs;
+        assert_eq!(environment_note(elevenlabs, None), "");
+        assert_eq!(environment_note(elevenlabs, Some(Source::File)), "");
+        assert!(
+            environment_note(elevenlabs, Some(Source::Environment)).contains("ELEVENLABS_API_KEY")
+        );
+        assert!(
+            environment_note(Provider::Azure, Some(Source::Environment))
+                .contains("AZURE_SPEECH_API_KEY")
+        );
     }
 }

@@ -106,12 +106,14 @@ pub enum ControlCli {
     /// Transcribe an audio or video file and print the text.
     ///
     /// Reads WAV, M4A/MP4/MOV (AAC, ALAC), CAF, AIFF, MP3, FLAC, Ogg and
-    /// WebM (Vorbis, Opus); the audio is sent to ElevenLabs. Works with Hex
-    /// stopped. Nothing is pasted, saved to History, or processed.
+    /// WebM (Vorbis, Opus); the audio is sent to the model's service
+    /// (ElevenLabs or Azure). Works with Hex stopped. Nothing is pasted, saved
+    /// to History, or processed.
     Transcribe {
         /// The recording to transcribe.
         file: std::path::PathBuf,
-        /// The model id; only `scribe_v3`, the default.
+        /// The model id, `scribe_v3` or `mai_transcribe_2` (default: the
+        /// selected model).
         #[arg(long)]
         model: Option<String>,
         /// An ISO 639 code such as `en` or `yue`, or `auto` (default: the
@@ -135,15 +137,15 @@ pub enum ControlCli {
         #[command(subcommand)]
         command: SettingsCommand,
     },
-    /// Show the transcription model (ElevenLabs Scribe), set its language,
-    /// and check that it can be reached.
+    /// Show the transcription models (ElevenLabs Scribe, MAI-Transcribe-2 on
+    /// Azure), choose one and its language, and check that it can be reached.
     #[command(visible_alias = "models")]
     Model {
         #[command(subcommand)]
         command: ModelCommand,
     },
-    /// Set, show, check, or remove the ElevenLabs API key that every
-    /// transcription is sent with.
+    /// Set, show, check, or remove the API key transcriptions are sent with:
+    /// ElevenLabs', or Azure's with `--provider azure`.
     Key {
         #[command(subcommand)]
         command: KeyCommand,
@@ -1155,6 +1157,7 @@ mod tests {
         ModelInfo {
             id: "scribe_v3".into(),
             name: "Scribe v3".into(),
+            provider: crate::transcription::provider::Provider::ElevenLabs,
             live: "scribe_v3_live".into(),
             selected: true,
             language: language.into(),
@@ -1211,7 +1214,25 @@ mod tests {
              API: https://api.elevenlabs.io\n\
              Audio you dictate is sent to ElevenLabs for transcription.\n"
         );
-        for text in [listed, status] {
+        let azure = human_model(&ModelInfo {
+            id: "mai_transcribe_2".into(),
+            name: "MAI-Transcribe-2".into(),
+            provider: crate::transcription::provider::Provider::Azure,
+            live: "MAI-Transcribe-2-Streaming".into(),
+            selected: true,
+            language: "auto".into(),
+            api_key: None,
+            api_url: String::new(),
+        });
+        assert_eq!(
+            azure,
+            "Model: MAI-Transcribe-2 (mai_transcribe_2; live: MAI-Transcribe-2-Streaming)\n\
+             Language: auto (MAI-Transcribe detects it)\n\
+             API key: not set — run `hex key set --provider azure`\n\
+             API: no Azure endpoint — run `hex settings set mai.endpoint <url>`\n\
+             Audio you dictate is sent to Microsoft for transcription.\n"
+        );
+        for text in [listed, status, azure] {
             let text = text.to_lowercase();
             for word in ["install", "download", "local", "offline", "on-device"] {
                 assert!(!text.contains(word), "`{word}` in {text}");
@@ -1221,16 +1242,38 @@ mod tests {
 
     #[test]
     fn key_status_shows_its_source_tail_and_file_and_never_the_key() {
+        use crate::transcription::provider::Provider;
         let set = human_api_key(&ApiKeyStatus {
+            provider: Provider::ElevenLabs,
             api_key: Some(saved_key()),
             key_file: Some("/tmp/hex/elevenlabs.key".into()),
         });
         assert_eq!(
             set,
-            "API key: set (••••abcd, saved)\nKey file: /tmp/hex/elevenlabs.key\n"
+            "ElevenLabs API key: set (••••abcd, saved)\nKey file: /tmp/hex/elevenlabs.key\n"
         );
         let unset = human_api_key(&ApiKeyStatus::default());
-        assert_eq!(unset, "API key: not set — run `hex key set`\n");
+        assert_eq!(unset, "ElevenLabs API key: not set — run `hex key set`\n");
+        let azure = human_api_key(&ApiKeyStatus {
+            provider: Provider::Azure,
+            api_key: Some(ApiKeyReport {
+                source: ApiKeySource::Environment,
+                redacted: "••••abcd".into(),
+            }),
+            key_file: None,
+        });
+        assert_eq!(
+            azure,
+            "Azure API key: set (••••abcd, from AZURE_SPEECH_API_KEY)\n"
+        );
+        let unset = human_api_key(&ApiKeyStatus {
+            provider: Provider::Azure,
+            ..ApiKeyStatus::default()
+        });
+        assert_eq!(
+            unset,
+            "Azure API key: not set — run `hex key set --provider azure`\n"
+        );
     }
 
     #[test]

@@ -27,7 +27,7 @@ use crate::linux::input::{
 use crate::linux::paste::LinuxPaster;
 use crate::linux::rune_hud::LinuxIndicator;
 use crate::transcription::engine::{PendingTranscript, TranscriptionEngine};
-use crate::transcription::scribe::ScribeTranscriber;
+use crate::transcription::transcriber::Transcriber;
 
 const UPDATE_INTERVAL: Duration = Duration::from_millis(20);
 
@@ -190,7 +190,7 @@ pub(crate) fn run(
     // The engine outlives the output worker, which waits on its transcripts.
     // Captures transcribe on it too, holding it weakly. Nothing is loaded or
     // sent here: the transcriber only remembers the language.
-    let engine = Arc::new(TranscriptionEngine::start(ScribeTranscriber::load(
+    let engine = Arc::new(TranscriptionEngine::start(Transcriber::load(
         &settings.transcription,
     )?)?);
     // The local API transcribes host audio on this engine's model.

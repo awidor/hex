@@ -1,6 +1,6 @@
 //! The `POST /transcriptions` body: reading the uploaded WAV, waiting for the
-//! service to have ElevenLabs transcribe it, and answering with the raw
-//! fields, Scribe's own timings, and (when asked) Global mode's processed
+//! service to have the model's service transcribe it, and answering with the
+//! raw fields, the service's own timings, and (when asked) Global mode's processed
 //! text.
 //!
 //! The query, the lab gates, the selection, and the API-key check stay in
@@ -110,7 +110,7 @@ pub(super) fn transcribe_audio(
 }
 
 /// The answer for a transcription the service could not give. A failed
-/// request to ElevenLabs carries its reason (a refused key, spent quota, no
+/// request to the service carries its reason (a refused key, spent quota, no
 /// network) as `message`; that text never holds the key, the audio, or any
 /// transcript.
 pub(super) fn transcription_error(
@@ -143,17 +143,25 @@ pub(super) fn transcription_error(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transcription::scribe::ScribeError;
+    use crate::transcription::error::Failure;
+    use crate::transcription::provider::Provider;
     use crate::transcription::service::TranscriptionServiceError;
 
     #[test]
-    fn a_failed_request_to_elevenlabs_says_why() {
+    fn a_failed_request_to_a_service_says_why() {
         for (error, expected) in [
-            (ScribeError::InvalidKey, "refused the API key"),
-            (ScribeError::QuotaExceeded, "quota"),
             (
-                ScribeError::Unreachable("no network".into()),
+                Provider::ElevenLabs.error(Failure::InvalidKey),
+                "refused the API key",
+            ),
+            (Provider::ElevenLabs.error(Failure::QuotaExceeded), "quota"),
+            (
+                Provider::ElevenLabs.error(Failure::Unreachable("no network".into())),
                 "couldn't reach ElevenLabs",
+            ),
+            (
+                Provider::Azure.error(Failure::Unreachable("no network".into())),
+                "couldn't reach Azure",
             ),
         ] {
             let response =

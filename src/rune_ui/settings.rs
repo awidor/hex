@@ -590,9 +590,16 @@ pub(super) fn listener_card(ui: &Ui, p: Paint) -> (String, El) {
         }) => trigger.clone(),
         _ => ui.settings.dictation_hotkey.keycaps().join("+"),
     };
-    let no_key = !ui.api_key.is_set();
+    let no_key = !ui.transcription_ready();
     let hint = match (running, ui.settings.shortcut_mode) {
-        _ if no_key => tr("Hex can't dictate until an ElevenLabs API key is set").to_string(),
+        _ if no_key => match ui.settings.transcription.model.provider() {
+            crate::transcription::provider::Provider::ElevenLabs => {
+                tr("Hex can't dictate until an ElevenLabs API key is set").to_string()
+            }
+            crate::transcription::provider::Provider::Azure => {
+                tr("Hex can't dictate until an Azure API key and endpoint are set").to_string()
+            }
+        },
         _ if !ui.records_shortcuts() => {
             tr("Ready anywhere · Use your desktop's shortcuts to dictate").to_string()
         }

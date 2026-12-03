@@ -191,7 +191,7 @@ fn command(host: &dyn Host, command: ControlCommand) -> ControlReply {
         ControlCommand::SettingsSet { key, value } => reply(set_setting(host, &key, &value)),
         ControlCommand::SettingsApply { values } => reply(apply_settings(host, &values)),
         ControlCommand::ModelList => reply(load().map(|settings| ControlReply::Models {
-            models: super::model_infos(&settings.transcription),
+            models: super::model_infos(&settings),
         })),
         ControlCommand::ModelUse { model, language } => {
             reply(use_model(host, &model, language.as_deref()))
@@ -457,8 +457,9 @@ fn launch_at_login(host: &dyn Host, enabled: Option<bool>) -> ControlReply {
 fn status(host: &dyn Host) -> Result<ControlReply, ControlError> {
     let state = host.state()?;
     let settings = &state.settings;
-    // Nothing is installed: transcription is ready once an API key is set.
-    let ready = crate::transcription::models::is_ready();
+    // Nothing is installed: transcription is ready once the selected
+    // model's service has what it needs.
+    let ready = crate::transcription::models::is_ready(settings.transcription.model);
     let capture = if state.listener.running {
         match host.capture() {
             Ok(snapshot) => CaptureReport::from(snapshot),

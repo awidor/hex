@@ -2871,7 +2871,7 @@ pub fn replay(wavs: &[PathBuf]) -> Result<PathBuf> {
     }
     let sample_rate = sample_rate.ok_or_else(|| eyre!("no WAV files"))?;
     let engine = Arc::new(
-        crate::transcription::scribe::ScribeTranscriber::load(
+        crate::transcription::transcriber::Transcriber::load(
             &crate::transcription::models::TranscriptionSelection::default(),
         )
         .and_then(TranscriptionEngine::start)?,

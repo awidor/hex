@@ -209,7 +209,7 @@ pub(super) fn can_recover() -> bool {
 
 fn transcription_ready(selection: &crate::transcription::models::TranscriptionSelection) -> bool {
     crate::transcription::models::validate(selection).is_ok()
-        && crate::transcription::models::is_ready()
+        && crate::transcription::models::is_ready(selection.model)
 }
 
 /// Whether one folder is waiting for the launch pass, for read-only readers

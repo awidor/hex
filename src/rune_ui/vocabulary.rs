@@ -21,7 +21,8 @@ use crate::desktop::file_dialog::{Dialog, Filter, Pending, Target};
 use crate::desktop::i18n::{tr, tr_fill, tr_named};
 use crate::dictation::vocabulary::csv::{self, MergeSummary};
 use crate::dictation::vocabulary::{self, VocabularyBoost, VocabularyEntry};
-use crate::transcription::models::{TranscriptionModelId, definition};
+use crate::transcription::models::definition;
+use crate::transcription::provider::Provider;
 /// One term row: a regular text field and its padding.
 const ROW_HEIGHT: f32 = 36.0;
 /// The term list's fades; the bottom one is the gap before the footer at
@@ -156,14 +157,23 @@ pub(super) fn summary(ui: &Ui) -> String {
     }
 }
 
-/// How many terms Scribe takes, when that is fewer than the list holds:
-/// Scribe takes no keyterm over a few words or with brackets.
+/// How many terms the selected model's service is sent, when that is fewer
+/// than the list holds: no term over a few words or with brackets is sent.
 fn budget_note(ui: &Ui) -> Option<String> {
     let entries = ui.vocabulary.project();
-    let read = definition(TranscriptionModelId::ScribeV3).vocabulary_terms_read(&entries);
+    let model = ui.settings.transcription.model;
+    let read = definition(model).vocabulary_terms_read(&entries);
+    let template = match model.provider() {
+        Provider::ElevenLabs => {
+            "Transcription uses {read} of {total} terms; ElevenLabs doesn't take the rest"
+        }
+        Provider::Azure => {
+            "Transcription uses {read} of {total} terms; the rest are too long to send"
+        }
+    };
     (read < entries.len()).then(|| {
         tr_named(
-            "Transcription uses {read} of {total} terms; ElevenLabs doesn't take the rest",
+            template,
             &[
                 ("read", &read.to_string()),
                 ("total", &entries.len().to_string()),
@@ -186,7 +196,15 @@ fn boost_row(ui: &Ui, p: Paint) -> El {
             .to_owned()
     } else {
         budget_note(ui).filter(|_| on).unwrap_or_else(|| {
-            tr("Sends these terms to ElevenLabs with each dictation so it favors them").to_owned()
+            match ui.settings.transcription.model.provider() {
+                Provider::ElevenLabs => {
+                    tr("Sends these terms to ElevenLabs with each dictation so it favors them")
+                }
+                Provider::Azure => {
+                    tr("Sends these terms to Microsoft with each dictation so it favors them")
+                }
+            }
+            .to_owned()
         })
     };
     toggle_row(

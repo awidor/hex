@@ -656,8 +656,10 @@ cross-thread or native event ordering.
 
 ### Degrade Only The Failing Dependency
 
-Every transcript is a request to ElevenLabs, so the network, the account, and
-the API key are dependencies of each dictation. A request that fails fails
+Every transcript is a request to the selected model's service (ElevenLabs, or
+Azure for MAI-Transcribe-2), so the network, the account, and the API key (and
+Azure's endpoint) are dependencies of each dictation. Hex never retries a
+failed request at the other service. A request that fails fails
 that dictation alone: its message names the cause
 ([Retry And Failures](transcription.md#retry-and-failures)), its clip is kept
 to transcribe later when the same audio could succeed
@@ -715,8 +717,10 @@ listener worker fails -> reap worker -> show failure
   ├── Retry -> new managed listener -> fresh capture -> expected output
   └── Dismiss -> clear error                            // not evidence of recovery
 
-no ElevenLabs API key -> listener not started; status "API key required"
-  └── a key is set (Settings or `hex key set`) -> the next refresh starts it
+no API key for the selected model (or no Azure endpoint) -> listener not
+  started; status "API key required"
+  └── a key is set (Settings or `hex key set [--provider azure]`) -> the next
+      refresh starts it
                                                         // transcription.md#api-key
 
 Wayland listener starts without wl-copy -> process.log warns once; Settings and

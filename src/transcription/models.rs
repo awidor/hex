@@ -1,9 +1,10 @@
-//! What a transcription is asked for: the Scribe model and a language.
+//! What a transcription is asked for: a model and a language.
 //!
-//! There is one model and nothing to download or install. The type names
-//! and wire names stay stable so `settings.json`, the CLI, and the local API
-//! keep one vocabulary; a setting saved by upstream Hex (which named a local
-//! model here) loads as Scribe with its language kept.
+//! There are two cloud models, Scribe (the default) and MAI-Transcribe-2,
+//! and nothing to download or install. The type names and wire names stay
+//! stable so `settings.json`, the CLI, and the local API keep one
+//! vocabulary; a setting saved by upstream Hex (which named a local model
+//! here) loads as Scribe with its language kept.
 
 use std::str::FromStr;
 
@@ -11,12 +12,15 @@ use color_eyre::eyre::{Result, bail, eyre};
 use serde::{Deserialize, Serialize};
 
 pub use super::languages::{LANGUAGES, language_name};
+use super::provider::Provider;
 
-/// The model a transcript comes from. Saved as its wire name (`scribe_v3`).
+/// The model a transcript comes from. Saved as its wire name (`scribe_v3`,
+/// `mai_transcribe_2`).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TranscriptionModelId {
     #[default]
     ScribeV3,
+    MaiTranscribe2,
 }
 
 impl Serialize for TranscriptionModelId {
@@ -26,12 +30,13 @@ impl Serialize for TranscriptionModelId {
 }
 
 impl<'de> Deserialize<'de> for TranscriptionModelId {
-    /// Any saved name loads as Scribe: settings written by upstream Hex name
-    /// local models (`parakeet_v3`, `custom-…`) this build no longer has.
-    /// Requests that name a model are checked with [`FromStr`] instead.
+    /// Any other saved name loads as Scribe: settings written by upstream
+    /// Hex name local models (`parakeet_v3`, `custom-…`) this build no
+    /// longer has. Requests that name a model are checked with [`FromStr`]
+    /// instead.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer)?;
-        Ok(Self::ScribeV3)
+        let name = String::deserialize(deserializer)?;
+        Ok(name.parse().unwrap_or_default())
     }
 }
 
@@ -39,6 +44,15 @@ impl TranscriptionModelId {
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::ScribeV3 => "scribe_v3",
+            Self::MaiTranscribe2 => "mai_transcribe_2",
+        }
+    }
+
+    /// The service that runs this model, which its audio is sent to.
+    pub const fn provider(self) -> Provider {
+        match self {
+            Self::ScribeV3 => Provider::ElevenLabs,
+            Self::MaiTranscribe2 => Provider::Azure,
         }
     }
 }
@@ -55,6 +69,7 @@ impl FromStr for TranscriptionModelId {
     fn from_str(value: &str) -> Result<Self> {
         match value {
             "scribe_v3" => Ok(Self::ScribeV3),
+            "mai_transcribe_2" => Ok(Self::MaiTranscribe2),
             _ => Err(eyre!("unknown transcription model: {value}")),
         }
     }
@@ -84,26 +99,36 @@ pub struct ModelDefinition {
     pub name: &'static str,
     /// The realtime model its live sessions use.
     pub live: &'static str,
+    /// The language codes it takes; `None` for any ISO code, whose support
+    /// is the service's to say.
+    languages: Option<&'static [&'static str]>,
 }
 
 impl ModelDefinition {
-    /// Scribe takes any language code it knows and detects the language
-    /// when given none.
+    /// Both services detect the language when given none.
     pub fn supports_language(&self, language: &str) -> bool {
-        language == AUTO_LANGUAGE || is_language_code(language)
+        language == AUTO_LANGUAGE
+            || match self.languages {
+                Some(languages) => languages.contains(&language),
+                None => is_language_code(language),
+            }
     }
 
     /// The languages Settings offers, Auto first, in [`LANGUAGES`] order.
-    /// Any other ISO code Scribe supports can still be set from the CLI.
+    /// Any other code the model takes can still be set from the CLI.
     pub fn language_choices(&self) -> Vec<&'static str> {
-        LANGUAGES.iter().map(|(code, _)| *code).collect()
+        LANGUAGES
+            .iter()
+            .map(|(code, _)| *code)
+            .filter(|code| self.supports_language(code))
+            .collect()
     }
 
     pub fn default_language(&self) -> &'static str {
         AUTO_LANGUAGE
     }
 
-    /// `language` when it is one Scribe can be told, else Auto.
+    /// `language` when it is one the model can be told, else Auto.
     pub fn language_for<'a>(&self, language: &'a str) -> &'a str {
         if self.supports_language(language) {
             language
@@ -126,15 +151,33 @@ pub const SCRIBE_V3: ModelDefinition = ModelDefinition {
     id: TranscriptionModelId::ScribeV3,
     name: "Scribe v3",
     live: crate::transcription::scribe::live::MODEL,
+    languages: None,
 };
 
-pub const MODELS: &[ModelDefinition] = &[SCRIBE_V3];
+pub const MAI_TRANSCRIBE_2: ModelDefinition = ModelDefinition {
+    id: TranscriptionModelId::MaiTranscribe2,
+    name: "MAI-Transcribe-2",
+    live: crate::transcription::mai::STREAMING_MODEL,
+    languages: Some(MAI_LANGUAGES),
+};
+
+/// The 60 languages Microsoft documents for MAI-Transcribe-2, and `no`,
+/// which is sent as its `nb`.
+const MAI_LANGUAGES: &[&str] = &[
+    "af", "ar", "as", "az", "bg", "bn", "bs", "ca", "cs", "da", "de", "el", "en", "es", "et", "fa",
+    "fi", "fil", "fr", "gl", "gu", "he", "hi", "hu", "hy", "id", "is", "it", "ja", "kk", "kn",
+    "ko", "lt", "lv", "mk", "ml", "mr", "ms", "nb", "ne", "nl", "no", "or", "pa", "pl", "pt", "ro",
+    "ru", "sk", "sl", "sv", "sw", "ta", "te", "th", "tr", "uk", "ur", "vi", "yue", "zh",
+];
+
+pub const MODELS: &[ModelDefinition] = &[SCRIBE_V3, MAI_TRANSCRIBE_2];
 
 pub const AUTO_LANGUAGE: &str = "auto";
 
 pub fn definition(id: TranscriptionModelId) -> &'static ModelDefinition {
     match id {
         TranscriptionModelId::ScribeV3 => &MODELS[0],
+        TranscriptionModelId::MaiTranscribe2 => &MODELS[1],
     }
 }
 
@@ -142,8 +185,8 @@ pub fn all_models() -> Vec<&'static ModelDefinition> {
     MODELS.iter().collect()
 }
 
-/// An ISO 639-1 or 639-3 code as Scribe takes it: two or three lowercase
-/// ASCII letters. Whether Scribe knows the language is its to say.
+/// An ISO 639-1 or 639-3 code as a service takes it: two or three lowercase
+/// ASCII letters.
 fn is_language_code(language: &str) -> bool {
     (2..=3).contains(&language.len()) && language.bytes().all(|byte| byte.is_ascii_lowercase())
 }
@@ -165,15 +208,27 @@ pub fn validate(selection: &TranscriptionSelection) -> Result<&'static ModelDefi
     Ok(model)
 }
 
-/// Whether a transcription can be asked for: an ElevenLabs API key is set.
-/// Nothing else needs preparing.
-pub fn is_ready() -> bool {
-    crate::transcription::scribe::key::is_set()
+/// Whether a transcription with `model` can be asked for: its service's API
+/// key is set, and for Azure an endpoint it can be sent to. Nothing else
+/// needs preparing.
+pub fn is_ready(model: TranscriptionModelId) -> bool {
+    unready(model).is_none()
 }
 
-/// Nothing is downloaded or installed: the one model is a cloud API. This
+/// What stops a transcription with `model` before anything is sent.
+pub fn unready(
+    model: TranscriptionModelId,
+) -> Option<crate::transcription::error::TranscribeError> {
+    match model.provider() {
+        Provider::ElevenLabs => (!Provider::ElevenLabs.keys().is_set())
+            .then(|| Provider::ElevenLabs.error(crate::transcription::error::Failure::MissingKey)),
+        Provider::Azure => crate::transcription::mai::unready(),
+    }
+}
+
+/// Nothing is downloaded or installed: both models are cloud APIs. This
 /// only reports whether the selection itself is usable; whether a
-/// transcription can actually run is [`is_ready`] (an API key is set).
+/// transcription can actually run is [`is_ready`].
 pub fn is_installed(model: &ModelDefinition, language: &str) -> bool {
     model.supports_language(language)
 }
@@ -193,6 +248,46 @@ mod tests {
             "scribe_v3".parse::<TranscriptionModelId>().unwrap(),
             TranscriptionModelId::ScribeV3
         );
+    }
+
+    #[test]
+    fn mai_transcribe_saves_and_loads_by_its_wire_name() {
+        let selection = TranscriptionSelection {
+            model: TranscriptionModelId::MaiTranscribe2,
+            language: "de".into(),
+        };
+        let saved = serde_json::to_value(&selection).unwrap();
+        assert_eq!(
+            saved,
+            serde_json::json!({"model": "mai_transcribe_2", "language": "de"})
+        );
+        assert_eq!(
+            serde_json::from_value::<TranscriptionSelection>(saved).unwrap(),
+            selection
+        );
+        assert_eq!(selection.model.provider(), Provider::Azure);
+        assert_eq!(
+            TranscriptionModelId::default().provider(),
+            Provider::ElevenLabs
+        );
+    }
+
+    #[test]
+    fn each_model_takes_its_own_languages() {
+        let scribe = definition(TranscriptionModelId::ScribeV3);
+        let mai = definition(TranscriptionModelId::MaiTranscribe2);
+        for language in ["auto", "en", "no", "yue", "fil"] {
+            assert!(mai.supports_language(language), "{language}");
+        }
+        for language in ["hr", "mt", "km", "cy", "EN", ""] {
+            assert!(!mai.supports_language(language), "{language:?}");
+        }
+        assert!(scribe.supports_language("hr"));
+        assert_eq!(mai.language_for("hr"), AUTO_LANGUAGE);
+        let choices = mai.language_choices();
+        assert_eq!(choices[0], AUTO_LANGUAGE);
+        assert!(choices.contains(&"no") && !choices.contains(&"hr"));
+        assert_eq!(MAI_LANGUAGES.len(), 61, "60 documented languages and no");
     }
 
     #[test]

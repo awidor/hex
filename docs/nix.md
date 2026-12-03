@@ -2,9 +2,11 @@
 
 The flake packages this fork of Hex for Linux only, `x86_64-linux` and
 `aarch64-linux`; there is no macOS package. Both targets build from source.
-This fork transcribes only through the ElevenLabs Scribe cloud API: Hex needs
-a network connection and an ElevenLabs API key (see [API Key](#api-key)), and
-audio is sent to ElevenLabs on every transcription. What each desktop needs
+This fork transcribes only through a cloud API, ElevenLabs Scribe by default
+or MAI-Transcribe-2 on Azure: Hex needs a network connection and the selected
+service's API key (see [API Key](#api-key); the Azure model is set up as in
+the [Linux guide](linux.md#model-and-language)), and audio is sent to that
+service on every transcription. What each desktop needs
 for shortcuts, paste, and the recording overlay is in the
 [Linux guide](linux.md).
 
@@ -177,9 +179,10 @@ journalctl --user -u hex.service
 booleans, numbers, text such as shortcuts and choices, `null` to clear an
 optional setting, and attribute sets or lists for its `json` settings. The
 `shortcut` and `language` options are shorthands for `dictation_hotkey` and
-`transcription.language` (an ISO 639 code, or `auto` to let Scribe detect the
-language). There is one model, `scribe_v3`, which runs at ElevenLabs, so the
-modules have no model option and nothing to download.
+`transcription.language` (an ISO 639 code, or `auto` to let the model detect
+the language). Both models run in the cloud, so there is nothing to download;
+the modules have no model option, and the model is chosen with
+`hex model use` or Settings (`mai.endpoint` is an ordinary setting).
 
 Every activation merges them into Hex with `hex settings apply`, after
 systemd units reload. Declared keys overwrite Hex's values; anything you
